@@ -3,7 +3,9 @@ package com.codex.eduke32;
 /** Launcher profiles; game resources are always supplied by the user. */
 enum GamePreset {
     DUKE3D("duke3d", "Duke Nukem 3D", "android-game-dir.txt", "eduke32.cfg", "enable_polymer"),
-    BLOODCM("bloodcm", "BloodCM", "android-bloodcm-dir.txt", "bloodcm-android.cfg", "enable_polymer_bloodcm");
+    BLOODCM("bloodcm", "BloodCM", "android-bloodcm-dir.txt", "bloodcm-android.cfg", "enable_polymer_bloodcm"),
+    REDNECK("redneck", "Redneck Rampage", "android-redneck-dir.txt", "rednukem.cfg", "enable_polymer_redneck"),
+    EXHUMED("exhumed", "Exhumed / PowerSlave", "android-exhumed-dir.txt", "pcexhumed.cfg", "enable_polymer_exhumed");
 
     final String id, title, directoryMarker, configName, rendererKey;
     GamePreset(String id, String title, String directoryMarker, String configName, String rendererKey) {

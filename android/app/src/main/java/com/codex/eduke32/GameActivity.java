@@ -316,6 +316,11 @@ public final class GameActivity extends SDLActivity {
         if (displayManager != null) displayManager.unregisterDisplayListener(refreshListener);
         mainHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
+        // Native game engines leave process-wide state behind after SDL exits.
+        // This Activity runs in :game, so the launcher remains alive.
+        if (isFinishing() && !isChangingConfigurations()) {
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }
     }
 
     @Override public void loadLibraries() {
@@ -330,6 +335,7 @@ public final class GameActivity extends SDLActivity {
     @Override protected String[] getArguments() {
         java.util.ArrayList<String> args=new java.util.ArrayList<>();
         if(getIntent().getBooleanExtra("emergency_start",false))args.add("-androidsafe");
+        if (getIntent().getBooleanExtra("exhumed_new_menu", false)) args.add("-androidnewmenu");
         String[] gameArgs=getIntent().getStringArrayExtra("game_arguments");
         if(gameArgs!=null)java.util.Collections.addAll(args,gameArgs);
         return args.toArray(new String[0]);
@@ -337,7 +343,10 @@ public final class GameActivity extends SDLActivity {
 
     @Override
     protected String[] getLibraries() {
-        return new String[] { "SDL2", "main" };
+        GamePreset selected = GamePreset.fromId(getIntent().getStringExtra("game_preset"));
+        String library = selected == GamePreset.REDNECK ? "redneck" :
+                selected == GamePreset.EXHUMED ? "exhumed" : "main";
+        return new String[] { "SDL2", library };
     }
 
     private static final class TouchControls extends View {
@@ -348,6 +357,9 @@ public final class GameActivity extends SDLActivity {
         private String[] gameFunctions;
         private final android.graphics.Paint customPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private static final int TOUCH_GAME = 5, TOUCH_AUTOMAP = 6, TOUCH_CONSOLE = 7, TOUCH_USERMAP = 8;
+        private static final int TOUCH_DEATH_PROMPT = 9;
+        private float deathTouchX, deathTouchY;
+        private boolean deathTap;
         private static final int[] GAME_ICONS = ControlLayoutView.EXTRA_ICONS;
         private static final int[] MAP_ICONS = {ControlArtwork.PARENT_FOLDER,
                 ControlArtwork.UP, ControlArtwork.DOWN, ControlArtwork.START};
@@ -390,6 +402,7 @@ public final class GameActivity extends SDLActivity {
             int mode = nativeTouchMode();
             if (mode != inputMode) {
                 cancelPointers();
+                deathTap = false;
                 inputMode = mode;
                 gameInputMode = mode == TOUCH_GAME;
                 if (gameInputMode) gameFunctions = nativeGameFunctions();
@@ -397,7 +410,7 @@ public final class GameActivity extends SDLActivity {
                 invalidate();
             }
         }
-        private float scale(String id) { return Math.max(.65f,Math.min(1.5f,prefs.getFloat("size_"+id,1f))); }
+        private float scale(String id) { return Math.max(.65f,Math.min(1.5f,prefs.getFloat("size_"+id,ControlLayoutView.defaultSize(id)))); }
         private float buttonRadius(int i) {
             float r=Math.max(42f,Math.min(getWidth(),getHeight())*.078f);
             return r*sizes[i]*(i==ACTION_MENU_SELECT?.82f:1f);
@@ -406,24 +419,33 @@ public final class GameActivity extends SDLActivity {
         private void loadLayout() {
             customButtons = CustomTouchButtons.load(activity);
             prefs=activity.getSharedPreferences("touch_controls",Context.MODE_MULTI_PROCESS);
-            float[] defaultsX={.87f,.74f,.94f,.68f,.83f,.95f,.80f,.78f};
-            float[] defaultsY={.73f,.84f,.53f,.60f,.42f,.34f,.63f,.15f};
             for(int i=0;i<BUTTON_COUNT;i++) {
                 if (i == LEGACY_SATCHEL_SLOT) continue;
                 String id=buttonId(i);
-                xs[i]=getWidth()*prefs.getFloat("x_"+id,defaultsX[i]);
-                ys[i]=getHeight()*prefs.getFloat("y_"+id,defaultsY[i]); sizes[i]=scale(id);
+                xs[i]=getWidth()*prefs.getFloat("x_"+id,ControlLayoutView.defaultX(i));
+                ys[i]=getHeight()*prefs.getFloat("y_"+id,ControlLayoutView.defaultY(i)); sizes[i]=scale(id);
             }
             moveRadius=Math.max(80f,Math.min(getWidth(),getHeight())*.175f)*scale("dpad");
-            moveX=getWidth()*prefs.getFloat("x_dpad",.16f);
-            moveY=getHeight()*prefs.getFloat("y_dpad",.72f);
+            moveX=getWidth()*prefs.getFloat("x_dpad",ControlLayoutView.defaultX(8));
+            moveY=getHeight()*prefs.getFloat("y_dpad",ControlLayoutView.defaultY(8));
             lookRadius=Math.max(64f,Math.min(getWidth(),getHeight())*.14f)*scale("look");
         }
         private float customRadius(CustomTouchButtons.Button button) {
             return Math.max(42f, Math.min(getWidth(), getHeight()) * .078f) * button.size;
         }
         private void setButton(int role, boolean down) {
-            if (role >= CUSTOM_BASE) nativeCustomAction(customButtons.get(role - CUSTOM_BASE).resolve(gameFunctions), down);
+            if (role >= CUSTOM_BASE) {
+                int action = customButtons.get(role - CUSTOM_BASE).resolve(gameFunctions);
+                if (action == CustomTouchButtons.SCREENSHOT) {
+                    if (down) {
+                        SDLActivity.onNativeKeyDown(android.view.KeyEvent.KEYCODE_F12);
+                        activity.mainHandler.postDelayed(
+                                () -> SDLActivity.onNativeKeyUp(android.view.KeyEvent.KEYCODE_F12), 100);
+                    }
+                } else {
+                    nativeCustomAction(action, down);
+                }
+            }
             else if (role == ACTION_FIRE) activity.setFireSource(false, down);
             else nativeAction(role, down);
         }
@@ -644,6 +666,41 @@ public final class GameActivity extends SDLActivity {
             mapPanY = y;
         }
 
+        private void handleDeathPromptTouch(MotionEvent event) {
+            float x = event.getX(), y = event.getY();
+            float density = getResources().getDisplayMetrics().density;
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    deathTouchX = x;
+                    deathTouchY = y;
+                    deathTap = true;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if ((deathTouchX < 28 * density && x - deathTouchX > 72 * density)
+                            || (deathTouchX > getWidth() - 28 * density && deathTouchX - x > 72 * density)) {
+                        deathTap = false;
+                        activity.sendMenuBack();
+                        deathTouchX = getWidth() / 2f;
+                    } else if (Math.hypot(x - deathTouchX, y - deathTouchY)
+                            > android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
+                        deathTap = false;
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                    if (deathTap) {
+                        nativeAction(ACTION_MENU_SELECT, true);
+                        activity.mainHandler.postDelayed(() -> nativeAction(ACTION_MENU_SELECT, false), 100);
+                    }
+                    deathTap = false;
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_CANCEL:
+                    deathTap = false;
+                    deathTouchX = getWidth() / 2f;
+                    break;
+            }
+        }
+
         @Override public boolean onTouchEvent(MotionEvent event) {
             updateInputMode();
             if (event.getActionMasked() == MotionEvent.ACTION_CANCEL && gameInputMode) {
@@ -651,6 +708,10 @@ public final class GameActivity extends SDLActivity {
                 return true;
             }
             if (event.getPointerCount() == 0) return false;
+            if (inputMode == TOUCH_DEATH_PROMPT) {
+                handleDeathPromptTouch(event);
+                return true;
+            }
             if (inputMode == TOUCH_AUTOMAP) {
                 handleMapTouch(event);
                 return true;

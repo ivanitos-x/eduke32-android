@@ -22,8 +22,11 @@ final class ControlLayoutView extends FrameLayout {
             "Inventory [", "Inventory ]", "Map", "Console" };
     private static final String[] PREF_IDS = { "0", "1", "2", "3", "4", "5", "kick", "6", "dpad", "look",
             "inv_prev", "inv_next", "map", "console" };
-    private static final float[] DEFAULT_X = { .87f, .74f, .94f, .68f, .83f, .95f, .80f, .78f, .16f, .70f, .16f, .265f, .37f, .475f };
-    private static final float[] DEFAULT_Y = { .73f, .84f, .53f, .60f, .42f, .34f, .63f, .15f, .72f, .78f, .13f, .13f, .13f, .13f };
+    private static final float[] DEFAULT_X = { 0.1019352f, 0.9650166f, 0.7238378f, 0.9650166f, .83f, 0.93569946f, 0.23232317f, 0.6813153f, 0.10186046f, 0.83974254f, 0.57922757f, 0.6285294f, 0.089168824f, 0.034983393f };
+    private static final float[] DEFAULT_Y = { 0.4290741f, 0.7441666f, 0.49481025f, 0.922f, .42f, 0.08500869f, 0.65788543f, 0.078f, 0.74592596f, 0.80685186f, 0.078f, 0.078f, 0.078f, 0.078f };
+    static float defaultX(int index) { return DEFAULT_X[index]; }
+    static float defaultY(int index) { return DEFAULT_Y[index]; }
+    static float defaultSize(String id) { return "6".equals(id) ? .75f : 1f; }
     static String extraId(int index) { return PREF_IDS[FIRST_EXTRA + index]; }
     static float extraX(int index) { return DEFAULT_X[FIRST_EXTRA + index]; }
     static float extraY(int index) { return DEFAULT_Y[FIRST_EXTRA + index]; }
@@ -69,7 +72,10 @@ final class ControlLayoutView extends FrameLayout {
         reset.setOnClickListener(v -> {
             System.arraycopy(DEFAULT_X, 0, x, 0, x.length);
             System.arraycopy(DEFAULT_Y, 0, y, 0, y.length);
-            java.util.Arrays.fill(sizes,1f);
+            for (int i = 0; i < sizes.length; i++) sizes[i] = defaultSize(PREF_IDS[i]);
+            custom.clear();
+            custom.addAll(CustomTouchButtons.defaults());
+            saveCustom();
             preview.selected=-1; sizeSlider.setEnabled(false);
             editBinding.setVisibility(View.GONE);
             savePositions();
@@ -184,7 +190,7 @@ final class ControlLayoutView extends FrameLayout {
             String id = PREF_IDS[i];
             x[i] = prefs.getFloat("x_" + id, DEFAULT_X[i]);
             y[i] = prefs.getFloat("y_" + id, DEFAULT_Y[i]);
-            sizes[i]=Math.max(.65f,Math.min(1.5f,prefs.getFloat("size_"+id,1f)));
+            sizes[i]=Math.max(.65f,Math.min(1.5f,prefs.getFloat("size_"+id,defaultSize(id))));
         }
     }
 

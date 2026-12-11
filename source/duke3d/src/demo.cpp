@@ -76,8 +76,81 @@ static void Demo_SetAllClocks(int32_t clocktime)
     totalclock = ototalclock = lockclock = clocktime;
 }
 
+static bool demoIsDos;
+
+#pragma pack(push, 1)
+struct DosDemoHeader
+{
+    int32_t ticks;
+    uint8_t version, episode, level, skill, coop, friendlyFire;
+    int16_t players, monstersOff;
+    int32_t respawnMonsters, respawnItems, respawnInventory, playerAi;
+    char playerNames[16][32];
+};
+struct DosDemoInput
+{
+    int8_t yaw, pitch;
+    int16_t forward, side;
+    uint32_t buttons;
+};
+#pragma pack(pop)
+
+static bool Demo_OpenDos(int demoNumber)
+{
+    if (!DUKE || numplayers != 1 || g_firstDemoFile[0] || g_scriptNamePtr || g_addonNum)
+        return false;
+
+    char name[14];
+    Bsnprintf(name, sizeof(name), "demo%d.dmo", demoNumber);
+    auto file = kopen4loadfrommod(name, 1);
+    if (file == buildvfs_kfd_invalid)
+        return false;
+
+    DosDemoHeader header{};
+    int32_t autoRun;
+    char mapName[128];
+    uint8_t aimMode;
+    bool const valid = kread(file, &header, sizeof(header)) == sizeof(header)
+        && header.version == 117 && B_LITTLE16(header.players) == 1
+        && B_LITTLE32(header.ticks) > 0 && B_LITTLE32(header.ticks) <= 3600 * REALGAMETICSPERSEC
+        && header.episode < MAXVOLUMES && header.level < MAXLEVELS
+        && header.skill > 0 && header.skill <= 4
+        && g_mapInfo[header.episode * MAXLEVELS + header.level].filename
+        && kread(file, &autoRun, sizeof(autoRun)) == sizeof(autoRun)
+        && kread(file, mapName, sizeof(mapName)) == sizeof(mapName) && !mapName[0]
+        && kread(file, &aimMode, sizeof(aimMode)) == sizeof(aimMode);
+    if (!valid)
+    {
+        kclose(file);
+        return false;
+    }
+
+    g_demo_recFilePtr = file;
+    demoIsDos = true;
+    demo_hasdiffs = demo_synccompress = demo_hasseeds = 0;
+    g_demo_totalCnt = B_LITTLE32(header.ticks) + 1;
+    g_demo_cnt = 1;
+    ud.reccnt = 0;
+    ud.m_coop = header.coop != 0;
+    ud.m_ffire = header.friendlyFire != 0;
+    ud.m_monsters_off = B_LITTLE16(header.monstersOff) != 0;
+    ud.m_respawn_monsters = B_LITTLE32(header.respawnMonsters) != 0;
+    ud.m_respawn_items = B_LITTLE32(header.respawnItems) != 0;
+    ud.m_respawn_inventory = B_LITTLE32(header.respawnInventory) != 0;
+    ud.god = ud.cashman = ud.eog = ud.showallmap = 0;
+    ud.noclip = ud.scrollmode = ud.overhead_on = 0;
+    Demo_SetAllClocks(0);
+    G_NewGame(header.episode, header.level, header.skill);
+    g_player[myconnectindex].ps->aim_mode = aimMode != 0;
+    g_player[myconnectindex].ps->auto_aim = 1;
+    LOG_F(INFO, "Playing DOS Duke 3D demo: %s", name);
+    return true;
+}
+
+
 static int32_t G_OpenDemoRead(int32_t g_whichDemo) // 0 = mine
 {
+    demoIsDos = false;
     int32_t i;
     savehead_t saveh;
 
@@ -96,7 +169,7 @@ static int32_t G_OpenDemoRead(int32_t g_whichDemo) // 0 = mine
 
     g_demo_recFilePtr = kopen4loadfrommod(demofnptr, g_loadFromGroupOnly);
     if (g_demo_recFilePtr == buildvfs_kfd_invalid)
-        return 0;
+        return Demo_OpenDos(g_whichDemo);
 
     Bassert(g_whichDemo >= 1);
     i = sv_loadsnapshot(g_demo_recFilePtr, -g_whichDemo, &saveh);
@@ -333,6 +406,25 @@ static int32_t Demo_UpdateState(int32_t frominit)
     return k;
 }
 
+static bool Demo_ReadDosInputs()
+{
+    DosDemoInput input[RECSYNCBUFSIZ];
+    int const count = min(g_demo_totalCnt - g_demo_cnt, RECSYNCBUFSIZ);
+    if (count <= 0 || kdfread(input, sizeof(input[0]), count, g_demo_recFilePtr) != count)
+        return false;
+    for (int i = 0; i < count; ++i)
+    {
+        recsync[i] = {};
+        recsync[i].q16avel = F16(input[i].yaw * 2);
+        recsync[i].q16horz = F16(input[i].pitch >> 1);
+        recsync[i].fvel = B_LITTLE16(input[i].forward);
+        recsync[i].svel = B_LITTLE16(input[i].side);
+        recsync[i].bits = B_LITTLE32(input[i].buttons);
+    }
+    ud.reccnt = count;
+    return true;
+}
+
 #define CORRUPT(code) do { corruptcode=code; goto corrupt; } while(0)
 
 static int32_t Demo_ReadSync(int32_t errcode)
@@ -535,6 +627,18 @@ RECHECK:
         g_player[myconnectindex].ps->gm &= ~MODE_GAME;
         g_player[myconnectindex].ps->gm |= MODE_DEMO;
 
+        if (demoIsDos && G_EnterLevel(MODE_DEMO))
+        {
+            kclose(g_demo_recFilePtr);
+            g_demo_recFilePtr = buildvfs_kfd_invalid;
+            foundemo = 0;
+            goto RECHECK;
+        }
+
+        // Snapshot demos restore their own music; DOS input recordings do not.
+        if (demoIsDos)
+            S_PlayLevelMusicOrNothing(ud.volume_number * MAXLEVELS + ud.level_number);
+
         lastsyncofs = ktell(g_demo_recFilePtr);
         initsyncofs = lastsyncofs;
         lastsynctic = g_demo_cnt;
@@ -549,7 +653,7 @@ RECHECK:
         }
     }
 
-    if (foundemo == 0 || in_menu || I_CheckAllInput() || numplayers > 1)
+    if (foundemo == 0 || demoIsDos || in_menu || I_CheckAllInput() || numplayers > 1)
     {
         FX_StopAllSounds();
         S_ClearSoundLocks();
@@ -593,7 +697,7 @@ RECHECK:
 
         if (foundemo && (!g_demo_paused || g_demo_goalCnt))
         {
-            if (g_demo_goalCnt>0 && g_demo_goalCnt < g_demo_cnt)
+            if (!demoIsDos && g_demo_goalCnt>0 && g_demo_goalCnt < g_demo_cnt)
             {
                 // initialize rewind
 
@@ -641,6 +745,18 @@ RECHECK:
                 //                   || (ud.reccnt > REALGAMETICSPERSEC*2 && ud.pause_on)
                 || (g_demo_goalCnt>0 && g_demo_cnt<g_demo_goalCnt))
             {
+                if (demoIsDos)
+                {
+                    if (g_demo_cnt >= g_demo_totalCnt)
+                        goto nextdemo;
+                    if (ud.reccnt == 0)
+                    {
+                        bigi = 0;
+                        if (!Demo_ReadDosInputs())
+                            CORRUPT(13);
+                    }
+                }
+                else
                 if (ud.reccnt<=0)
                 {
                     // Record count reached zero (or <0, corrupted), need

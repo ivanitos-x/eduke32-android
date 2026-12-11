@@ -361,6 +361,18 @@ bool S_TryPlayLevelMusic(unsigned int m)
     if (retval < 0)
         return false;
 
+    if (g_gameType & GAMEFLAG_RRRA)
+    {
+        // Cycle through the Redbook soundtrack slots used by Rednukem.
+        char trackName[16];
+        Bsnprintf(trackName, sizeof(trackName), "track%02u.ogg", 2u + m % 8u);
+        if (!S_PlayMusic(trackName))
+        {
+            S_SetMusicIndex(m);
+            return false;
+        }
+    }
+
     char const * musicfn = g_mapInfo[m].musicfn;
 
     if (musicfn != NULL)

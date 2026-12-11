@@ -1061,6 +1061,8 @@ const char *EventNames[MAXEVENTS] =
     "EVENT_PREWEAPONSHOOT",
     "EVENT_POSTWEAPONSHOOT",
     "EVENT_OPERATEACTIVATORS",
+    "EVENT_GETWEAPONVARIANTS",
+    "EVENT_SELECTWEAPONVARIANT",
 };
 
 uint8_t *bitptr; // pointer to bitmap of which bytecode positions contain pointers
@@ -2117,6 +2119,7 @@ void G_DoGameStartup(const int32_t *params)
 {
     auto &p0 = *g_player[0].ps;
     int j = 0;
+    bool const ridesAgain = (g_gameType & GAMEFLAG_RRRA) != 0;
 
     ud.const_visibility  = params[j++];
     g_impactDamage       = params[j++];
@@ -2127,15 +2130,15 @@ void G_DoGameStartup(const int32_t *params)
 
     g_startArmorAmount   = params[j++];
     g_actorRespawnTime   = params[j++];
-    g_itemRespawnTime    = (g_scriptVersion >= 11) ? params[j++] : g_actorRespawnTime;
+    g_itemRespawnTime    = (ridesAgain || g_scriptVersion >= 11) ? params[j++] : g_actorRespawnTime;
 
-    if (g_scriptVersion >= 11)
+    if (ridesAgain || g_scriptVersion >= 11)
         g_playerFriction = params[j++];
 
-    if (g_scriptVersion >= 14)
+    if (ridesAgain || g_scriptVersion >= 14)
         g_spriteGravity = params[j++];
 
-    if (g_scriptVersion >= 11)
+    if (ridesAgain || g_scriptVersion >= 11)
     {
         g_rpgRadius        = params[j++];
         g_pipebombRadius   = params[j++];
@@ -2144,6 +2147,19 @@ void G_DoGameStartup(const int32_t *params)
         g_morterRadius     = params[j++];
         g_bouncemineRadius = params[j++];
         g_seenineRadius    = params[j++];
+    }
+
+    if (ridesAgain)
+    {
+        // Eleven Redneck weapon limits precede these shared settings.
+        // Apply the weapon limits when the Redneck weapon table is wired in.
+        j += 11;
+        g_damageCameras     = params[j++];
+        g_numFreezeBounces  = params[j++];
+        g_freezerSelfDamage = params[j++];
+        g_deleteQueueSize   = clamp(params[j++], 0, ARRAY_SSIZE(SpriteDeletionQueue));
+        g_tripbombLaserMode = params[j++];
+        return;
     }
 
     p0.max_ammo_amount[PISTOL_WEAPON]     = params[j++];
@@ -6302,14 +6318,20 @@ repeatcase:
 
         case CON_GAMESTARTUP:
             {
-                int32_t params[31];
+                constexpr int dukeStartupCount = 31;
+                constexpr int ridesAgainStartupCount = 34;
+                int32_t params[ridesAgainStartupCount] = {};
+                bool const ridesAgain = (g_gameType & GAMEFLAG_RRRA) != 0;
 
                 g_scriptPtr--;
-                for (j = 0; j < 31; j++)
+                for (j = 0; j < (ridesAgain ? ridesAgainStartupCount : dukeStartupCount); j++)
                 {
                     C_GetNextValue(LABEL_DEFINE);
                     g_scriptPtr--;
                     params[j] = *g_scriptPtr;
+
+                    // Rides Again uses its own fixed startup layout.
+                    if (ridesAgain) continue;
 
                     if (j != 12 && j != 21 && j != 25 && j != 29) continue;
 

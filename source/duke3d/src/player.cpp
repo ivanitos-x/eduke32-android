@@ -5093,6 +5093,11 @@ static void P_ClampZ(DukePlayer_t* const pPlayer, int const sectorLotag, int32_t
 
 void P_ProcessInput(int playerNum)
 {
+#ifdef __ANDROID__
+    bool const freeFlight = ud.noclip != 0;
+#else
+    constexpr bool freeFlight = false;
+#endif
     auto &thisPlayer = g_player[playerNum];
 
     if (thisPlayer.playerquitflag == 0)
@@ -5404,9 +5409,19 @@ void P_ProcessInput(int playerNum)
     if (!ud.noclip)
         pushmove(&pPlayer->pos, &pPlayer->cursectnum, pPlayer->clipdist - 1, (4L<<8), stepHeight, CLIPMASK0);
 
-    // Shrinking code
-
-    if (sectorLotag == ST_2_UNDERWATER)
+    if (freeFlight)
+    {
+        int const vertical = int(TEST_SYNC_KEY(playerBits, SK_CROUCH) != 0)
+                           - int(TEST_SYNC_KEY(playerBits, SK_JUMP) != 0);
+        pPlayer->pos.z += vertical * pPlayer->jetpackzincrement;
+        pPlayer->vel.z = 0;
+        pPlayer->on_ground = 0;
+        pPlayer->jumping_counter = 0;
+        pPlayer->jumping_toggle = 0;
+        pPlayer->falling_counter = 0;
+        pPlayer->pyoff = 0;
+    }
+    else if (sectorLotag == ST_2_UNDERWATER)
         P_DoWater(playerNum, playerBits, floorZ, ceilZ);
     else if (pPlayer->jetpack_on)
         P_DoJetpack(playerNum, playerBits, playerShrunk, sectorLotag, floorZ);
@@ -5814,7 +5829,7 @@ void P_ProcessInput(int playerNum)
     // This makes the player view lower when shrunk. This needs to happen before clipmove().
     // Why? Because stupid fucking Duke3D puts the player sprite entirely into the floor.
 #ifndef EDUKE32_STANDALONE
-    if (!FURY && playerShrunk && pPlayer->jetpack_on == 0 && sectorLotag != ST_2_UNDERWATER && sectorLotag != ST_1_ABOVE_WATER)
+    if (!freeFlight && !FURY && playerShrunk && pPlayer->jetpack_on == 0 && sectorLotag != ST_2_UNDERWATER && sectorLotag != ST_1_ABOVE_WATER)
         pPlayer->pos.z += ZOFFSET5 - (sprite[pPlayer->i].yrepeat<<8);
 #endif
 HORIZONLY:;
@@ -5879,7 +5894,8 @@ HORIZONLY:;
             pPlayer->pos.z += pPlayer->vel.z;
     }
 
-    P_ClampZ(pPlayer, sectorLotag, ceilZ, floorZ);
+    if (!freeFlight)
+        P_ClampZ(pPlayer, sectorLotag, ceilZ, floorZ);
 
     if (pPlayer->cursectnum >= 0)
     {

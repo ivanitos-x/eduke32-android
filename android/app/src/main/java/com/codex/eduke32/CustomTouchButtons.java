@@ -14,12 +14,24 @@ import org.json.JSONObject;
 
 final class CustomTouchButtons {
     static final int LIMIT = 12;
+    static final int QUICK_SAVE = 19, QUICK_LOAD = 20, SCREENSHOT = 21;
 
     static void draw(android.graphics.Canvas canvas, android.graphics.Paint paint, ControlArtwork artwork, Button button,
                      float x, float y, float radius, boolean pressed) {
         if (button.binding == null && button.action == 1
                 || "Alt_Fire".equalsIgnoreCase(button.binding)) {
             artwork.button(canvas, x, y, radius, ControlArtwork.ALTERNATE_FIRE, pressed);
+            return;
+        }
+        int icon = button.action == SCREENSHOT && button.binding == null ? ControlArtwork.CAMERA
+                : (button.binding == null && button.action == 8 || "Previous_Weapon".equalsIgnoreCase(button.binding))
+                    ? ControlArtwork.PREVIOUS_WEAPON
+                : (button.binding == null && button.action == QUICK_SAVE || "Quick_Save".equalsIgnoreCase(button.binding))
+                    ? ControlArtwork.QUICK_SAVE
+                : (button.binding == null && button.action == QUICK_LOAD || "Quick_Load".equalsIgnoreCase(button.binding))
+                    ? ControlArtwork.QUICK_LOAD : -1;
+        if (icon >= 0) {
+            artwork.button(canvas, x, y, radius, icon, pressed);
             return;
         }
         int oldColor = paint.getColor();
@@ -45,7 +57,7 @@ final class CustomTouchButtons {
     static final String[] LABELS = {
         "Fire", "Alternate fire", "Jump", "Crouch", "Use", "Run", "Kick",
         "Next weapon", "Previous weapon", "Last weapon", "Inventory", "Previous item", "Next item",
-        "Medkit", "Jetpack", "Night vision", "Steroids", "Holo Duke", "Map", "Quick save", "Quick load"
+        "Medkit", "Jetpack", "Night vision", "Steroids", "Holo Duke", "Map", "Quick save", "Quick load", "Screenshot"
     };
 
     static final class Button {
@@ -67,6 +79,21 @@ final class CustomTouchButtons {
         return new AtomicFile(new File(context.getFilesDir(), "custom-touch-buttons.json"));
     }
 
+    static ArrayList<Button> defaults() {
+        ArrayList<Button> buttons = new ArrayList<>();
+        Button first = new Button(1);
+        first.x = .18124035f;
+        first.y = .51296294f;
+        first.size = 1f;
+        buttons.add(first);
+        Button second = new Button(8);
+        second.x = .85299003f;
+        second.y = .082629636f;
+        second.size = 1f;
+        buttons.add(second);
+        return buttons;
+    }
+
     static ArrayList<Button> load(Context context) {
         ArrayList<Button> result = new ArrayList<>();
         try {
@@ -84,7 +111,7 @@ final class CustomTouchButtons {
                 result.add(button);
             }
         } catch (FileNotFoundException ignored) {
-            // No custom buttons have been saved yet.
+            return defaults();
         } catch (IOException | JSONException error) {
             android.util.Log.w("EDuke32", "Could not read custom touch buttons", error);
         }

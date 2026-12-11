@@ -28,10 +28,29 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #ifdef __ANDROID__
 int32_t g_freezeEnemyAI;
 int32_t g_unlimitedAmmo;
+static void G_CheatGetInv(DukePlayer_t *player);
 
 void G_FillCheatAmmo(bool giveWeapons)
 {
     auto const player = g_player[myconnectindex].ps;
+    static int16_t inventoryStock[GET_MAX];
+    static constexpr int consumables[] = {
+        GET_STEROIDS, GET_HEATS, GET_BOOTS, GET_SHIELD, GET_SCUBA, GET_HOLODUKE, GET_JETPACK, GET_FIRSTAID,
+    };
+    if (giveWeapons)
+    {
+        G_CheatGetInv(player);
+        for (int item : consumables)
+            inventoryStock[item] = player->inv_amount[item];
+    }
+    else
+        for (int item : consumables)
+        {
+            // The charge also encodes whether steroids are currently active.
+            if (item == GET_STEROIDS && player->inv_amount[item] > 0 && player->inv_amount[item] < 400)
+                continue;
+            player->inv_amount[item] = max(player->inv_amount[item], inventoryStock[item]);
+        }
     int const limit = VOLUMEONE ? SHRINKER_WEAPON : MAX_WEAPONS;
     for (int weapon = PISTOL_WEAPON; weapon < limit; ++weapon)
     {

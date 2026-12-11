@@ -77,7 +77,9 @@ public final class LauncherActivity extends Activity {
         String activeId = activeCustomPreset(presets);
         for (GamePreset option : GamePreset.values()) {
             boolean selected = option == preset && activeId.isEmpty();
-            String detail = option == GamePreset.BLOODCM ? "Blood Crossmatching" : "Original game & Duke mods";
+            String detail = option == GamePreset.BLOODCM ? "Blood Crossmatching" :
+                    option == GamePreset.REDNECK ? "Redneck and Rides Again" :
+                    option == GamePreset.EXHUMED ? "PCExhumed DOS game data" : "Original game & Duke mods";
             addLauncherAction(panel, selected ? "✓" : option == GamePreset.BLOODCM ? "BCM" : "D3D",
                     option.title, selected ? "Selected · " + detail : detail, () -> {
                         if (!selectBuiltInPreset(option)) return;
@@ -393,10 +395,12 @@ public final class LauncherActivity extends Activity {
         try {batchArguments=emergency?new String[0]:selectedBatchArguments();}
         catch(Exception error) {Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();return;}
         DiagnosticApp.stage("Launch requested: preset="+preset.id+" renderer="+renderer.id+" emergency="+emergency);
+        android.content.SharedPreferences settings = getSharedPreferences("launcher_settings", MODE_PRIVATE);
+        final boolean newExhumedMenu = preset == GamePreset.EXHUMED
+                && settings.getBoolean("exhumed_new_menu", true);
         String signature = preset.id + ":" + renderer.id + ":" + readGameDir() + ":safe=" + emergency
                 + ":batch=" + java.util.Arrays.toString(batchArguments)
-                + ":direct=" + (DirectGameStorage.selected(this,preset)!=null);
-        android.content.SharedPreferences settings = getSharedPreferences("launcher_settings", MODE_PRIVATE);
+                + ":direct=" + (DirectGameStorage.selected(this,preset)!=null) + ":newExhumedMenu=" + newExhumedMenu;
         android.app.ActivityManager manager = (android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
         int runningPid = 0;
         java.util.List<android.app.ActivityManager.RunningAppProcessInfo> processes = manager.getRunningAppProcesses();
@@ -427,6 +431,7 @@ public final class LauncherActivity extends Activity {
             settings.edit().putString("running_game_signature", signature).apply();
             Intent intent = new Intent(this, GameActivity.class);
             intent.putExtra("game_preset", preset.id);
+            intent.putExtra("exhumed_new_menu", newExhumedMenu);
             intent.putExtra("emergency_start",emergency);
             intent.putExtra("game_arguments",batchArguments);
             startActivity(intent);
@@ -536,11 +541,13 @@ public final class LauncherActivity extends Activity {
         content.addView(appVersion, new LinearLayout.LayoutParams(-1, -2));
 
 
-        boolean gameReady = preset == GamePreset.BLOODCM
+        boolean gameReady = preset == GamePreset.REDNECK || preset == GamePreset.EXHUMED
+                ? folder != null && new File(folder).isDirectory()
+                : preset == GamePreset.BLOODCM
                 ? folder != null && isBloodCmFolder(new File(folder)) : gameData.isFile() || folder != null;
         TextView status = new TextView(this);
         status.setText(gameReady ? "✓  Game data ready · "
-                + (preset == GamePreset.BLOODCM ? "BloodCM" : detectGrpVersion(folder))
+                + (preset == GamePreset.DUKE3D ? detectGrpVersion(folder) : preset.title)
                 : preset == GamePreset.BLOODCM ? "Choose the BloodCM folder in Game folder & mods"
                 : "Select game data to get started");
         status.setTextSize(14);
@@ -604,6 +611,21 @@ public final class LauncherActivity extends Activity {
         LinearLayout.LayoutParams rendererParams = new LinearLayout.LayoutParams(-1, -2);
         rendererParams.topMargin = (int) (10 * density);
         content.addView(rendererCard, rendererParams);
+        if (preset == GamePreset.EXHUMED) {
+            boolean newMenu = launcherSettings.getBoolean("exhumed_new_menu", true);
+            addLauncherAction(content, "MENU", "Exhumed menu", newMenu ? "New" : "Classic",
+                    () -> new android.app.AlertDialog.Builder(this)
+                            .setTitle("Exhumed menu")
+                            .setSingleChoiceItems(new String[] { "Classic", "New" }, newMenu ? 1 : 0,
+                                    (dialog, index) -> {
+                                        launcherSettings.edit().putBoolean("exhumed_new_menu", index == 1).apply();
+                                        dialog.dismiss();
+                                        showLauncher();
+                                    })
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show(),
+                    surface, textPrimary, textSecondary, blue, density);
+        }
 
         LinearLayout fireCard=new LinearLayout(this);
         fireCard.setGravity(Gravity.CENTER_VERTICAL);
@@ -752,10 +774,19 @@ public final class LauncherActivity extends Activity {
                         break;
                     }
                 }
+                if (grp == null) {
+                    for (File candidate : groups) {
+                        if (candidate.getName().equalsIgnoreCase("REDNECK.GRP")
+                                && candidate.length() == 191798609L) {
+                            grp = candidate;
+                            break;
+                        }
+                    }
+                }
             }
         }
         if (grp == null && gameData.isFile()) grp = gameData;
-        if (grp == null || !grp.isFile()) return "GRP version unknown";
+        if (grp == null || !grp.isFile()) return "Loose game files";
 
         long size = grp.length();
         CRC32 crc = new CRC32();
@@ -768,6 +799,9 @@ public final class LauncherActivity extends Activity {
         }
 
         long checksum = crc.getValue();
+        // Archive signature from Rednukem's group scanner.
+        if (isGrpVersion(checksum, size, 0x958018C6L, 191798609L))
+            return "Redneck Rampage: Rides Again (engine support pending)";
         if (isGrpVersion(checksum, size, 0x02F18900L, 9690241L)
                 || isGrpVersion(checksum, size, 0xA28AA589L, 10429258L)
                 || isGrpVersion(checksum, size, 0x912E1E8DL, 10442980L)
@@ -958,11 +992,6 @@ public final class LauncherActivity extends Activity {
         DirectGameStorage.choose(this,selected,root->{
             if(selected==GamePreset.BLOODCM && !isBloodCmFolder(root))
                 throw new java.io.IOException("Select the folder containing BloodCM.grp and blcons/bloodcm.con");
-            if(selected==GamePreset.DUKE3D) {
-                File[] files=root.listFiles();boolean group=false;
-                if(files!=null)for(File f:files)if(f.isFile()&&f.getName().toLowerCase(Locale.ROOT).endsWith(".grp"))group=true;
-                if(!group)throw new java.io.IOException("Game folder must contain a GRP archive");
-            }
             DirectGameStorage.bind(this,selected,root);
             getSharedPreferences("launcher_settings", MODE_PRIVATE).edit()
                     .putString("active_custom_preset", "")
@@ -1042,13 +1071,9 @@ public final class LauncherActivity extends Activity {
         try {
             if (!importRoot.mkdirs()) throw new IllegalStateException("Could not create local game folder");
             String rootId = DocumentsContract.getTreeDocumentId(treeUri);
-            String grp = copyTree(treeUri, rootId, importRoot, "");
-            if (grp == null) {
-                deleteTree(importRoot);
-                Toast.makeText(this, "Selected folder must contain at least one .GRP file", Toast.LENGTH_LONG).show();
-                return;
-            }
+            copyTree(treeUri, rootId, importRoot, "");
             File gameRoot = findGameRoot(importRoot);
+            if (gameRoot == null && preset == GamePreset.DUKE3D) gameRoot = importRoot;
             if (gameRoot == null) {
                 deleteTree(importRoot);
                 Toast.makeText(this, preset == GamePreset.BLOODCM ? "BloodCM.grp and blcons/bloodcm.con were not found in the selected folder" : "Could not locate the game content folder", Toast.LENGTH_LONG).show();
@@ -1130,14 +1155,14 @@ public final class LauncherActivity extends Activity {
             if (name.equalsIgnoreCase("GAME.CON")) hasGameCon = true;
             if (name.toLowerCase(Locale.ROOT).endsWith(".grp")) hasGroup = true;
         }
-        if (hasGameCon && hasGroup) return root;
+        if (hasGameCon) return root;
 
-        // Prefer a nested mod's own content root (GAME.CON plus its GRPs) over
+        // Prefer a nested mod's own content root (GAME.CON) over
         // a parent folder that only contains the base game's GRP.
         for (File child : children) {
             if (!child.isDirectory()) continue;
             File nested = findGameRoot(child);
-            if (nested != null && containsGameConAndGroup(nested)) return nested;
+            if (nested != null && containsGameCon(nested)) return nested;
         }
 
         if (hasGroup) return root;
@@ -1150,18 +1175,16 @@ public final class LauncherActivity extends Activity {
         return null;
     }
 
-    private boolean containsGameConAndGroup(File directory) {
+    private boolean containsGameCon(File directory) {
         File[] children = directory.listFiles();
         if (children == null) return false;
         boolean hasGameCon = false;
-        boolean hasGroup = false;
         for (File child : children) {
             if (!child.isFile()) continue;
             String name = child.getName();
             if (name.equalsIgnoreCase("GAME.CON")) hasGameCon = true;
-            if (name.toLowerCase(Locale.ROOT).endsWith(".grp")) hasGroup = true;
         }
-        return hasGameCon && hasGroup;
+        return hasGameCon;
     }
 
     private void copy(InputStream input, FileOutputStream output) throws Exception {

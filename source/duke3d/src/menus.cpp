@@ -231,6 +231,8 @@ static MenuFont_t &MF_SaveSlot = MF_Minifont;
 #endif
 
 
+#include "android_menu_screens.h"
+
 static MenuMenuFormat_t MMF_Top_Main =             { {  MENU_MARGIN_CENTER<<16, 55<<16, }, -(170<<16) };
 static MenuMenuFormat_t MMF_Top_Episode =          { {  MENU_MARGIN_CENTER<<16, 48<<16, }, -(190<<16) };
 static MenuMenuFormat_t MMF_Top_NewGameCustom =    { {  MENU_MARGIN_CENTER<<16, 48<<16, }, -(190<<16) };
@@ -251,7 +253,11 @@ static MenuMenuFormat_t MMF_MouseJoySetupBtns =    { {                  76<<16, 
 static MenuMenuFormat_t MMF_FuncList =             { {                 100<<16, 51<<16, },    152<<16 };
 static MenuMenuFormat_t MMF_ColorCorrect =         { {    MENU_MARGIN_WIDE<<16, 86<<16, },    190<<16 };
 static MenuMenuFormat_t MMF_BigSliders =           { {    MENU_MARGIN_WIDE<<16, 37<<16, },    190<<16 };
+#ifdef __ANDROID__
+static MenuMenuFormat_t MMF_LoadSave = AndroidMenu::saveListFormat;
+#else
 static MenuMenuFormat_t MMF_LoadSave =             { {                 200<<16, 49<<16, },    180<<16 };
+#endif
 static MenuMenuFormat_t MMF_NetSetup =             { {                  36<<16, 38<<16, },    190<<16 };
 static MenuMenuFormat_t MMF_FileSelectLeft =       { {                  40<<16, 45<<16, },    162<<16 };
 static MenuMenuFormat_t MMF_FileSelectRight =      { {                 164<<16, 45<<16, },    162<<16 };
@@ -276,7 +282,11 @@ static MenuEntryFormat_t MEF_VideoSetup_Apply = { 4<<16, 16<<16,    168<<16 };
 static MenuEntryFormat_t MEF_KBFuncList =       { 3<<16,      0, -(225<<16) };
 static MenuEntryFormat_t MEF_FuncList =         { 3<<16,      0, -(170<<16) };
 static MenuEntryFormat_t MEF_BigSliders =       { 2<<16,      0, -(260<<16) };
+#ifdef __ANDROID__
+static MenuEntryFormat_t MEF_LoadSave = AndroidMenu::saveSlotFormat;
+#else
 static MenuEntryFormat_t MEF_LoadSave =         { 2<<16,     -1,     78<<16 };
+#endif
 static MenuEntryFormat_t MEF_NetSetup =         { 4<<16,      0,    112<<16 };
 static MenuEntryFormat_t MEF_NetSetup_Confirm = { 4<<16, 16<<16,    112<<16 };
 
@@ -2070,10 +2080,6 @@ void Menu_Init(void)
     MF_Minifont.emptychar.y = tilesiz[MF_Minifont.tilenum].y<<16;
     if (!minitext_lowercase)
         MF_Minifont.textflags |= TEXT_UPPERCASE;
-#ifdef __ANDROID__
-    MF_SaveSlot = MF_Minifont;
-    MF_SaveSlot.zoom = 81920; // 125% of the original slot text size.
-#endif
 
     // prepare gamefuncs and keys
     MEOSN_Gamefuncs[0] = MenuGameFuncNone;
@@ -3111,6 +3117,9 @@ static void Menu_PreDraw(MenuID_t cm, MenuEntry_t* entry, const vec2_t origin)
         videoFadeToBlack(1);
         Bsprintf(tempbuf, "Load last game:\n\"%s\"", g_quickload->name);
         Menu_DrawVerifyPrompt(origin.x, origin.y, tempbuf, 2);
+#ifdef __ANDROID__
+        mgametextcenter(origin.x, origin.y + (90 << 16) + MF_Bluefont.get_yline() * 2, "Tap to load. Back to cancel.");
+#endif
         break;
 
     case MENU_LOAD:
@@ -4586,6 +4595,13 @@ static void Menu_Verify(int32_t input)
 #endif
 
     case MENU_RESETPLAYER:
+#ifdef __ANDROID__
+        if (!input)
+        {
+            Menu_Change(MENU_CLOSE);
+            break;
+        }
+#endif
         switch (input)
         {
         default:
@@ -4878,43 +4894,42 @@ void klistbookends(BUILDVFS_FIND_REC *start)
 
 static void Menu_FileSelectInit(MenuFileSelect_t *object)
 {
+    fnlist_clearnames(&object->fnlist);
 #ifdef __ANDROID__
     if (object == &M_USERMAP)
     {
         static MenuFont_t mapFont;
-        mapFont = MF_Minifont;
-        mapFont.zoom *= 2;
+        mapFont = AndroidMenu::userMapFont(MF_Minifont);
         object->font[0] = object->font[1] = &mapFont;
+        AndroidMenu::openUserMap(object, lastuserdir, "/");
     }
+    else
 #endif
-    fnlist_clearnames(&object->fnlist);
-
-    // important: object->destination stores a reference (e.g. boardfilename)
-    if (!object->destination[0])
-        Bstrcpy(object->destination, object->lastdir[0] ? object->lastdir : "/");
-    Bcorrectfilename(object->destination, 1);
-
-    fnlist_getnames(&object->fnlist, object->destination, object->pattern, 0, 0);
-
-    if (!object->lastdir[0])
     {
-        // check for startdir -- hack to open startdir from GRP and ZIP files
-        auto cdir = object->fnlist.finddirs;
-        char pathbuf[BMAX_PATH];
-        while (cdir)
+        // important: object->destination stores a reference (e.g. boardfilename)
+        if (!object->destination[0])
+            Bstrcpy(object->destination, object->lastdir[0] ? object->lastdir : "/");
+        Bcorrectfilename(object->destination, 1);
+        fnlist_getnames(&object->fnlist, object->destination, object->pattern, 0, 0);
+        if (!object->lastdir[0])
         {
-            Bsnprintf(pathbuf, BMAX_PATH, "/%s/", cdir->name);
-            if (!Bstrcmp(object->startdir, pathbuf))
+            // check for startdir -- hack to open startdir from GRP and ZIP files
+            auto cdir = object->fnlist.finddirs;
+            char pathbuf[BMAX_PATH];
+            while (cdir)
             {
-                Bstrcpy(object->destination, object->startdir);
-                Bcorrectfilename(object->destination, 1);
-                fnlist_getnames(&object->fnlist, object->destination, object->pattern, 0, 0);
-                break;
+                Bsnprintf(pathbuf, BMAX_PATH, "/%s/", cdir->name);
+                if (!Bstrcmp(object->startdir, pathbuf))
+                {
+                    Bstrcpy(object->destination, object->startdir);
+                    Bcorrectfilename(object->destination, 1);
+                    fnlist_getnames(&object->fnlist, object->destination, object->pattern, 0, 0);
+                    break;
+                }
+                cdir = cdir->next;
             }
-            cdir = cdir->next;
+            Bstrcpy(object->lastdir, object->destination);
         }
-
-        Bstrcpy(object->lastdir, object->destination);
     }
 
     object->findhigh[0] = object->fnlist.finddirs;
@@ -5216,18 +5231,18 @@ static void Menu_AboutToStartDisplaying(Menu_t * m)
         if (FURY)
             M_LOAD.title = (g_player[myconnectindex].ps->gm & MODE_GAME) ? s_LoadGame : s_Continue;
 
+#ifdef __ANDROID__
+        MF_SaveSlot = AndroidMenu::saveSlotFont(MF_Minifont);
+#endif
         Menu_LoadReadHeaders();
 
         if (g_quickload && g_quickload->isValid())
         {
-            for (int i = 0; i < g_nummenusaves; ++i)
+            int const slot = AndroidMenu::findSaveSlot(g_menusaves, g_nummenusaves, g_quickload->path, 0);
+            if (slot >= 0)
             {
-                if (strcmp(g_menusaves[i].brief.path, g_quickload->path) == 0)
-                {
-                    M_LOAD.currentEntry = i;
-                    Menu_AdjustForCurrentEntryAssignmentBlind(&M_LOAD);
-                    break;
-                }
+                M_LOAD.currentEntry = slot;
+                Menu_AdjustForCurrentEntryAssignmentBlind(&M_LOAD);
             }
         }
         break;
@@ -5236,18 +5251,18 @@ static void Menu_AboutToStartDisplaying(Menu_t * m)
         if (g_previousMenu == MENU_SAVEVERIFY || g_previousMenu == MENU_SAVEDELVERIFY)
             break;
 
+#ifdef __ANDROID__
+        MF_SaveSlot = AndroidMenu::saveSlotFont(MF_Minifont);
+#endif
         Menu_SaveReadHeaders();
 
         if (g_lastusersave.isValid())
         {
-            for (int i = 0; i < g_nummenusaves; ++i)
+            int const slot = AndroidMenu::findSaveSlot(g_menusaves, g_nummenusaves, g_lastusersave.path, 1);
+            if (slot >= 0)
             {
-                if (strcmp(g_menusaves[i].brief.path, g_lastusersave.path) == 0)
-                {
-                    M_SAVE.currentEntry = i+1;
-                    Menu_AdjustForCurrentEntryAssignmentBlind(&M_SAVE);
-                    break;
-                }
+                M_SAVE.currentEntry = slot;
+                Menu_AdjustForCurrentEntryAssignmentBlind(&M_SAVE);
             }
         }
 
@@ -5708,7 +5723,7 @@ static vec2_t Menu_Text(int32_t x, int32_t y, const MenuFont_t *font, const char
     return G_ScreenText(font->tilenum, x, y, z, 0, 0, t, s, p, g_textstat, 0, font->emptychar.x, font->emptychar.y, font->between.x, ybetween, f, 0, ydim_upper, xdim-1, ydim_lower);
 }
 
-#if 0
+#ifdef __ANDROID__
 static vec2_t Menu_TextSize(int32_t x, int32_t y, const MenuFont_t *font, const char *t, uint8_t status)
 {
     int32_t f = font->textflags;
@@ -6814,125 +6829,8 @@ static void Menu_Run(Menu_t *cm, const vec2_t origin)
 
         case FileSelect:
         {
-            auto object = (MenuFileSelect_t*)cm->object;
-            const int32_t MenuFileSelect_scrollbar_rightedge[2] = { 160<<16, 284<<16 };
-            int32_t i, selected = 0;
-
-            Menu_Pre(cm->menuID);
-
-            Menu_PreDrawBackground(cm->menuID, origin);
-
-            if (object->title != NoTitle)
-                Menu_DrawTopBar(origin);
-
-
-            // black translucent background underneath file lists
-            Menu_BlackRectangle(origin.x + (36<<16), origin.y + (42<<16), 248<<16, 123<<16, 1|32);
-
-            // path
-            Bsnprintf(tempbuf, sizeof(tempbuf), "Path: %s", object->destination);
-            mgametext(origin.x + object->format[0]->pos.x, origin.y + (32<<16), tempbuf);
-
-            uint8_t column_status[2] = { 0, MT_RightSide };
-
-            for (i = 0; i < 2; ++i)
-            {
-                if (object->findhigh[i])
-                {
-                    BUILDVFS_FIND_REC *dir;
-                    int32_t y = 0;
-                    const int32_t y_upper = object->format[i]->pos.y;
-                    const int32_t y_lower = klabs(object->format[i]->bottomcutoff);
-
-                    int32_t totalHeight = 0;
-                    for (dir = object->findhigh[i]->usera; dir; dir = dir->next)
-                    {
-                        y += object->font[i]->get_yline();
-                        totalHeight = y;
-                        y += object->getMarginBottom(i);
-                    }
-                    y = 0;
-
-                    int32_t ydim_upper, ydim_lower;
-                    if (y_upper + totalHeight > y_lower)
-                    {
-                        ydim_upper = ydim_from_200_16(origin.y + y_upper);
-                        ydim_lower = ydim_from_200_16(origin.y + y_lower);
-                    }
-                    else
-                    {
-                        ydim_upper = 0;
-                        ydim_lower = ydim-1;
-                    }
-
-                    for (dir = object->findhigh[i]->usera; dir; dir = dir->next)
-                    {
-                        uint8_t status = column_status[i];
-                        if (dir == object->findhigh[i] && object->currentList == i)
-                            status |= MT_Selected;
-
-                        // pal = dir->source==BUILDVFS_SOURCE_ZIP ? 8 : 2
-
-                        Menu_Run_AbbreviateNameIntoBuffer(dir->name, USERMAPENTRYLENGTH);
-
-                        const int32_t thisx = object->format[i]->pos.x;
-                        const int32_t thisy = y - object->scrollPos[i];
-
-                        int32_t const height = object->font[i]->get_yline();
-
-                        if (0 <= thisy + height && thisy <= klabs(object->format[i]->bottomcutoff) - object->format[i]->pos.y)
-                        {
-                            status |= MT_YCenter;
-
-                            const int32_t mousex = origin.x + thisx;
-                            const int32_t mousey = origin.y + y_upper + thisy + ((height>>17)<<16);
-
-                            vec2_t textdim = Menu_Text(mousex, mousey, object->font[i], tempbuf, status, ydim_upper, ydim_lower);
-
-                            if (MOUSEACTIVECONDITIONAL(cm == m_currentMenu && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, textdim.x, object->font[i]->get_yline())))
-                            {
-                                if (MOUSEWATCHPOINTCONDITIONAL(Menu_MouseOutsideBounds(&m_prevmousepos, mousex, mousey, textdim.x, object->font[i]->get_yline())))
-                                {
-                                    object->findhigh[i] = dir;
-                                    object->currentList = i;
-
-                                    Menu_RunInput_FileSelect_MovementVerify(object);
-                                }
-
-                                if (!m_mousecaught && g_mouseClickState == MOUSE_RELEASED && !Menu_MouseOutsideBounds(&m_mousedownpos, mousex, mousey, textdim.x, object->font[i]->get_yline()))
-                                {
-                                    object->findhigh[i] = dir;
-                                    object->currentList = i;
-
-                                    Menu_RunInput_FileSelect_MovementVerify(object);
-
-                                    m_mousecaught = 1;
-                                    selected = 1;
-                                }
-                            }
-                        }
-
-                        y += object->font[i]->get_yline() + object->getMarginBottom(i);
-                    }
-
-                    Menu_RunScrollbar(cm, object->format[i], y_upper + totalHeight, &object->scrollPos[i], MenuFileSelect_scrollbar_rightedge[i], origin);
-                }
-            }
-
-            Menu_PreDraw(cm->menuID, NULL, origin);
-
-            if (object->title != NoTitle)
-                Menu_DrawTopBarCaption(object->title, origin);
-
-            if (selected)
-            {
-                Menu_RunInput_FileSelect_Select(object);
-
-                S_PlaySound(PISTOL_BODYHIT);
-
-                m_mousecaught = 1;
-            }
-
+            int const fileSelectSound = PISTOL_BODYHIT;
+#include "menu_file_select_draw.inc"
             break;
         }
 
@@ -7574,14 +7472,8 @@ static void Menu_RunInput(Menu_t *cm)
             if (object == &M_USERMAP && KB_KeyPressed(sc_BackSpace))
             {
                 KB_ClearKeyDown(sc_BackSpace);
-                size_t length = Bstrlen(object->destination);
-                if (length > 1 && length + 3 < BMAX_PATH)
-                {
-                    Bstrcat(object->destination, "../");
-                    Bcorrectfilename(object->destination, 1);
-                    Bstrcpy(object->lastdir, object->destination);
+                if (AndroidMenu::selectParentDirectory(object))
                     Menu_FileSelectInit(object);
-                }
                 break;
             }
 #endif

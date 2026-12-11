@@ -3422,7 +3422,9 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
         return;
     }
 
-    if (!waloff[globalpicnum])
+    // Skybox faces have their own pixels, independent of the base ART tile.
+    bool const depthOnly = !waloff[globalpicnum] && !(pth->flags & PTH_SKYBOX);
+    if (depthOnly)
     {
         tsiz.x = tsiz.y = 1;
         glColorMask(false, false, false, false); //Hack to update Z-buffer for invalid mirror textures
@@ -3637,6 +3639,21 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
     if (skyzbufferhack_pass)
         pc[3] = 0.01f;
 
+#ifdef __ANDROID__
+    if (drawingskybox && !skyzbufferhack_pass)
+    {
+        static int remainingSkyReports = 12;
+        static int lastSkyTexture;
+        if (remainingSkyReports > 0 && lastSkyTexture != int(pth->glpic))
+        {
+            --remainingSkyReports;
+            lastSkyTexture = int(pth->glpic);
+            LOG_F(INFO, "Polymost skybox: tile=%d face=%d pal=%d shade=%d hasART=%d depthOnly=%d color=%.2f,%.2f,%.2f",
+                  globalpicnum, drawingskybox, globalpal, globalshade, waloff[globalpicnum] != 0,
+                  depthOnly, pc[0], pc[1], pc[2]);
+        }
+    }
+#endif
     glColor4f(pc[0], pc[1], pc[2], pc[3]);
 
     //POGOTODO: remove this, replace it with a shader implementation
@@ -3795,7 +3812,7 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
         }
 #endif
 
-        if (!waloff[globalpicnum])
+        if (depthOnly)
             glColorMask(true, true, true, true);
 
         return;
@@ -3880,7 +3897,7 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
         skyzbufferhack_pass--;
     }
 
-    if (!waloff[globalpicnum])
+    if (depthOnly)
         glColorMask(true, true, true, true);
 }
 

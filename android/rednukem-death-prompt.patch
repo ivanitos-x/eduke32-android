@@ -1,0 +1,70 @@
+diff --git a/source/rr/src/game.cpp b/source/rr/src/game.cpp
+--- a/source/rr/src/game.cpp
++++ b/source/rr/src/game.cpp
+@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ #include "duke3d.h"
+ #ifdef __ANDROID__
+ #include "android_automap.h"
++#include "android_death_menu.h"
+ #endif
+ #include "compat.h"
+ #include "renderlayer.h"
+@@ -6388,6 +6389,11 @@ void G_HandleLocalKeys(void)
+         return;
+     }
+ 
++#ifdef __ANDROID__
++    if (AndroidShowDeathPrompt(myconnectindex))
++        return;
++#endif
++
+     if (ud.recstat == 2)
+     {
+         ControlInfo noshareinfo;
+diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
+--- a/source/rr/src/menus.cpp
++++ b/source/rr/src/menus.cpp
+@@ -2895,6 +2895,9 @@ static void Menu_PreDraw(MenuID_t cm, MenuEntry_t *entry, const vec2_t origin)
+         videoFadeToBlack(1);
+         Bsprintf(tempbuf, "Load last game:\n\"%s\"", g_quickload->name);
+         Menu_DrawVerifyPrompt(origin.x, origin.y, tempbuf, 2);
++#ifdef __ANDROID__
++        mgametextcenter(origin.x, origin.y + (90 << 16) + MF_Bluefont.get_yline() * 2, "Tap to load. Back to cancel.");
++#endif
+         break;
+ 
+     case MENU_LOAD:
+@@ -4812,6 +4815,13 @@ static void Menu_Verify(int32_t input)
+         break;
+ 
+     case MENU_RESETPLAYER:
++#ifdef __ANDROID__
++        if (!input)
++        {
++            Menu_Change(MENU_CLOSE);
++            break;
++        }
++#endif
+         switch (input)
+         {
+         default:
+diff --git a/source/rr/src/in_android.cpp b/source/rr/src/in_android.cpp
+--- a/source/rr/src/in_android.cpp
++++ b/source/rr/src/in_android.cpp
+@@ -40,6 +40,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ #include "_control.h"
+ 
+ #include "menus.h"
++#include "android_death_prompt.h"
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -450,6 +451,8 @@ int32_t AndroidRead(portableread_t r)
+             rv = TOUCH_SCREEN_BLANK_TAP;
+         else if (consoleShown)
+             rv = TOUCH_SCREEN_CONSOLE;
++        else if ((g_player[myconnectindex].ps->gm & MODE_MENU) && g_currentMenu == MENU_RESETPLAYER)
++            rv = TOUCH_SCREEN_DEATH_PROMPT;
+         else if ((g_player[myconnectindex].ps->gm & MODE_MENU) && (g_currentMenu == MENU_USERMAP || g_currentMenu == MENU_NETUSERMAP))
+             rv = TOUCH_SCREEN_USERMAP;
+         else if ((g_player[myconnectindex].ps->gm & MODE_MENU) == MODE_MENU && g_currentMenu != MENU_MAIN)

@@ -1,0 +1,48 @@
+// Android compatibility module, loaded after the original BloodCM scripts.
+// Slot 6 uses native weapon ID 5 with three script-managed variants.
+gamevar EDUKE_BCM_VARIANT 0 1
+gamevar EDUKE_BCM_SLOT 0 1
+
+appendevent EVENT_GETWEAPONVARIANTS
+    ifvare RETURN 5
+    ifvare player[THISACTOR].weapon_pos 0
+    ifvare player[THISACTOR].kickback_pic 0
+    ifvare tntalt 0
+    ifvare changeweappos 0
+    ifvarg player[THISACTOR].gotweapon 5 0
+    {
+        setvarvar RETURN WEAPON_VAR_TNT
+        shiftvarl RETURN 8
+        orvar RETURN 4096
+        ifinwater nullop
+        else ifvarg TNT_AMMOAMOUNT 0 orvar RETURN 1
+        ifvarg PROXIMITYMINE_AMMOAMOUNT 0 orvar RETURN 2
+        ifvarg REMOTETNT_AMMOAMOUNT 0 orvar RETURN 4
+    }
+endevent
+
+appendevent EVENT_SELECTWEAPONVARIANT
+    setvarvar EDUKE_BCM_SLOT RETURN
+    andvar EDUKE_BCM_SLOT 255
+    ifvare EDUKE_BCM_SLOT 5
+    {
+        setvarvar EDUKE_BCM_VARIANT RETURN
+        shiftvarr EDUKE_BCM_VARIANT 8
+        ifvare player[THISACTOR].curr_weapon 5
+        {
+            setvar LIGHTERENABLE 0
+            setvar buttonnum 1
+            setvarvar changeweappos EDUKE_BCM_VARIANT
+            setplayer[THISACTOR].weapon_pos -1
+            setvar RETURN -1
+        }
+        else
+        {
+            // The native switch will raise slot 6 using the chosen variant.
+            setvarvar WEAPON_VAR_TNT EDUKE_BCM_VARIANT
+            ifvare EDUKE_BCM_VARIANT 1 setplayer[THISACTOR].ammo_amount 5 TNT_AMMOAMOUNT
+            ifvare EDUKE_BCM_VARIANT 2 setplayer[THISACTOR].ammo_amount 5 PROXIMITYMINE_AMMOAMOUNT
+            ifvare EDUKE_BCM_VARIANT 3 setplayer[THISACTOR].ammo_amount 5 REMOTETNT_AMMOAMOUNT
+        }
+    }
+endevent

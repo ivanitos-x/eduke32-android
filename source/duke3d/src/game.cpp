@@ -31,6 +31,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "crc32.h"
 #include "demo.h"
 #include "duke3d.h"
+#ifdef __ANDROID__
+#include "android_automap.h"
+#endif
 #include "input.h"
 #include "menus.h"
 #include "microprofile.h"
@@ -46,6 +49,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #ifdef __ANDROID__
 #include "android.h"
+#include "android_death_menu.h"
 #endif
 
 #include "vfs.h"
@@ -4645,6 +4649,11 @@ void G_HandleLocalKeys(void)
 //    CONTROL_ProcessBinds();
     auto &myplayer = *g_player[myconnectindex].ps;
 
+#ifdef __ANDROID__
+    if (AndroidShowDeathPrompt(myconnectindex))
+        return;
+#endif
+
     if (ud.recstat == 2 || (myplayer.gm & MODE_MENU) == MODE_MENU)
     {
         ControlInfo noshareinfo;
@@ -5183,15 +5192,7 @@ FAKE_F3:
     {
         CONTROL_ClearButton(gamefunc_Map);
 #ifdef __ANDROID__
-        ud.overhead_on = ud.overhead_on ? 0 : 2;
-        ud.last_overhead = ud.overhead_on;
-        ud.scrollmode = ud.overhead_on != 0;
-        if (ud.scrollmode)
-        {
-            ud.folx = g_player[screenpeek].ps->opos.x;
-            ud.foly = g_player[screenpeek].ps->opos.y;
-            ud.fola = fix16_to_int(g_player[screenpeek].ps->oq16ang);
-        }
+        AndroidAutomap::toggle(ud, *g_player[screenpeek].ps);
 #else
         if (ud.last_overhead != ud.overhead_on && ud.last_overhead)
         {
@@ -6214,6 +6215,9 @@ static void G_Startup(void)
     timerSetCallback(gameTimerHandler);
 
     initcrc32table();
+
+    if (g_gameType & GAMEFLAG_RRRA)
+        G_GameExit("Redneck Rampage: Rides Again detected. Rides Again gameplay support is not available in this build.");
 
     G_CompileScripts();
 

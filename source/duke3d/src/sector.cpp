@@ -2626,6 +2626,63 @@ static int P_CheckDetonatorSpecialCase(DukePlayer_t *const pPlayer, int weaponNu
     return 0;
 }
 
+// GET takes the native weapon ID in RETURN and returns an availability mask
+// (bits 0-7) and the current variant (1-8 in bits 8-11), with bit 12 set.
+// SELECT takes the weapon ID in bits 0-7 and the chosen variant in bits 8-11.
+// It returns -1 to consume the weapon switch or leaves RETURN unchanged.
+static bool P_CycleWeaponVariant(DukePlayer_t const *pPlayer, int playerNum, int weapon, int direction, bool entering)
+{
+    if (!VM_HaveEvent(EVENT_GETWEAPONVARIANTS) || !VM_HaveEvent(EVENT_SELECTWEAPONVARIANT))
+        return false;
+
+    int const variants = VM_OnEventWithReturn(EVENT_GETWEAPONVARIANTS, pPlayer->i, playerNum, weapon);
+    if (variants < 0 || !(variants & (1 << 12)))
+        return false;
+
+    int const current = (variants >> 8) & 15;
+    if (!entering && (current < 1 || current > 8))
+        return false;
+
+    int const start = entering ? (direction > 0 ? 0 : 9) : current;
+    for (int variant = start + direction; variant >= 1 && variant <= 8; variant += direction)
+        if (variants & (1 << (variant - 1)))
+            return VM_OnEventWithReturn(EVENT_SELECTWEAPONVARIANT, pPlayer->i, playerNum,
+                                        weapon | (variant << 8)) == -1;
+
+    return false;
+}
+
+static int P_CycleWeapon(DukePlayer_t *const pPlayer, int direction)
+{
+    // Keep native variants adjacent so Previous uses the reverse of Next.
+    static constexpr int order[] = {
+        KNEE_WEAPON, PISTOL_WEAPON, SHOTGUN_WEAPON, CHAINGUN_WEAPON, RPG_WEAPON,
+        HANDBOMB_WEAPON, SHRINKER_WEAPON, GROW_WEAPON, DEVISTATOR_WEAPON,
+        TRIPBOMB_WEAPON, FREEZE_WEAPON, FLAMETHROWER_WEAPON,
+    };
+    constexpr int count = sizeof(order) / sizeof(order[0]);
+    int const current = pPlayer->curr_weapon == HANDREMOTE_WEAPON ? HANDBOMB_WEAPON : pPlayer->curr_weapon;
+    int index = 0;
+    while (index < count && order[index] != current)
+        ++index;
+
+    // Include the current weapon as a fallback if no other weapon is usable.
+    for (int visited = 0; visited < count; ++visited)
+    {
+        index = (index + direction + count) % count;
+        int const weapon = order[index];
+
+        if ((weapon == GROW_WEAPON && !PLUTOPAK) || (weapon == FLAMETHROWER_WEAPON && !WORLDTOUR))
+            continue;
+
+        if (((pPlayer->gotweapon & (1 << weapon)) && pPlayer->ammo_amount[weapon] > 0)
+            || P_CheckDetonatorSpecialCase(pPlayer, weapon))
+            return weapon;
+    }
+
+    return KNEE_WEAPON;
+}
+
 void P_HandleSharedKeys(int playerNum)
 {
     auto const pPlayer = g_player[playerNum].ps;
@@ -2844,6 +2901,49 @@ CHECKINV1:
 
         weaponNum = ((playerBits&SK_WEAPON_MASK)>>SK_WEAPON_BITS) - 1;
 
+#ifdef __ANDROID__
+        // DukePlus implements these variants in its number-key events,
+        // independently of the engine's weapon IDs.
+        if ((weaponNum == 10 || weaponNum == 11) && pPlayer->weapon_pos == 0 &&
+            pPlayer->kickback_pic == 0 && !pPlayer->reloading &&
+            Gv_GetVarByLabel("chwep", -1, pPlayer->i, playerNum) >= 0 &&
+            Gv_GetVarByLabel("FAKERELOAD", -1, pPlayer->i, playerNum) == 0)
+        {
+            auto value = [&](const char *name) { return Gv_GetVarByLabel(name, 0, pPlayer->i, playerNum); };
+            int const slot = pPlayer->curr_weapon;
+            bool available = false, alternate = false;
+            switch (slot)
+            {
+                case PISTOL_WEAPON:
+                {
+                    int const akimbo = Gv_GetVarByLabel("akimbo", -1, pPlayer->i, playerNum);
+                    available = value("useakimbo") == 1 && (akimbo == 0 || akimbo == 1);
+                    alternate = akimbo == 1;
+                    break;
+                }
+                case SHOTGUN_WEAPON:
+                {
+                    int const shotgun = value("ALTSHOTGUN");
+                    available = (shotgun & 2) && (shotgun & (1 | 16));
+                    alternate = (shotgun & 4) != 0;
+                    break;
+                }
+                case CHAINGUN_WEAPON:
+                {
+                    int const chaingun = value("ALTCHAINGUN");
+                    available = (chaingun & (1 | 8)) == (1 | 8);
+                    alternate = (chaingun & 2) != 0;
+                    break;
+                }
+            }
+            if (available && (alternate == (weaponNum == 10)))
+            {
+                VM_OnEventWithReturn(EVENT_WEAPKEY1 + slot, pPlayer->i, playerNum, slot);
+                weaponNum = -1;
+            }
+        }
+#endif
+
         switch ((int32_t)weaponNum)
         {
         case -1:
@@ -2886,95 +2986,14 @@ CHECKINV1:
             {
                 if (weaponNum >= 12) // hack
                     weaponNum++;
-                if (weaponNum == 10 || weaponNum == 11)
+                bool const cycling = weaponNum == 10 || weaponNum == 11;
+                int const cycleDirection = weaponNum == 10 ? -1 : 1;
+                if (cycling)
                 {
-                    int currentWeapon = pPlayer->curr_weapon;
-
-                    weaponNum = (weaponNum == 10 ? -1 : 1);  // JBF: prev (-1) or next (1) weapon choice
-                    int i = currentWeapon;
-
-                    while ((currentWeapon >= 0 && currentWeapon < 11) || (PLUTOPAK && currentWeapon == GROW_WEAPON) || (WORLDTOUR && currentWeapon == FLAMETHROWER_WEAPON))
-                    {
-                        // this accounts for the expander when handling next/previous
-
-                        switch (currentWeapon)
-                        {
-                            case DEVISTATOR_WEAPON:
-                                if ((int32_t) weaponNum == -1)
-                                {
-                                    if (PLUTOPAK)
-                                        currentWeapon = GROW_WEAPON;
-                                    else
-                                        currentWeapon--;
-                                }
-                                else
-                                    currentWeapon++;
-                                break;
-
-                            case GROW_WEAPON:
-                                currentWeapon = ((int32_t) weaponNum == -1) ? SHRINKER_WEAPON : DEVISTATOR_WEAPON;
-                                break;
-
-                            case SHRINKER_WEAPON:
-                                if ((int32_t)weaponNum == 1)
-                                {
-                                    if (PLUTOPAK)
-                                        currentWeapon = GROW_WEAPON;
-                                    else
-                                        currentWeapon++;
-                                }
-                                else
-                                    currentWeapon--;
-                                break;
-
-                            case KNEE_WEAPON:
-                                if ((int32_t) weaponNum == -1)
-                                {
-                                    if (WORLDTOUR)
-                                        currentWeapon = FLAMETHROWER_WEAPON;
-                                    else
-                                        currentWeapon = FREEZE_WEAPON;
-                                }
-                                else
-                                    currentWeapon++;
-                                break;
-
-                            case FLAMETHROWER_WEAPON:
-                                currentWeapon = ((int32_t) weaponNum == -1) ? FREEZE_WEAPON : KNEE_WEAPON;
-                                break;
-
-                            case FREEZE_WEAPON:
-                                if ((int32_t)weaponNum == 1)
-                                {
-                                    if (WORLDTOUR)
-                                        currentWeapon = FLAMETHROWER_WEAPON;
-                                    else
-                                        currentWeapon = KNEE_WEAPON;
-                                }
-                                else
-                                    currentWeapon--;
-                                break;
-
-                            case HANDREMOTE_WEAPON:
-                                i = currentWeapon = HANDBOMB_WEAPON;
-                                fallthrough__;
-                            default:
-                                currentWeapon += weaponNum;
-                                break;
-                        }
-
-                        if (((pPlayer->gotweapon & (1<<currentWeapon)) && pPlayer->ammo_amount[currentWeapon] > 0) || P_CheckDetonatorSpecialCase(pPlayer, currentWeapon))
-                        {
-                            weaponNum = currentWeapon;
-                            break;
-                        }
-
-                        if (i == currentWeapon) // absolutely no weapons, so use foot
-                        {
-                            weaponNum = KNEE_WEAPON;
-                            break;
-                        }
-                    }
+                    if (P_CycleWeaponVariant(pPlayer, playerNum, pPlayer->curr_weapon, cycleDirection, false))
+                        weaponNum = -1;
+                    else
+                        weaponNum = P_CycleWeapon(pPlayer, cycleDirection);
 
                     if (weaponNum == SHRINKER_WEAPON && (pPlayer->gotweapon & (1<<SHRINKER_WEAPON)))
                         pPlayer->subweapon &= ~(1 << GROW_WEAPON);
@@ -2987,7 +3006,7 @@ CHECKINV1:
                 }
 
                 // last used weapon will depend on subweapon
-                if (weaponNum >= 13) // alt weapon, last used weapon
+                if ((int32_t)weaponNum >= 13) // alt weapon, last used weapon
                 {
                     uint32_t const weaponNumSwitch = weaponNum == 14 ? pPlayer->last_used_weapon : pPlayer->curr_weapon;
                     switch (weaponNumSwitch)
@@ -3009,7 +3028,13 @@ CHECKINV1:
 
                 P_SetWeaponGamevars(playerNum, pPlayer);
 
-                weaponNum = VM_OnEventWithReturn(EVENT_SELECTWEAPON,pPlayer->i,playerNum, weaponNum);
+                uint32_t const cycleChoice = weaponNum;
+                if ((int32_t)weaponNum != -1)
+                    weaponNum = VM_OnEventWithReturn(EVENT_SELECTWEAPON,pPlayer->i,playerNum, weaponNum);
+                bool const useCycleChoice = cycling && weaponNum == cycleChoice;
+                if (useCycleChoice && weaponNum < MAX_WEAPONS && weaponNum != (uint32_t)pPlayer->curr_weapon &&
+                    P_CycleWeaponVariant(pPlayer, playerNum, weaponNum, cycleDirection, true))
+                    weaponNum = -1;
 
                 if ((int32_t)weaponNum != -1 && weaponNum < MAX_WEAPONS)
                 {
@@ -3019,7 +3044,7 @@ CHECKINV1:
                         weaponNum = HANDREMOTE_WEAPON;
                     }
 
-                    if (weaponNum == SHRINKER_WEAPON && PLUTOPAK)   // JBF 20040116: so we don't select the grower with v1.3d
+                    if (!useCycleChoice && weaponNum == SHRINKER_WEAPON && PLUTOPAK)   // JBF 20040116: so we don't select the grower with v1.3d
                     {
                         if (screenpeek == playerNum) pus = NUMPAGES;
 
@@ -3047,7 +3072,7 @@ CHECKINV1:
                             pPlayer->subweapon &= ~(1<<GROW_WEAPON);
                     }
 
-                    if (weaponNum == FREEZE_WEAPON && WORLDTOUR)
+                    if (!useCycleChoice && weaponNum == FREEZE_WEAPON && WORLDTOUR)
                     {
                         if (screenpeek == playerNum) pus = NUMPAGES;
 

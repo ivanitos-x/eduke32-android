@@ -416,7 +416,29 @@ extern "C" int SDL_main(int argc, char **argv)
         std::ifstream presetInput((configDir + "/android-game-preset.txt").c_str());
         std::string preset;
         std::getline(presetInput, preset);
-        std::string directMarker = configDir + "/" + (preset == "bloodcm" ? "android-bloodcm-dir.txt.direct" : "android-game-dir.txt.direct");
+        std::string bloodcmWeaponModule;
+        if (preset == "bloodcm")
+        {
+            char const *moduleName = "eduke-bloodcm-weapon-variants.con";
+            size_t size = 0;
+            if (void *data = SDL_LoadFile(moduleName, &size))
+            {
+                std::string path = configDir + "/" + moduleName;
+                std::ofstream output(path, std::ios::binary | std::ios::trunc);
+                output.write(static_cast<char const *>(data), size);
+                output.close();
+                SDL_free(data);
+                if (output)
+                    bloodcmWeaponModule = path;
+            }
+            if (bloodcmWeaponModule.empty())
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not load the BloodCM weapon variants module");
+        }
+
+        char const *presetDirectMarker = preset == "bloodcm" ? "android-bloodcm-dir.txt.direct" :
+                             preset == "redneck" ? "android-redneck-dir.txt.direct" :
+                             preset == "exhumed" ? "android-exhumed-dir.txt.direct" : "android-game-dir.txt.direct";
+        std::string directMarker = configDir + "/" + presetDirectMarker;
         std::ifstream directInput(directMarker);
         if (directInput.is_open() && !androidEmergencyStart)
         {
@@ -426,7 +448,9 @@ extern "C" int SDL_main(int argc, char **argv)
                 return 1;
             }
             unsetenv("DUKE3DGRP");
-            std::string cfg = preset == "bloodcm" ? "bloodcm-android.cfg" : "eduke32.cfg";
+            std::string cfg = preset == "bloodcm" ? "bloodcm-android.cfg" :
+                              preset == "redneck" ? "rednukem.cfg" :
+                              preset == "exhumed" ? "pcexhumed.cfg" : "eduke32.cfg";
 #ifdef POLYMER
             nogl = AndroidOpenGLEnabled(folder + "/" + cfg) ? 0 : 1;
 #endif
@@ -441,6 +465,8 @@ extern "C" int SDL_main(int argc, char **argv)
                 // Group lookup expects a name in the current search directory.
                 group.erase(0, folder.size() + 1);
                 directArgs.insert(directArgs.end(),{"-gamegrp",group.c_str(),"-x",script.c_str(),"-h","bloodcm.def"});
+                if (!bloodcmWeaponModule.empty())
+                    directArgs.insert(directArgs.end(), {"-mx", bloodcmWeaponModule.c_str()});
                 g_bloodCMCompat=1;
             }
             for(int i=1;i<argc;++i)directArgs.push_back(argv[i]);
@@ -492,6 +518,8 @@ extern "C" int SDL_main(int argc, char **argv)
             launchArgs.push_back(groupName.c_str());
             launchArgs.push_back("-x");
             launchArgs.push_back(script.c_str());
+            if (!bloodcmWeaponModule.empty())
+                launchArgs.insert(launchArgs.end(), {"-mx", bloodcmWeaponModule.c_str()});
             launchArgs.push_back("-h");
             launchArgs.push_back("bloodcm.def");
             launchArgs.push_back("-cfg");

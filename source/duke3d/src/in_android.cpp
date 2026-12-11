@@ -40,6 +40,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "_control.h"
 
 #include "menus.h"
+#include "android_death_prompt.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -394,6 +395,8 @@ int32_t AndroidRead(portableread_t r)
             rv = TOUCH_SCREEN_BLANK_TAP;
         else if (consoleShown)
             rv = TOUCH_SCREEN_CONSOLE;
+        else if ((g_player[myconnectindex].ps->gm & MODE_MENU) && g_currentMenu == MENU_RESETPLAYER)
+            rv = TOUCH_SCREEN_DEATH_PROMPT;
         else if ((g_player[myconnectindex].ps->gm & MODE_MENU) && (g_currentMenu == MENU_USERMAP || g_currentMenu == MENU_NETUSERMAP))
             rv = TOUCH_SCREEN_USERMAP;
         else if ((g_player[myconnectindex].ps->gm & MODE_MENU) == MODE_MENU && g_currentMenu != MENU_MAIN)

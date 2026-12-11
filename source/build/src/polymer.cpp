@@ -76,6 +76,9 @@ int32_t pr_shadowcount        = 5;
 int32_t pr_shadowdetail       = 4;
 int32_t pr_shadowfiltering    = 1;
 int32_t pr_shadows            = 1;
+#ifdef __ANDROID__
+static int androidShadowTargets = 0;
+#endif
 float   pr_specularfactor     = 1.0f;
 int32_t pr_specularmapping    = 1;
 float   pr_specularpower      = 15.0f;
@@ -482,8 +485,9 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
         // frag_prog
 
         "  float shadeLookup = length(horizDistance) * (1.0 / 1.024) * visibility + shadeOffset;\n"
-        "  float colorIndex = texture2D(artMap, commonTexCoord.st).r * 256.0;\n"
 #ifdef __ANDROID__
+        "  float artIndex = floor(texture2D(artMap, commonTexCoord.st).r * 255.0 + 0.5);\n"
+        "  float colorIndex = artIndex + 0.5;\n"
         "  vec3 texelNear; vec3 texelFar;\n"
         "#ifdef PR_PACKED_PALETTE\n"
         "    texelNear = texture2D(lookupMap, vec2(colorIndex, floor(shadeLookup) + 0.5) * lookupScale).rgb;\n"
@@ -491,11 +495,15 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
         "    diffuseTexel.rgb = texture2D(lookupMap, vec2(colorIndex, 0.5) * lookupScale).rgb;\n"
         "#else\n"
         PR_LOOKUP_SAMPLE
+        "    colorIndexNear = (floor(colorIndexNear * 255.0 + 0.5) + 0.5) / 256.0;\n"
+        "    colorIndexFar = (floor(colorIndexFar * 255.0 + 0.5) + 0.5) / 256.0;\n"
+        "    colorIndexFullbright = (floor(colorIndexFullbright * 255.0 + 0.5) + 0.5) / 256.0;\n"
         "    texelNear = texture2D(basePalMap, vec2(colorIndexNear, 0.5)).rgb;\n"
         "    texelFar = texture2D(basePalMap, vec2(colorIndexFar, 0.5)).rgb;\n"
         "    diffuseTexel.rgb = texture2D(basePalMap, vec2(colorIndexFullbright, 0.5)).rgb;\n"
         "#endif\n"
 #else
+        "  float colorIndex = texture2D(artMap, commonTexCoord.st).r * 256.0;\n"
         PR_LOOKUP_SAMPLE
         "  vec3 texelNear = texture2D(basePalMap, vec2(colorIndexNear, 0.5)).rgb;\n"
         "  vec3 texelFar = texture2D(basePalMap, vec2(colorIndexFar, 0.5)).rgb;\n"
@@ -504,7 +512,11 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
         "\n"
         "#ifndef PR_LIGHTING_PASS\n"
         "  result.rgb = mix(texelNear, texelFar, fract(shadeLookup));\n"
+#ifdef __ANDROID__
+        "  result.a = float(artIndex < 255.0);\n"
+#else
         "  result.a = float(colorIndex != 256.0);\n"
+#endif
         "#endif\n"
         "\n",
     },
@@ -705,10 +717,22 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
         // vert_prog
         "",
         // frag_def
+#ifdef __ANDROID__
+        "uniform sampler2D shadowMap;\n"
+        "\n",
+        // frag_prog
+        "  vec4 shadowCoord = gl_TexCoord[2];\n"
+        "  if (shadowCoord.w > 0.0) {\n"
+        "    vec3 shadowUVW = shadowCoord.xyz / shadowCoord.w;\n"
+        "    if (all(greaterThanEqual(shadowUVW, vec3(0.0))) && all(lessThanEqual(shadowUVW, vec3(1.0))))\n"
+        "      shadowResult = step(shadowUVW.z - 0.001, texture2D(shadowMap, shadowUVW.xy).r);\n"
+        "  }\n"
+#else
         "uniform sampler2DShadow shadowMap;\n"
         "\n",
         // frag_prog
         "  shadowResult = shadow2DProj(shadowMap, gl_TexCoord[2]).a;\n"
+#endif
         "\n",
     },
     {
@@ -913,6 +937,10 @@ TESStesselator*  prtess;
 static int16_t  cursky;
 static char     curskypal;
 static int8_t   curskyshade;
+#ifdef __ANDROID__
+static bool androidSkyShadeSet;
+static bool androidHasCeilingSky;
+#endif
 static float    curskyangmul = 1;
 
 _pranimatespritesinfo asi;
@@ -937,10 +965,10 @@ int32_t             polymer_init(void)
 #ifdef __ANDROID__
     // Occlusion queries only reduce overdraw. Shadow comparison and 3D LUTs
     // are optional effects, rather than prerequisites for Polymer lighting.
-    pr_shadows = 0;
+    androidShadowTargets = 0;
     pr_highpalookups = 0;
     pr_buckets = 0; // persistent buffer storage is unavailable in GLES2
-    LOG_F(INFO, "Polymer Android: normalized 2D palette/mirror textures, CPU portal visibility, shadows and 3D LUTs disabled.");
+    LOG_F(INFO, "Polymer Android: normalized 2D palette/mirror textures, CPU portal visibility, 3D LUTs disabled.");
     if (!glinfo.texnpot || !glinfo.depthtex || !glinfo.fbos || !glinfo.multitex || !glinfo.glsl)
 #else
     if (!glinfo.texnpot ||
@@ -1000,7 +1028,12 @@ int32_t             polymer_init(void)
 
     inthash_init(&prprogramtable);
 
+#ifdef __ANDROID__
+    polymer_initrendertargets(clamp(pr_shadowcount, 0, 2) + 1);
+    LOG_F(INFO, "Polymer Android: %d shadow maps available (enabled=%d).", androidShadowTargets, pr_shadows);
+#else
     polymer_initrendertargets((pr_shadows ? pr_shadowcount : 0) + 1);
+#endif
 
     // Prime highpalookup maps
     i = 0;
@@ -1256,6 +1289,10 @@ void                polymer_resetlights(void)
 
 void                polymer_loadboard(void)
 {
+#ifdef __ANDROID__
+    androidSkyShadeSet = false;
+    androidHasCeilingSky = false;
+#endif
     int32_t         i;
 
     polymer_freeboard();
@@ -1364,14 +1401,34 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
     if (pr_shadows && lightcount && (pr_shadowcount > 0))
         polymer_prepareshadows();
 
+#ifdef __ANDROID__
+    // The sky in the main view follows the player sector when it has a
+    // parallax ceiling. Continue using the last visible sky indoors.
+    if ((unsigned)dacursectnum < (unsigned)numsectors)
+    {
+        auto const &skySector = sector[dacursectnum];
+        if (skySector.ceilingstat & 1)
+        {
+            polymer_getsky(skySector.ceilingpicnum, skySector.ceilingpal, skySector.ceilingshade);
+            androidHasCeilingSky = true;
+        }
+        else if (!androidHasCeilingSky && (skySector.floorstat & 1))
+            polymer_getsky(skySector.floorpicnum, skySector.floorpal, skySector.floorshade);
+    }
+#endif
+
     // hack for parallax skies
     skyhoriz = horizang;
     if (skyhoriz < -180.0f)
         skyhoriz += 360.0f;
 
+#ifdef EXHUMED_CLASSIC_ART_SKY
+    pth = nullptr;
+#else
     drawingskybox = 1;
     pth = texcache_fetch(cursky, 0, 0, DAMETH_NOMASK);
     drawingskybox = 0;
+#endif
 
     // if it's not a skybox, make the sky parallax
     // DEFAULT_ARTSKY_ANGDIV is computed from eyeballed values
@@ -1843,10 +1900,15 @@ void                polymer_drawsprite(int32_t snum)
     switch (cs & CSTAT_SPRITE_ALIGNMENT)
     {
     case CSTAT_SPRITE_ALIGNMENT_WALL:
+    {
         prsectors[tspr->sectnum]->wallsproffset += 0.5f;
         if (!depth || mirrors[depth-1].plane)
-            glPolygonOffset(-(1.f/min(2048, sepldist(globalposx-tspr->x, globalposy-tspr->y)>>2)), -64);
+        {
+            int const distance = clamp(sepldist(globalposx-tspr->x, globalposy-tspr->y) >> 2, 1, 2048);
+            glPolygonOffset(-1.f / distance, -64);
+        }
         break;
+    }
     case CSTAT_SPRITE_ALIGNMENT_FLOOR:
     case CSTAT_SPRITE_ALIGNMENT_SLOPE:
         prsectors[tspr->sectnum]->floorsproffset += 0.5f;
@@ -2078,10 +2140,79 @@ bool polymer_havehighpalookup(uint8_t basepalnum, uint8_t palnum)
 
 
 // CORE
+#ifdef __ANDROID__
+// Conservative test: a ray can reach a sector only if its horizontal
+// angle is covered by every portal on at least one path to that sector.
+static bool polymer_androidPortalAngles(int startSector, uint64_t (&visible)[MAXSECTORS])
+{
+#ifdef YAX_ENABLE
+    if (numyaxbunches)
+        return false;
+#endif
+    uint8_t queued[MAXSECTORS]{};
+    int16_t queue[MAXSECTORS];
+    int head = 0, tail = 1;
+    queue[0] = startSector;
+    queued[startSector] = 1;
+    visible[startSector] = UINT64_MAX;
+    int checksLeft = numwalls * 3;
+
+    auto angleBin = [](int point) {
+        float const x = float(wall[point].x) - globalposx;
+        float const y = float(wall[point].y) - globalposy;
+        return int(floorf(atan2f(y, x) * float(32.0 * M_1_PI))) & 63;
+    };
+
+    while (head != tail)
+    {
+        int const current = queue[head++ % MAXSECTORS];
+        queued[current] = 0;
+        int const end = sector[current].wallptr + sector[current].wallnum;
+        for (int w = sector[current].wallptr; w < end; ++w)
+        {
+            if (--checksLeft < 0)
+                return false;
+            int const next = wall[w].nextsector;
+            if ((unsigned)next >= (unsigned)numsectors || (wall[w].cstat & 32) ||
+                visible[next] == UINT64_MAX)
+                continue;
+            int first = angleBin(w);
+            int last = angleBin(wall[w].point2);
+            int width = (last - first) & 63;
+            if (width > 32)
+            {
+                first = last;
+                width = 64 - width;
+            }
+            uint64_t angleMask = UINT64_MAX;
+            if (width < 31 && wall[w].x != globalposx && wall[w].y != globalposy &&
+                wall[wall[w].point2].x != globalposx && wall[wall[w].point2].y != globalposy)
+            {
+                angleMask = 0;
+                for (int i = -1; i <= width + 1; ++i)
+                    angleMask |= uint64_t(1) << ((first + i) & 63);
+            }
+            uint64_t const added = visible[current] & angleMask & ~visible[next];
+            if (!added)
+                continue;
+            visible[next] |= added;
+            if (!queued[next])
+            {
+                queued[next] = 1;
+                queue[tail++ % MAXSECTORS] = next;
+            }
+        }
+    }
+    return true;
+}
+#endif
+
 static void         polymer_displayrooms(const int16_t dacursectnum)
 {
 #ifdef __ANDROID__
     AndroidPolymerMaterialBatch materialBatch;
+    uint64_t portalAngles[MAXSECTORS]{};
+    bool const usePortalAngles = depth == 0 && polymer_androidPortalAngles(dacursectnum, portalAngles);
 #endif
     usectorptr_t      sec;
     int32_t         i;
@@ -2161,7 +2292,13 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 //     overridematerial = 0;
 
     prcanbucket = 1;
+#ifdef __ANDROID__
+    // Shadow and mirror views must not select the next main-view sky.
+    // A sky chosen from the player sector also takes priority over traversal order.
+    prdidsky = depth != 0 || (sector[dacursectnum].ceilingstat & 1);
+#else
     prdidsky = false;
+#endif
 
 #ifdef __ANDROID__
     uint64_t const passStart = timerGetNanoTicks();
@@ -2360,6 +2497,10 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 
                 queryid[sec->wallptr + i] = 0;
 
+#ifdef __ANDROID__
+                if (usePortalAngles && !portalAngles[wall[sec->wallptr + i].nextsector])
+                    continue;
+#endif
                 if (result || !doquery)
                 {
                     sectorqueue[back++] = wall[sec->wallptr + i].nextsector;
@@ -3442,11 +3583,18 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
     if (sec->floorstat & 1) {
         draw = FALSE;
 
+#ifdef __ANDROID__
+        // A parallax floor is only a fallback for maps with no ceiling sky.
+        // Keep looking for a ceiling in the rest of the visible sectors.
+        if (!prdidsky && !androidHasCeilingSky && !androidSkyShadeSet)
+            polymer_getsky(sec->floorpicnum, sec->floorpal, sec->floorshade);
+#else
         if (!prdidsky)
         {
             polymer_getsky(sec->floorpicnum, sec->floorpal, sec->floorshade);
             prdidsky = true;
         }
+#endif
     }
 
     GLubyte oldcolor[4];
@@ -3493,7 +3641,11 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
 
         if (!prdidsky)
         {
-            polymer_getsky(sec->ceilingpicnum, sec->ceilingpal, sec->ceilingshade);
+#ifdef __ANDROID__
+            androidHasCeilingSky = true;
+            if (!androidSkyShadeSet || cursky != sec->ceilingpicnum || curskypal != sec->ceilingpal)
+#endif
+                polymer_getsky(sec->ceilingpicnum, sec->ceilingpal, sec->ceilingshade);
             prdidsky = true;
         }
     }
@@ -4482,26 +4634,29 @@ void                polymer_updatesprite(int32_t snum)
         break;
     case CSTAT_SPRITE_ALIGNMENT_WALL:
         {
-            int16_t wallnum = ((unsigned)tspr->owner >= MAXSPRITES) ? -1 : ornament[tspr->owner].wall;
-            wallspriteinfo_t *ws = ((unsigned)tspr->owner >= MAXSPRITES) ? nullptr : &ornament[tspr->owner];
-            vec2f_t const vf = { ((float)tspr->xrepeat * (float)sintable[(tspr->ang) & 2047] * (1.0f / 65536.f)) * f,
-                                 ((float)tspr->xrepeat * (float)sintable[(tspr->ang + 1536) & 2047] * (1.0f / 65536.f)) * f};
-
-            polymost_checkornamentedsprite(tspr, &wallnum, ws);
-
             ang = (float)((tspr->ang + 1024) & 2047) * (360.f / 2048.f);
 
-            if (wallnum != -1 && ((ws != nullptr && !ws->invalid) || polymost_testintersection(tspr->xyz, { (int)vf.x, (int)vf.y }, wallnum)))
+            int const wallnum = polymost_findintersectingwall(*tspr);
+            if (wallnum >= 0)
             {
-                fix16_t const ang16 = (gethiq16angle(wall[wallnum].x - POINT2(wallnum).x,
-                                                     wall[wallnum].y - POINT2(wallnum).y) + F16(1536)) & 0x7FFFFFF;
+                auto const &start = wall[wallnum];
+                auto const &end = POINT2(wallnum);
+                int const dx = end.x - start.x;
+                int const dy = end.y - start.y;
+                fix16_t const ang16 = (gethiq16angle(-dx, -dy) + F16(1536)) & 0x7FFFFFF;
 
-                if (fix16_to_float(fix16_abs(getq16angledelta(fix16_from_int(tspr->ang), ang16))) <= MAXINTERSECTIONANGDIFF)
+                if ((dx || dy) && fix16_to_float(fix16_abs(getq16angledelta(fix16_from_int(tspr->ang), ang16))) <= MAXINTERSECTIONANGDIFF)
                 {
-                    if (ws != nullptr)
-                        ws->invalid = 0;
-
                     ang = fix16_to_float(((ang16 + F16(1024)) & 0x7FFFFFF)) * (360.f / 2048.f);
+
+                    // Keep the whole quad just inside the sector so distant walls
+                    // cannot hide it when depth precision falls off.
+                    float const invLength = 1.f / hypotf(float(dx), float(dy));
+                    vec2f_t const normal = { -float(dy) * invLength, float(dx) * invLength };
+                    float const distance = float(tspr->x - start.x) * normal.x + float(tspr->y - start.y) * normal.y;
+                    float const inset = max(0.f, 2.f - distance);
+                    spos[0] += normal.y * inset;
+                    spos[2] -= normal.x * inset;
                 }
             }
 
@@ -4629,9 +4784,28 @@ static void polymer_getsky(int16_t picnum, uint8_t pal, int8_t shade)
 {
     int32_t horizfrac;
 
+#ifdef __ANDROID__
+    // Pick one authored shade for this panorama independently of the
+    // entry sector. In Build a lower shade value is brighter.
+    if (!androidSkyShadeSet || cursky != picnum || curskypal != pal)
+    {
+        int8_t skyShade = shade;
+        for (int i = 0; i < numsectors; ++i)
+        {
+            auto const &sec = sector[i];
+            if ((sec.ceilingstat & 1) && sec.ceilingpicnum == picnum && sec.ceilingpal == pal)
+                skyShade = min<int8_t>(skyShade, sec.ceilingshade);
+            if ((sec.floorstat & 1) && sec.floorpicnum == picnum && sec.floorpal == pal)
+                skyShade = min<int8_t>(skyShade, sec.floorshade);
+        }
+        curskyshade = skyShade;
+    }
+    androidSkyShadeSet = true;
+#else
+    curskyshade = shade;
+#endif
     cursky = picnum;
     curskypal = pal;
-    curskyshade = shade;
 
     getpsky(cursky, &horizfrac, NULL, NULL, NULL);
 
@@ -4655,7 +4829,9 @@ static void polymer_getsky(int16_t picnum, uint8_t pal, int8_t shade)
 void         polymer_drawsky(int16_t tilenum, char palnum, int8_t shade)
 {
     float           pos[3];
+#ifndef EXHUMED_CLASSIC_ART_SKY
     pthtyp*         pth;
+#endif
 
     pos[0] = fglobalposy;
     pos[1] = fglobalposz * (-1.f/16.f);
@@ -4669,6 +4845,12 @@ void         polymer_drawsky(int16_t tilenum, char palnum, int8_t shade)
     glTranslatef(pos[0], pos[1], pos[2]);
     glScalef(1000.0f, 1000.0f, 1000.0f);
 
+#ifdef EXHUMED_CLASSIC_ART_SKY
+    const int oldUseHighTile = usehightile;
+    usehightile = 0;
+    polymer_drawartsky(tilenum, palnum, shade);
+    usehightile = oldUseHighTile;
+#else
     drawingskybox = 1;
     pth = texcache_fetch(tilenum, 0, 0, DAMETH_NOMASK);
     drawingskybox = 0;
@@ -4677,6 +4859,7 @@ void         polymer_drawsky(int16_t tilenum, char palnum, int8_t shade)
         polymer_drawskybox(tilenum, palnum, shade);
     else
         polymer_drawartsky(tilenum, palnum, shade);
+#endif
 
     glPopMatrix();
 }
@@ -4692,13 +4875,13 @@ static void         polymer_initartsky(void)
     }
 }
 
-static inline void polymer_drawartskyquad(int32_t p1, int32_t p2, GLfloat height)
+static inline void polymer_drawartskyquad(int32_t p1, int32_t p2, GLfloat top, GLfloat bottom, GLfloat u0 = 0.0f, GLfloat u1 = 1.0f)
 {
     polymost_startBufferedDrawing(4);
-    polymost_bufferVert({ artskydata[(p1 * 2) + 1], height, artskydata[p1 * 2] }, { 0.f, 0.f });
-    polymost_bufferVert({ artskydata[(p1 * 2) + 1], -height, artskydata[p1 * 2] }, { 0.0f, 1.0f });
-    polymost_bufferVert({ artskydata[(p2 * 2) + 1], -height, artskydata[p2 * 2] }, { 1.0f, 1.0f });
-    polymost_bufferVert({ artskydata[(p2 * 2) + 1], height, artskydata[p2 * 2] }, { 1.0f, 0.0f });
+    polymost_bufferVert({ artskydata[(p1 * 2) + 1], top, artskydata[p1 * 2] }, { u0, 0.f });
+    polymost_bufferVert({ artskydata[(p1 * 2) + 1], bottom, artskydata[p1 * 2] }, { u0, 1.f });
+    polymost_bufferVert({ artskydata[(p2 * 2) + 1], bottom, artskydata[p2 * 2] }, { u1, 1.f });
+    polymost_bufferVert({ artskydata[(p2 * 2) + 1], top, artskydata[p2 * 2] }, { u1, 0.f });
     polymost_finishBufferedDrawing(GL_QUADS);
 }
 
@@ -4708,10 +4891,18 @@ static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shad
     //GLuint          glpics[PSKYOFF_MAX];
     GLfloat         glcolors[PSKYOFF_MAX][3];
     int32_t         i, j;
-    GLfloat         height = 2.45f / 2.0f;
+    constexpr GLfloat baseHalfHeight = 2.45f / 2.0f;
 
-    int32_t dapskybits;
-    const int8_t *dapskyoff = getpsky(tilenum, NULL, &dapskybits, NULL, NULL);
+    int32_t dapskybits, skyYOffset, skyYScale;
+    const int8_t *dapskyoff = getpsky(tilenum, NULL, &dapskybits, &skyYOffset, &skyYScale);
+    dapskybits = clamp(dapskybits, 0, 4);
+
+    // Match the ART mapping used by Polymost: positive texture Y offset
+    // places the center of the image above the unshifted horizon.
+    float const scale = skyYScale > 0 ? skyYScale / 65536.f : 1.f;
+    float const halfHeight = baseHalfHeight * scale;
+    int const tileHeight = tilesiz[tilenum].y;
+    float const center = tileHeight > 0 ? 2.f * halfHeight * skyYOffset / tileHeight : 0.f;
     const int32_t numskytiles = 1<<dapskybits;
     const int32_t numskytilesm1 = numskytiles-1;
 
@@ -4762,12 +4953,22 @@ static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shad
 //    buildgl_bindSamplerObject(0, PTH_TEMP_SKY_HACK);
     while (i < PSKYOFF_MAX)
     {
-        // ... but in case a multi-psky specifies less than 8, repeat cyclically:
-        const int8_t tileofs = j&numskytilesm1;
+#ifdef __ANDROID__
+        // Keep the ART tile count from the map independently of the
+        // number of faces used to draw the sky.
+        int const facesPerTile = (PSKYOFF_MAX / increment) / numskytiles;
+        int const tileofs = (j / facesPerTile) & numskytilesm1;
+        float const u0 = float(j % facesPerTile) / facesPerTile;
+        float const u1 = u0 + 1.0f / facesPerTile;
+#else
+        int const tileofs = j & numskytilesm1;
+        constexpr float u0 = 0.0f, u1 = 1.0f;
+#endif
+
         polymer_inb4rotatesprite(tilenum+dapskyoff[tileofs], palnum, shade, DAMETH_CLAMPED);
         glColor4f(glcolors[tileofs][0], glcolors[tileofs][1], glcolors[tileofs][2], 1.0f);
         //buildgl_bindTexture(GL_TEXTURE_2D, glpics[tileofs]);
-        polymer_drawartskyquad(i, (i + increment) & (PSKYOFF_MAX - 1), height);
+        polymer_drawartskyquad(i, (i + increment) & (PSKYOFF_MAX - 1), center + halfHeight, center - halfHeight, u0, u1);
         polymer_postrotatesprite();
 
         i += increment;
@@ -6817,7 +7018,12 @@ static void         polymer_prepareshadows(void)
 
     int i=0, j=0, k=0;
 
-    while ((k < lightcount) && (j < pr_shadowcount))
+#ifdef __ANDROID__
+    int const shadowLimit = min(pr_shadowcount, androidShadowTargets);
+#else
+    int const shadowLimit = pr_shadowcount;
+#endif
+    while ((k < lightcount) && (j < shadowLimit))
     {
         while (!prlights[i].flags.active)
             i++;
@@ -6939,8 +7145,11 @@ static void         polymer_initrendertargets(int32_t count)
             glTexParameteri(prrts[i].target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         } else {
             prrts[i].target = GL_TEXTURE_2D;
-            prrts[i].xdim = 128 << pr_shadowdetail;
-            prrts[i].ydim = 128 << pr_shadowdetail;
+#ifdef __ANDROID__
+            prrts[i].xdim = prrts[i].ydim = 128 << clamp(pr_shadowdetail, 0, 2);
+#else
+            prrts[i].xdim = prrts[i].ydim = 128 << pr_shadowdetail;
+#endif
             prrts[i].color = 0;
 
             if (pr_ati_fboworkaround) {
@@ -6961,16 +7170,23 @@ static void         polymer_initrendertargets(int32_t count)
 
         glTexImage2D(prrts[i].target, 0, GL_DEPTH_COMPONENT, prrts[i].xdim, prrts[i].ydim, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, NULL);
         glTexParameteri(prrts[i].target, GL_TEXTURE_BASE_LEVEL, 0);
+#ifdef __ANDROID__
+        glTexParameteri(prrts[i].target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(prrts[i].target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+#else
         glTexParameteri(prrts[i].target, GL_TEXTURE_MIN_FILTER, pr_shadowfiltering ? GL_LINEAR : GL_NEAREST);
         glTexParameteri(prrts[i].target, GL_TEXTURE_MAG_FILTER, pr_shadowfiltering ? GL_LINEAR : GL_NEAREST);
+#endif
         glTexParameteri(prrts[i].target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(prrts[i].target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+#ifndef __ANDROID__
         if (i && glinfo.shadow)
         {
             glTexParameteri(prrts[i].target, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
             glTexParameteri(prrts[i].target, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
             glTexParameteri(prrts[i].target, GL_DEPTH_TEXTURE_MODE, GL_ALPHA);
         }
+#endif
 
         glGenFramebuffersEXT(1, &prrts[i].fbo);
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, prrts[i].fbo);
@@ -6988,6 +7204,10 @@ static void         polymer_initrendertargets(int32_t count)
         {
             VLOG_F(LOG_PR, "FBO #%d initialization failed.", i);
         }
+#ifdef __ANDROID__
+        else if (i == androidShadowTargets + 1)
+            ++androidShadowTargets;
+#endif
 
         buildgl_bindTexture(prrts[i].target, 0);
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);

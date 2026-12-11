@@ -40,6 +40,7 @@ extern int g_useCwd;
 #define GAMEFLAG_STANDALONE 0x00000100
 #define GAMEFLAG_NOCLASSIC  0x00000200
 #define GAMEFLAG_NOPOLYMER  0x00000400
+#define GAMEFLAG_RRRA       0x00000800
 #define GAMEFLAGMASK        0x000007FF // flags allowed from grpinfo
 
 extern struct grpfile_t const *g_selectedGrp;

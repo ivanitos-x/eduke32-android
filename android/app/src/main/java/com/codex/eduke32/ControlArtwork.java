@@ -11,8 +11,8 @@ final class ControlArtwork {
     private Path path;
     static final int INVENTORY_PREVIOUS = 8, INVENTORY_NEXT = 9, MAP = 10,
             CONSOLE = 11, PARENT_FOLDER = 12, UP = 13, DOWN = 14, START = 15;
-    static final int ALTERNATE_FIRE = 16;
-    private final Path[] icons = new Path[ALTERNATE_FIRE + 1];
+    static final int ALTERNATE_FIRE = 16, QUICK_SAVE = 17, QUICK_LOAD = 18, CAMERA = 19, PREVIOUS_WEAPON = 20;
+    private final Path[] icons = new Path[PREVIOUS_WEAPON + 1];
 
     void stick(Canvas c, float x, float y, float r, float ax, float ay, boolean active) {
         p.setStyle(Paint.Style.FILL);
@@ -52,7 +52,7 @@ final class ControlArtwork {
         p.setStrokeWidth(.065f);
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setStrokeJoin(Paint.Join.ROUND);
-        int icon=Math.max(0,Math.min(ALTERNATE_FIRE,action));
+        int icon=Math.max(0,Math.min(PREVIOUS_WEAPON,action));
         if(icons[icon]==null) {
         path=new Path();
         switch (icon) {
@@ -82,11 +82,13 @@ final class ControlArtwork {
                 poly(c, .19f,.04f, .40f,.31f, .43f,.43f);
                 poly(c, -.02f,-.10f, -.28f,.06f, -.43f,.01f);
                 break;
-            case 5: // Next weapon: pistol and change arrow.
+            case 5:
+            case PREVIOUS_WEAPON: // Pistol and direction arrow.
                 poly(c, -.47f,-.30f, .31f,-.30f, .31f,-.10f, -.04f,-.10f,
                      -.13f,.25f, -.36f,.25f, -.28f,-.10f, -.47f,-.10f, -.47f,-.30f);
-                poly(c, -.03f,.42f, .46f,.42f, .31f,.27f);
-                line(c, .46f,.42f,.31f,.55f);
+                float direction = icon == PREVIOUS_WEAPON ? -1f : 1f;
+                poly(c, -.03f * direction,.42f, .46f * direction,.42f, .31f * direction,.27f);
+                line(c, .46f * direction,.42f,.31f * direction,.55f);
                 break;
             case 6: // Quick kick: boot.
                 poly(c, -.32f,-.47f, .03f,-.47f, .06f,-.02f, .42f,.17f,
@@ -124,6 +126,21 @@ final class ControlArtwork {
                 break;
             case START:
                 poly(c,-.30f,-.45f,.45f,0,-.30f,.45f,-.30f,-.45f);
+                break;
+            case QUICK_SAVE:
+            case QUICK_LOAD:
+                poly(c, -.48f,-.47f,.29f,-.47f,.48f,-.28f,.48f,.47f,-.48f,.47f,-.48f,-.47f);
+                poly(c, -.27f,-.47f,-.27f,-.23f,.19f,-.23f,.19f,-.47f);
+                float tip = icon == QUICK_SAVE ? .32f : -.08f;
+                float tail = icon == QUICK_SAVE ? -.08f : .32f;
+                float shoulder = icon == QUICK_SAVE ? .15f : .09f;
+                line(c, 0, tail, 0, tip);
+                poly(c, -.16f,shoulder,0,tip,.16f,shoulder);
+                break;
+            case CAMERA:
+                poly(c, -.52f,.34f,-.52f,-.26f,-.26f,-.26f,-.17f,-.42f,
+                        .17f,-.42f,.26f,-.26f,.52f,-.26f,.52f,.34f,-.52f,.34f);
+                path.addCircle(0,.035f,.19f,Path.Direction.CW);
                 break;
             case ALTERNATE_FIRE:
                 path.addCircle(0, 0, .35f, Path.Direction.CW);

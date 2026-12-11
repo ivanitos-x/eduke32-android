@@ -30,6 +30,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 #include "demo.h"
 #include "duke3d.h"
+#ifdef __ANDROID__
+#include "android_automap.h"
+#endif
 #include "input.h"
 #include "mdsprite.h"
 #include "microprofile.h"
@@ -1088,8 +1091,7 @@ void G_DisplayRest(int32_t smoothratio)
         if (ud.overhead_on > 0)
         {
 #ifdef __ANDROID__
-            AndroidApplyMapZoom(&pp->zoom);
-            AndroidApplyMapNavigation(&ud.folx, &ud.foly, &ud.fola, pp->zoom);
+            AndroidAutomap::applyNavigation(ud, pp->zoom);
 #endif
             // smoothratio = min(max(smoothratio,0),65536);
             smoothratio = calc_smoothratio(totalclock, ototalclock);
