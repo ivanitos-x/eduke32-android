@@ -158,7 +158,6 @@ public final class GameActivity extends SDLActivity {
         super.onPause();
     }
     private static native void nativeDisplayRefreshRate(float rate);
-    private static native void nativeQueueRenderer(int mode);
     private DisplayManager displayManager;
     private float requestedRefreshRate;
     private float lastReportedRefreshRate;
@@ -210,32 +209,20 @@ public final class GameActivity extends SDLActivity {
         });
     }
 
-    public void openRendererMenu(int current) {
+    public void confirmRendererRestart(int mode) {
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) return;
-            RendererMode[] modes = RendererMode.values();
-            String[] labels = new String[modes.length];
-            for (int i = 0; i < modes.length; i++) labels[i] = modes[i].title;
-            new android.app.AlertDialog.Builder(this).setTitle("Renderer")
-                    .setSingleChoiceItems(labels, current, (picker, index) -> {
-                        picker.dismiss();
-                        if (index == current) return;
-                        if (modes[current].colorDepth == 32 && modes[index].colorDepth == 32) {
-                            nativeQueueRenderer(index);
-                            return;
-                        }
-                        new android.app.AlertDialog.Builder(this).setTitle("Restart game?")
-                                .setMessage("Changing the renderer restarts the game. Unsaved progress will be lost.")
-                                .setNegativeButton(android.R.string.cancel, null)
-                                .setPositiveButton("Restart", (dialog, which) -> {
-                                    android.content.Intent intent = new android.content.Intent(this, RendererRestartActivity.class);
-                                    intent.putExtra("game_preset", getIntent().getStringExtra("game_preset"));
-                                    intent.putExtra("game_arguments", getIntent().getStringArrayExtra("game_arguments"));
-                                    intent.putExtra("renderer", modes[index].id);
-                                    startActivity(intent);
-                                }).show();
-                    })
-                    .setNegativeButton(android.R.string.cancel, null).show();
+            RendererMode renderer = RendererMode.values()[mode];
+            new android.app.AlertDialog.Builder(this).setTitle("Restart game?")
+                    .setMessage("Switch to " + renderer.title + " and restart the game. Unsaved progress will be lost.")
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton("Restart", (dialog, which) -> {
+                        android.content.Intent intent = new android.content.Intent(this, RendererRestartActivity.class);
+                        intent.putExtra("game_preset", getIntent().getStringExtra("game_preset"));
+                        intent.putExtra("game_arguments", getIntent().getStringArrayExtra("game_arguments"));
+                        intent.putExtra("renderer", renderer.id);
+                        startActivity(intent);
+                    }).show();
         });
     }
 

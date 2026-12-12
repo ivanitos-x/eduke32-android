@@ -81,15 +81,14 @@ void AndroidMenuSelectFrameRate(int rate)
     GameActivity{}.set("setMenuFrameRate", rate);
 }
 
-void AndroidMenuOpenRenderer(int current)
+void AndroidMenuSelectRenderer(int current, int mode)
 {
-    GameActivity{}.set("openRendererMenu", current);
-}
-
-extern "C" JNIEXPORT void JNICALL
-Java_com_codex_eduke32_GameActivity_nativeQueueRenderer(JNIEnv *, jclass, jint mode)
-{
-    pendingRenderer.store(mode == 2 || mode == 3 ? mode : -1, std::memory_order_relaxed);
+    if (mode == current || mode < 0 || mode > 3)
+        return;
+    if (current >= 2 && mode >= 2)
+        pendingRenderer.store(mode, std::memory_order_relaxed);
+    else
+        GameActivity{}.set("confirmRendererRestart", mode);
 }
 
 int AndroidMenuTakeRenderer()

@@ -10,7 +10,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
  //-------------------------------------------------------------------------
  /*
  Copyright (C) 2010-2019 EDuke32 developers and contributors
-@@ -1690,54 +1693,77 @@ void menu_ResetZoom()
+@@ -1690,54 +1694,77 @@ void menu_ResetZoom()
  }
  
  namespace {
@@ -123,7 +123,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
      }
  }
  }
-@@ -1745,29 +1771,30 @@ void DrawMainRows(int selected, int first)
+@@ -1745,29 +1772,30 @@ void DrawMainRows(int selected, int first)
  extern int ExhumedReadMenuTap();
  extern int ExhumedReadMenuHover();
  extern void ExhumedDrawMenuBackdrop();
@@ -162,19 +162,51 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
      return queuedMainRow >= 0;
  }
  
-@@ -1812,6 +1839,8 @@ void DrawPage(char const *title, char const *const *rows, int count, int selecte
+@@ -1798,7 +1826,7 @@ bool MenuKey(int key)
+     return pressed;
+ }
+ 
+-void DrawPage(char const *title, char const *const *rows, int count, int selected)
++void DrawPage(char const *title, char const *const *rows, int count, int selected, char const *const *values = nullptr)
+ {
+     ExhumedDrawMenuBackdrop();
+     int x;
+@@ -1808,31 +1836,70 @@ void DrawPage(char const *title, char const *const *rows, int count, int selecte
+     DrawPlasma(true, kPageTop + selected * kPageStep + 4);
+     DrawPageText(58, title, -12);
+     for (int i = 0; i < count; ++i)
+-        DrawPageText(kPageTop + i * kPageStep, rows[i], i == selected ? -24 : 8);
++    {
++        int const y = kPageTop + i * kPageStep;
++        int const shade = i == selected ? -24 : 8;
++        if (values && values[i])
++        {
++            myprintext(48, y, rows[i], shade);
++            myprintext(272 - MyGetStringWidth(values[i]), y, values[i], shade);
++        }
++        else
++            DrawPageText(y, rows[i], shade);
++    }
      videoNextPage();
  }
  
+-int ChoosePage(char const *title, char const *const *rows, int count)
 +bool PageEntryActive(const void *, int) { return true; }
 +
- int ChoosePage(char const *title, char const *const *rows, int count)
++int ChoosePage(char const *title, char const *const *rows, int count,
++               char const *const *values = nullptr, int *selection = nullptr, int *step = nullptr)
  {
-     int selected = 0;
-@@ -1820,6 +1849,19 @@ int ChoosePage(char const *title, char const *const *rows, int count)
+-    int selected = 0;
++    int first = 0;
++    int &selected = selection ? *selection : first;
++    if (step)
++        *step = 1;
+     KB_FlushKeyboardQueue();
+     KB_ClearKeysDown();
      while (true)
      {
          HandleAsync();
+-        DrawPage(title, rows, count, selected);
 +        int const mode = AndroidMenuTakeRenderer();
 +        if (mode >= 0)
 +        {
@@ -188,10 +220,23 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +            else
 +                AndroidMenuReportRenderer(-1);
 +        }
-         DrawPage(title, rows, count, selected);
++        DrawPage(title, rows, count, selected, values);
          if (MenuKey(sc_Escape))
              return -1;
-@@ -1830,9 +1872,9 @@ int ChoosePage(char const *title, char const *const *rows, int count)
+         int x;
+         int const tap = PageTap(x);
+         if (tap >= 0 && tap < count)
++        {
++            selected = tap;
+             return tap;
++        }
++        if (step && MenuKey(sc_LeftArrow))
++        {
++            *step = -1;
++            return selected;
++        }
++        if (step && MenuKey(sc_RightArrow))
++            return selected;
          if (MenuKey(sc_Return) || MenuKey(sc_Space))
              return selected;
          if (MenuKey(sc_UpArrow))
@@ -203,10 +248,15 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          if (MenuKey(sc_Home))
              selected = 0;
          if (MenuKey(sc_End))
-@@ -1983,30 +2025,118 @@ void RunSoundPage()
+@@ -1983,30 +2050,132 @@ void RunSoundPage()
      }
  }
  
++int CurrentVideoRenderer()
++{
++    return bpp <= 8 ? 0 : bpp == 16 ? 1 : videoGetRenderMode() == REND_POLYMER ? 3 : 2;
++}
++
 +void RunVideoPage()
 +{
 +    int rates[17];
@@ -226,31 +276,40 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +    }
 +    int count;
 +    const auto items = AndroidMenuItems(AndroidMenuScreen::Video, &count);
++    char const *const rendererNames[] = { "CLASSIC", "POLYMOST 16 BIT", "POLYMOST 32 BIT", "POLYMER" };
++    int selectedRenderer = CurrentVideoRenderer();
++    int selectedRow = 0;
 +    while (true)
 +    {
-+        char fpsLabel[32];
++        char fpsLabel[16];
 +        if (rates[selectedRate] < 0)
-+            Bsnprintf(fpsLabel, sizeof(fpsLabel), "FPS LIMIT  UNLIMITED");
++            Bsnprintf(fpsLabel, sizeof(fpsLabel), "UNLIMITED");
 +        else
-+            Bsnprintf(fpsLabel, sizeof(fpsLabel), "FPS LIMIT  %d", rates[selectedRate]);
-+        char const *const labels[] = { "RENDERER", fpsLabel, "APPLY CHANGES", "BACK" };
-+        int const row = ChoosePage("VIDEO MODE", labels, ARRAY_SIZE(labels));
++            Bsnprintf(fpsLabel, sizeof(fpsLabel), "%d FPS", rates[selectedRate]);
++        char const *const labels[] = { "RENDERER", "FPS LIMIT", "APPLY RENDERER", "BACK" };
++        char const *const values[] = { rendererNames[selectedRenderer], fpsLabel, nullptr, nullptr };
++        int step;
++        int const row = ChoosePage("VIDEO MODE", labels, ARRAY_SIZE(labels), values, &selectedRow, &step);
 +        if (row < 0 || row >= count)
 +            return;
 +        switch (items[row])
 +        {
 +            case AndroidMenuItem::Renderer:
-+                AndroidMenuOpenRenderer(bpp <= 8 ? 0 : bpp == 16 ? 1 : videoGetRenderMode() == REND_POLYMER ? 3 : 2);
++                selectedRenderer = (selectedRenderer + step + ARRAY_SIZE(rendererNames)) % ARRAY_SIZE(rendererNames);
 +                break;
 +            case AndroidMenuItem::FrameLimit:
-+                selectedRate = (selectedRate + 1) % (rateCount + 1);
-+                break;
-+            case AndroidMenuItem::Apply:
++            {
++                int const totalRates = rateCount + 1;
++                selectedRate = (selectedRate + step + totalRates) % totalRates;
 +                r_maxfps = rates[selectedRate];
 +                g_frameDelay = calcFrameDelay(r_maxfps);
 +                AndroidMenuSelectFrameRate(r_maxfps);
 +                CONFIG_WriteSetup(0);
-+                return;
++                break;
++            }
++            case AndroidMenuItem::Apply:
++                AndroidMenuSelectRenderer(CurrentVideoRenderer(), selectedRenderer);
++                break;
 +            default: break;
 +        }
 +    }
@@ -331,7 +390,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          }
      }
  }
-@@ -2024,8 +2154,8 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2024,8 +2193,8 @@ int ExhumedNewMenu(bool inLevel)
      zoomsize = 0x10000;
      menu_ResetKeyTimer();
  
@@ -342,7 +401,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
      int tapped = queuedMainRow;
      queuedMainRow = -1;
      while (true)
-@@ -2033,14 +2163,14 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2033,14 +2202,14 @@ int ExhumedNewMenu(bool inLevel)
          HandleAsync();
          OSD_DispatchQueued();
          ExhumedDrawMenuBackdrop();
@@ -362,7 +421,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
  
          int result = -2;
          if (KB_KeyDown[sc_Escape])
-@@ -2049,7 +2179,7 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2049,7 +2218,7 @@ int ExhumedNewMenu(bool inLevel)
              if (inLevel)
                  result = -1;
              else
@@ -371,7 +430,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
              menu_ResetKeyTimer();
          }
          else if (KB_KeyDown[sc_UpArrow] || KB_KeyDown[sc_DownArrow] ||
-@@ -2057,19 +2187,21 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2057,19 +2226,21 @@ int ExhumedNewMenu(bool inLevel)
          {
              bool const endpoint = KB_KeyDown[sc_Home] || KB_KeyDown[sc_End];
              bool const up = endpoint ? KB_KeyDown[sc_End] : KB_KeyDown[sc_UpArrow];
@@ -397,7 +456,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
              {
                  case Resume: result = -1; break;
                  case NewGame:
-@@ -2096,6 +2228,19 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2096,6 +2267,19 @@ int ExhumedNewMenu(bool inLevel)
                      break;
                  case Training: result = 3; break;
                  case Options: RunOptionsPage(); break;

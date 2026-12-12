@@ -4127,7 +4127,7 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
     if (entry == &ME_VIDEOSETUP_APPLY)
     {
 #ifdef __ANDROID__
-        Menu_ApplyAndroidVideoSetup();
+        Menu_ApplyAndroidRenderer();
 #else
         resolution_t p = { xres, yres, fullscreen, bpp, 0 };
         int32_t prend = videoGetRenderMode();
@@ -4176,10 +4176,6 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
         ud.setup.bpp = bpp;
 #endif
     }
-#ifdef __ANDROID__
-    else if (entry == &ME_ANDROID_RENDERER)
-        Menu_OpenAndroidRenderer();
-#endif
     else if (entry == &ME_SOUND_RESTART)
     {
         songposition pos = {};
@@ -4426,6 +4422,10 @@ static int32_t Menu_EntryOptionModify(MenuEntry_t *entry, int32_t newOption)
 
 static void Menu_EntryOptionDidModify(MenuEntry_t *entry)
 {
+#ifdef __ANDROID__
+    if (entry == &ME_VIDEOSETUP_FRAMELIMIT)
+        Menu_ApplyAndroidFrameLimit();
+#endif
 #ifdef USE_OPENGL
     int domodechange = 0;
 #endif

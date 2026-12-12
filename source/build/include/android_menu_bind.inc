@@ -1,7 +1,15 @@
 #ifdef __ANDROID__
-static MenuLink_t MEO_ANDROID_RENDERER = { MENU_NULL, MA_None };
+static int32_t newAndroidRenderer;
+static char const *MEOSN_ANDROID_RENDERER[] = { "Classic", "Polymost 16-bit", "Polymost 32-bit", "Polymer" };
+static MenuOptionSet_t MEOS_ANDROID_RENDERER = MAKE_MENUOPTIONSET(MEOSN_ANDROID_RENDERER, nullptr, 0x2);
+static MenuOption_t MEO_ANDROID_RENDERER = MAKE_MENUOPTION(&MF_Redfont, &MEOS_ANDROID_RENDERER, &newAndroidRenderer);
 static MenuEntry_t ME_ANDROID_RENDERER =
-    MAKE_MENUENTRY("Renderer", &MF_Redfont, &MEF_BigOptionsRt, &MEO_ANDROID_RENDERER, Link);
+    MAKE_MENUENTRY("Renderer:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_ANDROID_RENDERER, Option);
+
+static int Menu_GetAndroidRenderer()
+{
+    return bpp <= 8 ? 0 : bpp == 16 ? 1 : videoGetRenderMode() == REND_POLYMER ? 3 : 2;
+}
 
 static MenuEntry_t *Menu_ResolveAndroidItem(AndroidMenuItem item)
 {
@@ -63,6 +71,7 @@ static void Menu_BindAndroidScreens()
     Menu_BindAndroidScreen(AndroidMenuScreen::TouchSetup, M_TOUCHSETUP, MEL_TOUCHSETUP);
     Menu_BindAndroidScreen(AndroidMenuScreen::TouchSensitivity, M_TOUCHSENS, MEL_TOUCHSENS);
     Menu_BindAndroidScreen(AndroidMenuScreen::Video, M_VIDEOSETUP, MEL_VIDEOSETUP);
+    ME_VIDEOSETUP_APPLY.name = "Apply Renderer";
 }
 
 static void Menu_UpdateAndroidVideoSetup()
@@ -84,9 +93,12 @@ static void Menu_UpdateAndroidVideoSetup()
             AndroidMenuReportRenderer(mode);
         }
         else
+        {
+            newAndroidRenderer = Menu_GetAndroidRenderer();
             AndroidMenuReportRenderer(-1);
+        }
     }
-    MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_APPLY, newmaxfps == r_maxfps);
+    MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_APPLY, newAndroidRenderer == Menu_GetAndroidRenderer());
 }
 
 static void Menu_OpenAndroidVideoSetup()
@@ -106,7 +118,9 @@ static void Menu_OpenAndroidVideoSetup()
     options.optionNames = names;
     options.optionValues = rates;
     options.numOptions = rateCount + 1;
+    options.features = 0x2 | 0x4; // Match Auto aim's cycling and search the unsorted Unlimited entry.
 
+    newAndroidRenderer = Menu_GetAndroidRenderer();
     newmaxfps = r_maxfps;
     for (int i = 0; i <= rateCount; ++i)
         if (rates[i] == newmaxfps)
@@ -119,7 +133,7 @@ static void Menu_OpenAndroidVideoSetup()
             newmaxfps = rates[i];
 }
 
-static void Menu_ApplyAndroidVideoSetup()
+static void Menu_ApplyAndroidFrameLimit()
 {
     r_maxfps = newmaxfps;
     g_frameDelay = calcFrameDelay(r_maxfps);
@@ -127,9 +141,8 @@ static void Menu_ApplyAndroidVideoSetup()
     CONFIG_WriteSetup(0);
 }
 
-static void Menu_OpenAndroidRenderer()
+static void Menu_ApplyAndroidRenderer()
 {
-    int const mode = bpp <= 8 ? 0 : bpp == 16 ? 1 : videoGetRenderMode() == REND_POLYMER ? 3 : 2;
-    AndroidMenuOpenRenderer(mode);
+    AndroidMenuSelectRenderer(Menu_GetAndroidRenderer(), newAndroidRenderer);
 }
 #endif

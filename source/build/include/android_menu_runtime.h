@@ -40,7 +40,7 @@ int32_t AndroidMenuScrollToRow(int32_t scroll, int32_t top, int32_t bottom, int3
 int AndroidMenuFrameRates(int *rates, int capacity);
 int AndroidMenuCurrentRefreshRate();
 void AndroidMenuSelectFrameRate(int rate);
-void AndroidMenuOpenRenderer(int current);
+void AndroidMenuSelectRenderer(int current, int mode);
 int AndroidMenuTakeRenderer();
 void AndroidMenuReportRenderer(int mode);
 }
