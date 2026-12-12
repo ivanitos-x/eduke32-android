@@ -774,7 +774,7 @@ static MenuEntry_t ME_DISPLAYSETUP_RENDERER = MAKE_MENUENTRY( "Renderer setup", 
 #endif
 #endif
 
-#ifndef EDUKE32_ANDROID_MENU
+#if defined(__ANDROID__) || !defined(EDUKE32_ANDROID_MENU)
 static MenuLink_t MEO_DISPLAYSETUP_VIDEOSETUP = { MENU_VIDEOSETUP, MA_Advance, };
 static MenuEntry_t ME_DISPLAYSETUP_VIDEOSETUP = MAKE_MENUENTRY( "Video mode", &MF_Redfont, &MEF_BigOptionsRt, &MEO_DISPLAYSETUP_VIDEOSETUP, Link );
 #endif
@@ -903,8 +903,10 @@ static MenuEntry_t *MEL_VIDEOSETUP[] = {
 static MenuEntry_t *MEL_DISPLAYSETUP[] = {
     &ME_DISPLAYSETUP_SCREENSETUP,
     &ME_DISPLAYSETUP_COLORCORR,
-#ifndef EDUKE32_ANDROID_MENU
+#if defined(__ANDROID__) || !defined(EDUKE32_ANDROID_MENU)
     &ME_DISPLAYSETUP_VIDEOSETUP,
+#endif
+#ifndef EDUKE32_ANDROID_MENU
     &ME_DISPLAYSETUP_LANGUAGE,
     &ME_DISPLAYSETUP_ASPECTRATIO,
     &ME_DISPLAYSETUP_FOV,
@@ -1422,7 +1424,14 @@ static MenuEntry_t ME_SOUND_SF2 = MAKE_MENUENTRY( sf2bankfile, &MF_Redfont, &MEF
 
 static MenuEntry_t ME_SOUND_RESTART = MAKE_MENUENTRY( "Apply Changes", &MF_Redfont, &MEF_BigOptions_Apply, &MEO_NULL, Link );
 
+#ifdef __ANDROID__
+static MenuEntry_t ME_SOUND_CDPLAYER = MAKE_MENUENTRY( "8 Track Player", &MF_Redfont, &MEF_BigOptionsRt, &MEO_NULL, Link );
+#endif
+
 static MenuEntry_t *MEL_SOUND[] = {
+#ifdef __ANDROID__
+    &ME_SOUND_CDPLAYER,
+#endif
     &ME_SOUND,
     &ME_SOUND_VOLUME_MASTER,
     &ME_SOUND_VOLUME_FX,
@@ -2106,6 +2115,7 @@ void Menu_Init(void)
 {
 #ifdef __ANDROID__
     Menu_BindAndroidScreens();
+    MenuEntry_DisableOnCondition(&ME_SOUND_CDPLAYER, true);
 #endif
 
     int32_t i, j, k;

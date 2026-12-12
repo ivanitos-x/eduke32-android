@@ -1,0 +1,60 @@
+diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
+--- a/source/rr/src/menus.cpp
++++ b/source/rr/src/menus.cpp
+@@ -842,7 +842,7 @@ static MenuEntry_t ME_DISPLAYSETUP_ADVANCED_GL_POLYMER = MAKE_MENUENTRY("Polymer
+ #endif
+ #endif
+ 
+-#ifndef EDUKE32_ANDROID_MENU
++#if defined(__ANDROID__) || !defined(EDUKE32_ANDROID_MENU)
+ static MenuLink_t MEO_DISPLAYSETUP_VIDEOSETUP = { MENU_VIDEOSETUP, MA_Advance, };
+ static MenuEntry_t ME_DISPLAYSETUP_VIDEOSETUP = MAKE_MENUENTRY( "Video mode", &MF_Redfont, &MEF_BigOptionsRt, &MEO_DISPLAYSETUP_VIDEOSETUP, Link );
+ #endif
+@@ -936,8 +936,10 @@ static MenuEntry_t *MEL_VIDEOSETUP[] = {
+ static MenuEntry_t *MEL_DISPLAYSETUP[] = {
+     &ME_DISPLAYSETUP_SCREENSETUP,
+     &ME_DISPLAYSETUP_COLORCORR,
+-#ifndef EDUKE32_ANDROID_MENU
++#if defined(__ANDROID__) || !defined(EDUKE32_ANDROID_MENU)
+     &ME_DISPLAYSETUP_VIDEOSETUP,
++#endif
++#ifndef EDUKE32_ANDROID_MENU
+     &ME_DISPLAYSETUP_ASPECTRATIO,
+     &ME_DISPLAYSETUP_FOV,
+ #endif
+@@ -948,8 +950,10 @@ static MenuEntry_t *MEL_DISPLAYSETUP[] = {
+ static MenuEntry_t *MEL_DISPLAYSETUP_GL[] = {
+     &ME_DISPLAYSETUP_SCREENSETUP,
+     &ME_DISPLAYSETUP_COLORCORR,
+-#ifndef EDUKE32_ANDROID_MENU
++#if defined(__ANDROID__) || !defined(EDUKE32_ANDROID_MENU)
+     &ME_DISPLAYSETUP_VIDEOSETUP,
++#endif
++#ifndef EDUKE32_ANDROID_MENU
+     &ME_DISPLAYSETUP_ASPECTRATIO,
+     &ME_DISPLAYSETUP_FOV,
+ #endif
+@@ -974,8 +978,10 @@ static MenuEntry_t *MEL_DISPLAYSETUP_GL[] = {
+ static MenuEntry_t *MEL_DISPLAYSETUP_RT[] = {
+     &ME_DISPLAYSETUP_SCREENSETUP,
+     &ME_DISPLAYSETUP_COLORCORR,
+-#ifndef EDUKE32_ANDROID_MENU
++#if defined(__ANDROID__) || !defined(EDUKE32_ANDROID_MENU)
+     &ME_DISPLAYSETUP_VIDEOSETUP,
++#endif
++#ifndef EDUKE32_ANDROID_MENU
+     &ME_DISPLAYSETUP_ASPECTRATIO,
+ #endif
+     &ME_DISPLAYSETUP_FOV,
+@@ -987,8 +993,10 @@ static MenuEntry_t *MEL_DISPLAYSETUP_RT[] = {
+ static MenuEntry_t *MEL_DISPLAYSETUP_GL_POLYMER[] = {
+     &ME_DISPLAYSETUP_SCREENSETUP,
+     &ME_DISPLAYSETUP_COLORCORR,
+-#ifndef EDUKE32_ANDROID_MENU
++#if defined(__ANDROID__) || !defined(EDUKE32_ANDROID_MENU)
+     &ME_DISPLAYSETUP_VIDEOSETUP,
++#endif
++#ifndef EDUKE32_ANDROID_MENU
+     &ME_DISPLAYSETUP_FOV,
+ #endif
+ #ifdef TEXFILTER_MENU_OPTIONS

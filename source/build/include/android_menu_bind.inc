@@ -55,5 +55,6 @@ static void Menu_BindAndroidScreens()
     Menu_BindAndroidScreen(AndroidMenuScreen::GameSetup, M_GAMESETUP, MEL_GAMESETUP);
     Menu_BindAndroidScreen(AndroidMenuScreen::TouchSetup, M_TOUCHSETUP, MEL_TOUCHSETUP);
     Menu_BindAndroidScreen(AndroidMenuScreen::TouchSensitivity, M_TOUCHSENS, MEL_TOUCHSENS);
+    MenuEntry_DisableOnCondition(&ME_DISPLAYSETUP_VIDEOSETUP, true);
 }
 #endif
