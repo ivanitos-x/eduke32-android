@@ -16,6 +16,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".RendererRestartActivity" android:exported="false"
+            android:noHistory="true" />
+        <receiver android:name=".RendererPreferenceReceiver" android:exported="false" />
         <!-- GameActivity extends Activity through the bundled SDLActivity source set. -->
         <activity android:name="com.codex.eduke32.GameActivity" android:process=":game"
             tools:ignore="Instantiatable"

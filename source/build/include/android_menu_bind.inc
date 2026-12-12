@@ -1,4 +1,8 @@
 #ifdef __ANDROID__
+static MenuLink_t MEO_ANDROID_RENDERER = { MENU_NULL, MA_None };
+static MenuEntry_t ME_ANDROID_RENDERER =
+    MAKE_MENUENTRY("Renderer", &MF_Redfont, &MEF_BigOptionsRt, &MEO_ANDROID_RENDERER, Link);
+
 static MenuEntry_t *Menu_ResolveAndroidItem(AndroidMenuItem item)
 {
     switch (item)
@@ -32,7 +36,7 @@ static MenuEntry_t *Menu_ResolveAndroidItem(AndroidMenuItem item)
         case AndroidMenuItem::TurnSensitivity: return &ME_TOUCHSETUP_SENSITIVITY_TURN;
         case AndroidMenuItem::Spacer: return &ME_Space2_Redfont;
         case AndroidMenuItem::Invert: return &ME_TOUCHSETUP_INVERT;
-        case AndroidMenuItem::VSync: return &ME_VIDEOSETUP_VSYNC;
+        case AndroidMenuItem::Renderer: return &ME_ANDROID_RENDERER;
         case AndroidMenuItem::FrameLimit: return &ME_VIDEOSETUP_FRAMELIMIT;
         case AndroidMenuItem::Apply: return &ME_VIDEOSETUP_APPLY;
     }
@@ -63,16 +67,69 @@ static void Menu_BindAndroidScreens()
 
 static void Menu_UpdateAndroidVideoSetup()
 {
-    MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_VSYNC, nogl);
-    MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_APPLY, (nogl || newvsync == vsync) && newmaxfps == r_maxfps);
+    int const mode = AndroidMenuTakeRenderer();
+    if (mode >= 0)
+    {
+        bool allowed = bpp == 32 && !nogl;
+#ifdef GAMEFLAG_NOPOLYMER
+        if (mode == 3 && (g_gameType & GAMEFLAG_NOPOLYMER))
+            allowed = false;
+#endif
+        int const renderer = mode == 3 ? REND_POLYMER : REND_POLYMOST;
+        if (allowed && videoSetRenderMode(renderer) == 0 && videoGetRenderMode() == renderer)
+        {
+            onvideomodechange(1);
+            G_UpdateScreenArea();
+            CONFIG_WriteSetup(0);
+            AndroidMenuReportRenderer(mode);
+        }
+        else
+            AndroidMenuReportRenderer(-1);
+    }
+    MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_APPLY, newmaxfps == r_maxfps);
+}
+
+static void Menu_OpenAndroidVideoSetup()
+{
+    static int rates[17];
+    static char labels[16][16];
+    static char const *names[17];
+    int const rateCount = AndroidMenuFrameRates(rates, 16);
+    for (int i = 0; i < rateCount; ++i)
+    {
+        Bsnprintf(labels[i], sizeof(labels[i]), "%d fps", rates[i]);
+        names[i] = labels[i];
+    }
+    rates[rateCount] = -2;
+    names[rateCount] = "Unlimited";
+    auto &options = *MEO_VIDEOSETUP_FRAMELIMIT.options;
+    options.optionNames = names;
+    options.optionValues = rates;
+    options.numOptions = rateCount + 1;
+
+    newmaxfps = r_maxfps;
+    for (int i = 0; i <= rateCount; ++i)
+        if (rates[i] == newmaxfps)
+            return;
+
+    int const actual = AndroidMenuCurrentRefreshRate();
+    newmaxfps = rates[0];
+    for (int i = 1; i < rateCount; ++i)
+        if (klabs(rates[i] - actual) < klabs(newmaxfps - actual))
+            newmaxfps = rates[i];
 }
 
 static void Menu_ApplyAndroidVideoSetup()
 {
-    if (!nogl && newvsync != vsync)
-        vsync = videoSetVsync(newvsync);
-    newvsync = vsync;
     r_maxfps = newmaxfps;
     g_frameDelay = calcFrameDelay(r_maxfps);
+    AndroidMenuSelectFrameRate(r_maxfps);
+    CONFIG_WriteSetup(0);
+}
+
+static void Menu_OpenAndroidRenderer()
+{
+    int const mode = bpp <= 8 ? 0 : bpp == 16 ? 1 : videoGetRenderMode() == REND_POLYMER ? 3 : 2;
+    AndroidMenuOpenRenderer(mode);
 }
 #endif

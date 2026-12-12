@@ -54,7 +54,7 @@ const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count)
         case AndroidMenuScreen::Video:
         {
             static constexpr Item items[] = {
-                Item::VSync, Item::FrameLimit, Item::Apply,
+                Item::Renderer, Item::FrameLimit, Item::Apply,
             };
             return GetItems(items, count);
         }

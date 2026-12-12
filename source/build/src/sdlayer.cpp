@@ -631,6 +631,9 @@ static int sdlayer_checkvsync(int checkSync)
 
 int32_t videoSetVsync(int32_t newSync)
 {
+#ifdef __ANDROID__
+    newSync = 0;
+#endif
     if (newSync != 0 && vsync_unsupported)
     {
         LOG_F(WARNING, "VSync configuration locked by video driver.");

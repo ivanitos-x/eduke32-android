@@ -4176,6 +4176,10 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
         ud.setup.bpp = bpp;
 #endif
     }
+#ifdef __ANDROID__
+    else if (entry == &ME_ANDROID_RENDERER)
+        Menu_OpenAndroidRenderer();
+#endif
     else if (entry == &ME_SOUND_RESTART)
     {
         songposition pos = {};
@@ -5421,6 +5425,9 @@ static void Menu_AboutToStartDisplaying(Menu_t * m)
         newborderless = r_borderless;
         newmaxfps = r_maxfps;
         newdisplayindex = r_displayindex;
+#ifdef __ANDROID__
+        Menu_OpenAndroidVideoSetup();
+#endif
         break;
 
 #ifndef EDUKE32_RETAIL_MENU

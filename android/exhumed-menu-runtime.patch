@@ -1,8 +1,9 @@
 diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 --- a/source/exhumed/src/menu.cpp
 +++ b/source/exhumed/src/menu.cpp
-@@ -1,4 +1,7 @@
+@@ -1,4 +1,8 @@
 +#include "android_menu_runtime.h"
++#include "osdcmds.h"
  extern "C" void AndroidShowKeyboard(int);
 +extern "C" void AndroidOpenControlLayout();
 +extern void DoCredits();
@@ -92,13 +93,13 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +    static const auto title = BuildMainRows(false);
 +    static const auto pause = BuildMainRows(true);
 +    return inLevel ? pause : title;
- }
++}
 +
 +bool MainEntryActive(const void *context, int row)
 +{
 +    auto const &rows = *static_cast<const MainMenuRows *>(context);
 +    return !rows.entries[row].singlePlayerOnly || (!nNetPlayerCount && nTotalPlayers <= 1);
-+}
+ }
 +
  int queuedMainRow = -1;
  
@@ -170,7 +171,27 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
  int ChoosePage(char const *title, char const *const *rows, int count)
  {
      int selected = 0;
-@@ -1830,9 +1859,9 @@ int ChoosePage(char const *title, char const *const *rows, int count)
+@@ -1820,6 +1849,19 @@ int ChoosePage(char const *title, char const *const *rows, int count)
+     while (true)
+     {
+         HandleAsync();
++        int const mode = AndroidMenuTakeRenderer();
++        if (mode >= 0)
++        {
++            int const renderer = mode == 3 ? REND_POLYMER : REND_POLYMOST;
++            if (bpp == 32 && !nogl && videoSetRenderMode(renderer) == 0 && videoGetRenderMode() == renderer)
++            {
++                onvideomodechange(1);
++                CONFIG_WriteSetup(0);
++                AndroidMenuReportRenderer(mode);
++            }
++            else
++                AndroidMenuReportRenderer(-1);
++        }
+         DrawPage(title, rows, count, selected);
+         if (MenuKey(sc_Escape))
+             return -1;
+@@ -1830,9 +1872,9 @@ int ChoosePage(char const *title, char const *const *rows, int count)
          if (MenuKey(sc_Return) || MenuKey(sc_Space))
              return selected;
          if (MenuKey(sc_UpArrow))
@@ -182,50 +203,52 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          if (MenuKey(sc_Home))
              selected = 0;
          if (MenuKey(sc_End))
-@@ -1983,30 +2012,116 @@ void RunSoundPage()
+@@ -1983,30 +2025,118 @@ void RunSoundPage()
      }
  }
  
 +void RunVideoPage()
 +{
-+    int nextVsync = vsync;
-+    int nextFps = r_maxfps;
++    int rates[17];
++    int const rateCount = AndroidMenuFrameRates(rates, 16);
++    rates[rateCount] = -2;
++    int selectedRate = 0;
++    int const currentRate = r_maxfps > 0 || r_maxfps == -2 ? r_maxfps : AndroidMenuCurrentRefreshRate();
++    for (int i = 0; i <= rateCount; ++i)
++    {
++        if (rates[i] == currentRate)
++        {
++            selectedRate = i;
++            break;
++        }
++        if (i < rateCount && klabs(rates[i] - currentRate) < klabs(rates[selectedRate] - currentRate))
++            selectedRate = i;
++    }
 +    int count;
 +    const auto items = AndroidMenuItems(AndroidMenuScreen::Video, &count);
 +    while (true)
 +    {
 +        char fpsLabel[32];
-+        if (nextFps > 0)
-+            Bsnprintf(fpsLabel, sizeof(fpsLabel), "FPS LIMIT  %d", nextFps);
++        if (rates[selectedRate] < 0)
++            Bsnprintf(fpsLabel, sizeof(fpsLabel), "FPS LIMIT  UNLIMITED");
 +        else
-+            Bsnprintf(fpsLabel, sizeof(fpsLabel), "FPS LIMIT  %s", nextFps < 0 ? "AUTO" : "NONE");
-+        char const *const labels[] = {
-+            nogl ? "VSYNC UNAVAILABLE" : nextVsync < 0 ? "VSYNC ADAPTIVE" : nextVsync ? "VSYNC ON" : "VSYNC OFF",
-+            fpsLabel, "APPLY CHANGES", "BACK"
-+        };
++            Bsnprintf(fpsLabel, sizeof(fpsLabel), "FPS LIMIT  %d", rates[selectedRate]);
++        char const *const labels[] = { "RENDERER", fpsLabel, "APPLY CHANGES", "BACK" };
 +        int const row = ChoosePage("VIDEO MODE", labels, ARRAY_SIZE(labels));
 +        if (row < 0 || row >= count)
 +            return;
 +        switch (items[row])
 +        {
-+            case AndroidMenuItem::VSync:
-+                if (!nogl)
-+                    nextVsync = nextVsync == 1 ? -1 : nextVsync + 1;
++            case AndroidMenuItem::Renderer:
++                AndroidMenuOpenRenderer(bpp <= 8 ? 0 : bpp == 16 ? 1 : videoGetRenderMode() == REND_POLYMER ? 3 : 2);
 +                break;
 +            case AndroidMenuItem::FrameLimit:
-+            {
-+                constexpr int limits[] = { -1, 0, 30, 60, 75, 90, 120, 144, 165, 240 };
-+                int i = 0;
-+                while (i < int(ARRAY_SIZE(limits)) && limits[i] <= nextFps) ++i;
-+                nextFps = limits[i % ARRAY_SIZE(limits)];
++                selectedRate = (selectedRate + 1) % (rateCount + 1);
 +                break;
-+            }
 +            case AndroidMenuItem::Apply:
-+                if (!nogl && nextVsync != vsync)
-+                    vsync = videoSetVsync(nextVsync);
-+                nextVsync = vsync;
-+                r_maxfps = nextFps;
++                r_maxfps = rates[selectedRate];
 +                g_frameDelay = calcFrameDelay(r_maxfps);
++                AndroidMenuSelectFrameRate(r_maxfps);
 +                CONFIG_WriteSetup(0);
 +                return;
 +            default: break;
@@ -308,7 +331,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          }
      }
  }
-@@ -2024,8 +2139,8 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2024,8 +2154,8 @@ int ExhumedNewMenu(bool inLevel)
      zoomsize = 0x10000;
      menu_ResetKeyTimer();
  
@@ -319,7 +342,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
      int tapped = queuedMainRow;
      queuedMainRow = -1;
      while (true)
-@@ -2033,14 +2148,14 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2033,14 +2163,14 @@ int ExhumedNewMenu(bool inLevel)
          HandleAsync();
          OSD_DispatchQueued();
          ExhumedDrawMenuBackdrop();
@@ -339,7 +362,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
  
          int result = -2;
          if (KB_KeyDown[sc_Escape])
-@@ -2049,7 +2164,7 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2049,7 +2179,7 @@ int ExhumedNewMenu(bool inLevel)
              if (inLevel)
                  result = -1;
              else
@@ -348,7 +371,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
              menu_ResetKeyTimer();
          }
          else if (KB_KeyDown[sc_UpArrow] || KB_KeyDown[sc_DownArrow] ||
-@@ -2057,19 +2172,21 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2057,19 +2187,21 @@ int ExhumedNewMenu(bool inLevel)
          {
              bool const endpoint = KB_KeyDown[sc_Home] || KB_KeyDown[sc_End];
              bool const up = endpoint ? KB_KeyDown[sc_End] : KB_KeyDown[sc_UpArrow];
@@ -374,7 +397,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
              {
                  case Resume: result = -1; break;
                  case NewGame:
-@@ -2096,6 +2213,19 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2096,6 +2228,19 @@ int ExhumedNewMenu(bool inLevel)
                      break;
                  case Training: result = 3; break;
                  case Options: RunOptionsPage(); break;

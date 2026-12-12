@@ -914,14 +914,21 @@ int engineFPSLimit(bool const throttle)
 #ifdef __ANDROID__
     // Android can change panel rate without resizing the SDL window.
     double const actualRefresh = AndroidGetDisplayRefreshRate();
-    if (actualRefresh >= 30.0 && actualRefresh <= 240.0) refreshfreq = actualRefresh;
+    refreshfreq = actualRefresh >= 30.0 && actualRefresh <= 1000.0 ? actualRefresh : 60.0;
 #endif
     static uint64_t lastDelay;
 
     if (r_maxfps == -2)
+    {
+        g_frameDelay = 0;
         return true;
+    }
 
+#ifdef __ANDROID__
+    g_frameDelay = calcFrameDelay(r_maxfps);
+#else
     g_frameDelay = calcFrameDelay(!throttle || ((unsigned)(r_maxfps-1) < (unsigned)refreshfreq) ? r_maxfps : -1);
+#endif
 
     if (g_frameDelay != lastDelay)
         lastFrameTicks = timerGetNanoTicks(), lastDelay = g_frameDelay;

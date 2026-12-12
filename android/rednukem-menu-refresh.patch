@@ -1,0 +1,23 @@
+diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
+--- a/source/rr/src/menus.cpp
++++ b/source/rr/src/menus.cpp
+@@ -4500,6 +4500,10 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
+         ud.setup.bpp = bpp;
+ #endif
+     }
++#ifdef __ANDROID__
++    else if (entry == &ME_ANDROID_RENDERER)
++        Menu_OpenAndroidRenderer();
++#endif
+     else if (entry == &ME_SOUND_RESTART)
+     {
+         if (ud.config.MixRate != soundrate || ud.config.NumVoices != soundvoices)
+@@ -5589,7 +5593,7 @@ static void Menu_AboutToStartDisplaying(Menu_t * m)
+         newvsync = vsync;
+         newborderless = r_borderless;
+ #ifdef __ANDROID__
+-        newmaxfps = r_maxfps;
++        Menu_OpenAndroidVideoSetup();
+ #endif
+         break;
+ 

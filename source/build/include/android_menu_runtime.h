@@ -12,7 +12,7 @@ enum class AndroidMenuItem : uint8_t
     ParentalLock, AutoAim, QuickSwitch, CrouchLock, SaveSetup, Cheats,
     Sensitivity, Buttons, Arrange,
     RunSensitivity, StrafeSensitivity, LookSensitivity, TurnSensitivity, Spacer, Invert,
-    VSync, FrameLimit, Apply,
+    Renderer, FrameLimit, Apply,
 };
 
 enum class AndroidMenuMovement : uint8_t { First, Last, Previous, Next };
@@ -37,4 +37,10 @@ const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count);
 AndroidMenuMetrics AndroidMenuMeasure(int count, int32_t top, int32_t bottom, const void *context, AndroidMenuGetRow getRow);
 int AndroidMenuMove(int count, int current, AndroidMenuMovement movement, const void *context, AndroidMenuIsRowActive isActive);
 int32_t AndroidMenuScrollToRow(int32_t scroll, int32_t top, int32_t bottom, int32_t rowTop, int32_t rowBottom);
+int AndroidMenuFrameRates(int *rates, int capacity);
+int AndroidMenuCurrentRefreshRate();
+void AndroidMenuSelectFrameRate(int rate);
+void AndroidMenuOpenRenderer(int current);
+int AndroidMenuTakeRenderer();
+void AndroidMenuReportRenderer(int mode);
 }

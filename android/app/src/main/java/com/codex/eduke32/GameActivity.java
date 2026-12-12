@@ -158,9 +158,11 @@ public final class GameActivity extends SDLActivity {
         super.onPause();
     }
     private static native void nativeDisplayRefreshRate(float rate);
+    private static native void nativeQueueRenderer(int mode);
     private DisplayManager displayManager;
     private float requestedRefreshRate;
     private float lastReportedRefreshRate;
+    private int menuFrameRate;
     private final DisplayManager.DisplayListener refreshListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int id) { }
         @Override public void onDisplayRemoved(int id) { }
@@ -179,6 +181,77 @@ public final class GameActivity extends SDLActivity {
         }
     }
 
+    public int getMenuCurrentRefreshRate() {
+        Display display = getWindowManager().getDefaultDisplay();
+        float rate = display == null ? 0 : display.getRefreshRate();
+        return Float.isFinite(rate) && rate >= 30 && rate <= 1000 ? Math.round(rate) : 60;
+    }
+
+    public int[] getMenuFrameRates() {
+        Display display = getWindowManager().getDefaultDisplay();
+        if (display == null) return new int[] { 60 };
+        Display.Mode current = display.getMode();
+        java.util.TreeSet<Integer> rates = new java.util.TreeSet<>();
+        for (Display.Mode mode : display.getSupportedModes()) {
+            float rate = mode.getRefreshRate();
+            if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                    && mode.getPhysicalHeight() == current.getPhysicalHeight()
+                    && Float.isFinite(rate) && rate >= 30 && rate <= 1000)
+                rates.add(Math.round(rate));
+        }
+        if (rates.isEmpty()) rates.add(getMenuCurrentRefreshRate());
+        return rates.stream().mapToInt(Integer::intValue).toArray();
+    }
+
+    public void setMenuFrameRate(int rate) {
+        runOnUiThread(() -> {
+            menuFrameRate = rate;
+            requestSmoothDisplayMode();
+        });
+    }
+
+    public void openRendererMenu(int current) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            RendererMode[] modes = RendererMode.values();
+            String[] labels = new String[modes.length];
+            for (int i = 0; i < modes.length; i++) labels[i] = modes[i].title;
+            new android.app.AlertDialog.Builder(this).setTitle("Renderer")
+                    .setSingleChoiceItems(labels, current, (picker, index) -> {
+                        picker.dismiss();
+                        if (index == current) return;
+                        if (modes[current].colorDepth == 32 && modes[index].colorDepth == 32) {
+                            nativeQueueRenderer(index);
+                            return;
+                        }
+                        new android.app.AlertDialog.Builder(this).setTitle("Restart game?")
+                                .setMessage("Changing the renderer restarts the game. Unsaved progress will be lost.")
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .setPositiveButton("Restart", (dialog, which) -> {
+                                    android.content.Intent intent = new android.content.Intent(this, RendererRestartActivity.class);
+                                    intent.putExtra("game_preset", getIntent().getStringExtra("game_preset"));
+                                    intent.putExtra("game_arguments", getIntent().getStringArrayExtra("game_arguments"));
+                                    intent.putExtra("renderer", modes[index].id);
+                                    startActivity(intent);
+                                }).show();
+                    })
+                    .setNegativeButton(android.R.string.cancel, null).show();
+        });
+    }
+
+    public void onMenuRendererResult(int mode) {
+        runOnUiThread(() -> {
+            if (mode < 0) {
+                android.widget.Toast.makeText(this, "Renderer could not be changed.", android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            android.content.Intent intent = new android.content.Intent(this, RendererPreferenceReceiver.class);
+            intent.putExtra("game_preset", getIntent().getStringExtra("game_preset"));
+            intent.putExtra("renderer", RendererMode.values()[mode].id);
+            sendBroadcast(intent);
+        });
+    }
+
     private void requestSmoothDisplayMode() {
         if(mBrokenLibraries || getIntent().getBooleanExtra("emergency_start",false))return;
         Display display = getWindowManager().getDefaultDisplay();
@@ -186,10 +259,12 @@ public final class GameActivity extends SDLActivity {
         Display.Mode current = display.getMode();
         Display.Mode best = current;
         for (Display.Mode candidate : display.getSupportedModes()) {
-            if (candidate.getPhysicalWidth() == current.getPhysicalWidth()
-                    && candidate.getPhysicalHeight() == current.getPhysicalHeight()
-                    && candidate.getRefreshRate() <= 120.5f
-                    && candidate.getRefreshRate() > best.getRefreshRate()) best = candidate;
+            if (candidate.getPhysicalWidth() != current.getPhysicalWidth()
+                    || candidate.getPhysicalHeight() != current.getPhysicalHeight()) continue;
+            if (menuFrameRate > 0) {
+                if (Math.abs(candidate.getRefreshRate() - menuFrameRate) < Math.abs(best.getRefreshRate() - menuFrameRate))
+                    best = candidate;
+            } else if (candidate.getRefreshRate() > best.getRefreshRate()) best = candidate;
         }
         requestedRefreshRate = best.getRefreshRate();
         WindowManager.LayoutParams params = getWindow().getAttributes();
@@ -345,7 +420,7 @@ public final class GameActivity extends SDLActivity {
         GamePreset selected = GamePreset.fromId(getIntent().getStringExtra("game_preset"));
         String library = selected == GamePreset.REDNECK ? "redneck" :
                 selected == GamePreset.EXHUMED ? "exhumed" : "main";
-        return new String[] { "SDL2", library };
+        return new String[] { "SDL2", "eduke_menu", library };
     }
 
     private static final class TouchControls extends View {
