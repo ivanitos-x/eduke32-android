@@ -12,7 +12,7 @@ enum class AndroidMenuItem : uint8_t
     ParentalLock, AutoAim, QuickSwitch, CrouchLock, SaveSetup, Cheats,
     Sensitivity, Buttons, Arrange,
     RunSensitivity, StrafeSensitivity, LookSensitivity, TurnSensitivity, Spacer, Invert,
-    Renderer, FrameLimit, Apply, TextureFilter, Anisotropy, PolymerSetup,
+    Renderer, FrameLimit, Apply, TextureFilter, Anisotropy, PolymerSetup, FPSCounter,
 };
 
 inline constexpr int AndroidMenuTextureFilterCount = 6;

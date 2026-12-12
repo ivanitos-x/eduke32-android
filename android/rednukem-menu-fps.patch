@@ -1,0 +1,56 @@
+diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
+--- a/source/rr/src/menus.cpp
++++ b/source/rr/src/menus.cpp
+@@ -930,7 +930,7 @@ static MenuEntry_t *MEL_CHEATS[ARRAY_SIZE(ME_CheatCodes)+1] = {
+ };
+ 
+ #ifdef __ANDROID__
+-static MenuEntry_t *MEL_VIDEOSETUP[6];
++static MenuEntry_t *MEL_VIDEOSETUP[7];
+ #else
+ static MenuEntry_t *MEL_VIDEOSETUP[] = {
+     &ME_VIDEOSETUP_RESOLUTION,
+@@ -4711,6 +4711,8 @@ static void Menu_EntryOptionDidModify(MenuEntry_t *entry)
+ #ifdef __ANDROID__
+     if (entry == &ME_VIDEOSETUP_FRAMELIMIT)
+         Menu_ApplyAndroidFrameLimit();
++    if (entry == &ME_ANDROID_FPS_COUNTER)
++        Menu_ApplyAndroidFPSCounter();
+     if (entry == &ME_ANDROID_TEXTURE_FILTER || entry == &ME_DISPLAYSETUP_TEXFILTER)
+     {
+         Menu_ApplyAndroidTextureFilter();
+diff --git a/source/rr/src/screens.cpp b/source/rr/src/screens.cpp
+--- a/source/rr/src/screens.cpp
++++ b/source/rr/src/screens.cpp
+@@ -793,6 +793,8 @@ static void G_ShowCacheLocks(void)
+ 
+ #define FPS_COLOR(x) ((x) ? COLOR_RED : COLOR_WHITE)
+ 
++#include "android_hud_fps.inc"
++
+ static void G_PrintFPS(void)
+ {
+     static int32_t frameCount;
+@@ -809,7 +811,11 @@ static void G_PrintFPS(void)
+     {
+         int32_t x = (xdim <= 640);
+ 
++#ifdef __ANDROID__
++        if (ud.showfps > 1)
++#else
+         if (ud.showfps)
++#endif
+         {
+             int32_t chars = Bsprintf(tempbuf, "%.1f ms, %5.1f fps", frameDelay, lastFPS);
+ 
+@@ -1298,6 +1304,10 @@ void G_DisplayRest(int32_t smoothratio)
+ #endif
+ 
+     G_PrintFPS();
++#ifdef __ANDROID__
++    if (ud.showfps == 1)
++        AndroidDrawHudFPS(g_frameRate);
++#endif
+ 
+     // JBF 20040124: display level stats in screen corner
+     if (ud.overhead_on != 2 && ud.levelstats)

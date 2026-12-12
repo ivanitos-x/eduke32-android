@@ -9,6 +9,11 @@ static MenuOption_t MEO_ANDROID_RENDERER = MAKE_MENUOPTION(&MF_Redfont, &MEOS_AN
 static MenuEntry_t ME_ANDROID_RENDERER =
     MAKE_MENUENTRY("Renderer:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_ANDROID_RENDERER, Option);
 
+static int32_t androidFPSCounter;
+static MenuOption_t MEO_ANDROID_FPS_COUNTER = MAKE_MENUOPTION(&MF_Redfont, &MEOS_OffOn, &androidFPSCounter);
+static MenuEntry_t ME_ANDROID_FPS_COUNTER =
+    MAKE_MENUENTRY("FPS Counter:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_ANDROID_FPS_COUNTER, Option);
+
 static char const *MEOSN_ANDROID_TEXTURE_FILTER[AndroidMenuTextureFilterCount];
 static MenuEntry_t ME_ANDROID_TEXTURE_FILTER =
     MAKE_MENUENTRY("Textures:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_DISPLAYSETUP_TEXFILTER, Option);
@@ -64,6 +69,7 @@ static MenuEntry_t *Menu_ResolveAndroidItem(AndroidMenuItem item)
         case AndroidMenuItem::Invert: return &ME_TOUCHSETUP_INVERT;
         case AndroidMenuItem::Renderer: return &ME_ANDROID_RENDERER;
         case AndroidMenuItem::FrameLimit: return &ME_VIDEOSETUP_FRAMELIMIT;
+        case AndroidMenuItem::FPSCounter: return &ME_ANDROID_FPS_COUNTER;
         case AndroidMenuItem::Apply: return &ME_VIDEOSETUP_APPLY;
         case AndroidMenuItem::TextureFilter: return &ME_ANDROID_TEXTURE_FILTER;
         case AndroidMenuItem::Anisotropy: return &ME_ANDROID_ANISOTROPY;
@@ -145,6 +151,7 @@ static void Menu_UpdateAndroidVideoSetup()
 
 static void Menu_OpenAndroidVideoSetup()
 {
+    androidFPSCounter = ud.showfps != 0;
     static int rates[17];
     static char labels[16][16];
     static char const *names[17];
@@ -173,6 +180,12 @@ static void Menu_OpenAndroidVideoSetup()
     for (int i = 1; i < rateCount; ++i)
         if (klabs(rates[i] - actual) < klabs(newmaxfps - actual))
             newmaxfps = rates[i];
+}
+
+static void Menu_ApplyAndroidFPSCounter()
+{
+    ud.showfps = androidFPSCounter;
+    CONFIG_WriteSetup(0);
 }
 
 static void Menu_ApplyAndroidFrameLimit()

@@ -55,7 +55,7 @@ const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count)
         {
             static constexpr Item items[] = {
                 Item::Renderer, Item::TextureFilter, Item::Anisotropy,
-                Item::PolymerSetup, Item::FrameLimit, Item::Apply,
+                Item::PolymerSetup, Item::FrameLimit, Item::FPSCounter, Item::Apply,
             };
             return GetItems(items, count);
         }

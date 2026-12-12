@@ -803,9 +803,7 @@ static void G_ShowCacheLocks(void)
 
 #define FPS_COLOR(x) ((x) ? COLOR_RED : COLOR_WHITE)
 
-#ifdef __ANDROID__
-extern void G_DrawAndroidFPS(void);
-#endif
+#include "android_hud_fps.inc"
 
 static void G_PrintFPS(void)
 {
@@ -823,7 +821,11 @@ static void G_PrintFPS(void)
     {
         int32_t x = (xdim <= 640);
 
+#ifdef __ANDROID__
+        if (ud.showfps > 1)
+#else
         if (ud.showfps)
+#endif
         {
             int32_t chars = Bsprintf(tempbuf, "%.1f ms, %5.1f fps", frameDelay, lastFPS);
 
@@ -1324,7 +1326,8 @@ void G_DisplayRest(int32_t smoothratio)
 
     G_PrintFPS();
 #ifdef __ANDROID__
-    G_DrawAndroidFPS();
+    if (ud.showfps == 1)
+        AndroidDrawHudFPS(g_frameRate);
 #endif
 
     // JBF 20040124: display level stats in screen corner

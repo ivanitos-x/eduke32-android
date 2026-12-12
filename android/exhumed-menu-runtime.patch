@@ -251,7 +251,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          if (MenuKey(sc_Home))
              selected = 0;
          if (MenuKey(sc_End))
-@@ -1983,30 +2053,227 @@ void RunSoundPage()
+@@ -1983,30 +2053,235 @@ void RunSoundPage()
      }
  }
  
@@ -328,9 +328,9 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +        int const aniso = AndroidVideoAnisotropyIndex(anisoCount);
 +        Bsnprintf(anisoLabel, sizeof(anisoLabel), "%s", AndroidMenuAnisotropyName(aniso));
 +        bool const classic = videoGetRenderMode() == REND_CLASSIC;
-+        AndroidMenuItem visible[6];
-+        char const *labels[7];
-+        char const *values[7];
++        AndroidMenuItem visible[7];
++        char const *labels[8];
++        char const *values[8];
 +        int rows = 0;
 +        for (int i = 0; i < count; ++i)
 +        {
@@ -356,6 +356,10 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +                case AndroidMenuItem::FrameLimit:
 +                    labels[rows] = "FPS LIMIT";
 +                    values[rows] = fpsLabel;
++                    break;
++                case AndroidMenuItem::FPSCounter:
++                    labels[rows] = "FPS COUNTER";
++                    values[rows] = r_showfps ? "ON" : "OFF";
 +                    break;
 +                case AndroidMenuItem::Apply: labels[rows] = "APPLY RENDERER"; break;
 +                default: continue;
@@ -405,6 +409,10 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +                CONFIG_WriteSetup(0);
 +                break;
 +            }
++            case AndroidMenuItem::FPSCounter:
++                r_showfps = !r_showfps;
++                CONFIG_WriteSetup(0);
++                break;
 +            case AndroidMenuItem::Apply:
 +                AndroidMenuSelectRenderer(rendererModes[CurrentVideoRenderer()], rendererModes[selectedRenderer]);
 +                break;
@@ -488,7 +496,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          }
      }
  }
-@@ -2024,8 +2291,8 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2024,8 +2299,8 @@ int ExhumedNewMenu(bool inLevel)
      zoomsize = 0x10000;
      menu_ResetKeyTimer();
  
@@ -499,7 +507,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
      int tapped = queuedMainRow;
      queuedMainRow = -1;
      while (true)
-@@ -2033,14 +2300,14 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2033,14 +2308,14 @@ int ExhumedNewMenu(bool inLevel)
          HandleAsync();
          OSD_DispatchQueued();
          ExhumedDrawMenuBackdrop();
@@ -519,7 +527,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
  
          int result = -2;
          if (KB_KeyDown[sc_Escape])
-@@ -2049,7 +2316,7 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2049,7 +2324,7 @@ int ExhumedNewMenu(bool inLevel)
              if (inLevel)
                  result = -1;
              else
@@ -528,7 +536,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
              menu_ResetKeyTimer();
          }
          else if (KB_KeyDown[sc_UpArrow] || KB_KeyDown[sc_DownArrow] ||
-@@ -2057,19 +2324,21 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2057,19 +2332,21 @@ int ExhumedNewMenu(bool inLevel)
          {
              bool const endpoint = KB_KeyDown[sc_Home] || KB_KeyDown[sc_End];
              bool const up = endpoint ? KB_KeyDown[sc_End] : KB_KeyDown[sc_UpArrow];
@@ -554,7 +562,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
              {
                  case Resume: result = -1; break;
                  case NewGame:
-@@ -2096,6 +2365,19 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2096,6 +2373,19 @@ int ExhumedNewMenu(bool inLevel)
                      break;
                  case Training: result = 3; break;
                  case Options: RunOptionsPage(); break;
@@ -589,7 +597,45 @@ diff --git a/source/exhumed/src/exhumed.cpp b/source/exhumed/src/exhumed.cpp
  short bSlipMode = kFalse;
  short bDoFlashes = kTrue;
  short bHolly = kFalse;
-@@ -2833,6 +2837,10 @@ LOOP3:
+@@ -1620,6 +1624,23 @@ static inline int32_t calc_smoothratio(ClockTicks totalclk, ClockTicks ototalclk
+ 
+ #define FPS_COLOR(x) ((x) ? COLOR_RED : COLOR_WHITE)
+ 
++#ifdef __ANDROID__
++static void DrawAndroidHudFPS(int fps)
++{
++    char digits[12];
++    int const count = Bsnprintf(digits, sizeof(digits), "%d", fps);
++    int x = 8 << 16;
++    for (int i = 0; i < count; ++i)
++    {
++        // Exhumed has a health gauge. Use its HUD ammo digit art for the number.
++        int const tile = seq_GetSeqPicnum(kSeqStatus, 44, (digits[i] - '0') * 3);
++        rotatesprite(x, 6 << 16, 32768, 0, tile, -12, RemapPLU(kPalNormal),
++                     RS_AUTO | RS_ALIGN_L | RS_TOPLEFT, 0, 0, xdim - 1, ydim - 1);
++        x += (tilesiz[tile].x + 1) << 15;
++    }
++}
++#endif
++
+ static void G_PrintFPS(void)
+ {
+     static char tempbuf[256];
+@@ -1637,7 +1658,13 @@ static void G_PrintFPS(void)
+     {
+         int32_t x = (xdim <= 640);
+ 
++#ifdef __ANDROID__
++        if (r_showfps == 1)
++            DrawAndroidHudFPS(Blrintf(lastFPS));
++        if (r_showfps > 1)
++#else
+         if (r_showfps)
++#endif
+         {
+             int32_t chars = Bsprintf(tempbuf, "%.1f ms, %5.1f fps", frameDelay, lastFPS);
+ 
+@@ -2833,6 +2860,10 @@ LOOP3:
                      case 1:
                          goto STARTGAME1;
  

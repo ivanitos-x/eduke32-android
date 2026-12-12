@@ -24,7 +24,7 @@ try {
     [IO.File]::WriteAllText("$stage/in_android.cpp", $inputSource)
     Copy-Item -LiteralPath "$migration/in_android.h" -Destination "$stage/in_android.h" -Force
     $sources += 'in_android'
-    foreach ($patch in 'rednukem-shared-menus.patch', 'rednukem-automap.patch', 'rednukem-death-prompt.patch', 'rednukem-death-camera.patch', 'rednukem-menu-navigation.patch', 'rednukem-menu-runtime.patch', 'rednukem-menu-video.patch', 'rednukem-menu-controls.patch', 'rednukem-menu-refresh.patch', 'rednukem-menu-inline.patch', 'rednukem-menu-video-settings.patch') {
+    foreach ($patch in 'rednukem-shared-menus.patch', 'rednukem-automap.patch', 'rednukem-death-prompt.patch', 'rednukem-death-camera.patch', 'rednukem-menu-navigation.patch', 'rednukem-menu-runtime.patch', 'rednukem-menu-video.patch', 'rednukem-menu-controls.patch', 'rednukem-menu-refresh.patch', 'rednukem-menu-inline.patch', 'rednukem-menu-video-settings.patch', 'rednukem-menu-fps.patch') {
         git apply --ignore-space-change -p4 "--directory=$stageRelative" "android/$patch"
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
     }

@@ -884,7 +884,7 @@ static MenuEntry_t *MEL_CHEATS[ARRAY_SIZE(ME_CheatCodes)+1] = {
 #endif
 
 #ifdef __ANDROID__
-static MenuEntry_t *MEL_VIDEOSETUP[6];
+static MenuEntry_t *MEL_VIDEOSETUP[7];
 #else
 static MenuEntry_t *MEL_VIDEOSETUP[] = {
     &ME_VIDEOSETUP_RESOLUTION,
@@ -4425,6 +4425,8 @@ static void Menu_EntryOptionDidModify(MenuEntry_t *entry)
 #ifdef __ANDROID__
     if (entry == &ME_VIDEOSETUP_FRAMELIMIT)
         Menu_ApplyAndroidFrameLimit();
+    if (entry == &ME_ANDROID_FPS_COUNTER)
+        Menu_ApplyAndroidFPSCounter();
     if (entry == &ME_ANDROID_TEXTURE_FILTER || entry == &ME_RENDERERSETUP_TEXFILTER)
     {
         Menu_ApplyAndroidTextureFilter();
