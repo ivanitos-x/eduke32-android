@@ -1,0 +1,422 @@
+diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
+--- a/source/exhumed/src/menu.cpp
++++ b/source/exhumed/src/menu.cpp
+@@ -1,4 +1,7 @@
++#include "android_menu_runtime.h"
+ extern "C" void AndroidShowKeyboard(int);
++extern "C" void AndroidOpenControlLayout();
++extern void DoCredits();
+ //-------------------------------------------------------------------------
+ /*
+ Copyright (C) 2010-2019 EDuke32 developers and contributors
+@@ -1690,54 +1693,77 @@ void menu_ResetZoom()
+ }
+ 
+ namespace {
+-constexpr int mainRowY = 81;
+-constexpr int mainRowHeight = 17;
+-enum MenuLink { Resume, NewGame, LoadGame, Options, Training, Quit };
++constexpr int mainRowY = 72;
++constexpr int mainRowHeight = 16;
++enum MenuLink { Resume, NewGame, LoadGame, Options, Training, Help, Credits, EndGame, Quit };
+ struct MainMenuEntry { char const *label; MenuLink link; bool singlePlayerOnly; };
+-// EDuke32: MEL_MAIN and MEL_MAIN_INGAME start with the game links,
+-// followed by options and quit. Exhumed also links its training map.
+-constexpr MainMenuEntry mainRows[] = {
+-    { "RESUME GAME", Resume, false },
+-    { "NEW GAME", NewGame, true },
+-    { "LOAD GAME", LoadGame, true },
+-    { "OPTIONS", Options, false },
+-    { "TRAINING", Training, true },
+-    { "QUIT GAME", Quit, false },
++
++struct MainMenuRows
++{
++    MainMenuEntry entries[10];
++    int count = 0;
++
++    void add(char const *label, MenuLink link, bool singlePlayerOnly = false)
++    {
++        entries[count++] = { label, link, singlePlayerOnly };
++    }
+ };
+ 
+-bool MainEntryActive(int row)
++MainMenuRows BuildMainRows(bool inLevel)
+ {
+-    return !mainRows[row].singlePlayerOnly || (!nNetPlayerCount && nTotalPlayers <= 1);
++    MainMenuRows rows{};
++    if (inLevel)
++        rows.add("RESUME GAME", Resume);
++
++    int count;
++    const auto items = AndroidMenuItems(inLevel ? AndroidMenuScreen::Pause : AndroidMenuScreen::Main, &count);
++    for (int i = 0; i < count; ++i)
++    {
++        switch (items[i])
++        {
++            case AndroidMenuItem::NewGame:
++            case AndroidMenuItem::NewGameInProgress: rows.add("NEW GAME", NewGame, true); break;
++            case AndroidMenuItem::Load: rows.add("LOAD GAME", LoadGame, true); break;
++            case AndroidMenuItem::Options: rows.add("OPTIONS", Options); break;
++            case AndroidMenuItem::Help: rows.add("HELP", Help); break;
++            case AndroidMenuItem::Credits: rows.add("CREDITS", Credits); break;
++            case AndroidMenuItem::EndGame: rows.add("END GAME", EndGame); break;
++            case AndroidMenuItem::Quit:
++            case AndroidMenuItem::QuitGame:
++                rows.add("TRAINING", Training, true);
++                rows.add("QUIT GAME", Quit);
++                break;
++            default: break;
++        }
++    }
++    return rows;
+ }
+ 
+-// Adapted from Duke's Menu_RunInput_Menu_Movement (Up/Down/Home/End).
+-int MoveMainEntry(int selected, int first, bool up, bool endpoint = false)
++const MainMenuRows &GetMainRows(bool inLevel)
+ {
+-    int const count = ARRAY_SIZE(mainRows);
+-    if (endpoint)
+-        selected = up ? count : first - 1;
+-    do
+-    {
+-        selected += up ? -1 : 1;
+-        if (selected < first)
+-            selected = count - 1;
+-        if (selected >= count)
+-            selected = first;
+-    } while (!MainEntryActive(selected));
+-    return selected;
++    static const auto title = BuildMainRows(false);
++    static const auto pause = BuildMainRows(true);
++    return inLevel ? pause : title;
+ }
++
++bool MainEntryActive(const void *context, int row)
++{
++    auto const &rows = *static_cast<const MainMenuRows *>(context);
++    return !rows.entries[row].singlePlayerOnly || (!nNetPlayerCount && nTotalPlayers <= 1);
++}
++
+ int queuedMainRow = -1;
+ 
+-void DrawMainRows(int selected, int first)
++void DrawMainRows(const MainMenuRows &rows, int selected)
+ {
+-    for (int i = first; i < ARRAY_SIZE(mainRows); ++i)
++    for (int i = 0; i < rows.count; ++i)
+     {
+-        int const width = MyGetStringWidth(mainRows[i].label);
++        int const width = MyGetStringWidth(rows.entries[i].label);
+         int const x = 160 - width / 2;
+-        int const y = mainRowY + (i - first) * mainRowHeight;
+-        int const shade = !MainEntryActive(i) ? 25 : i == selected ? -24 : 8;
+-        myprintext(x + 1, y + 1, mainRows[i].label, 31);
+-        myprintext(x, y, mainRows[i].label, shade);
++        int const y = mainRowY + i * mainRowHeight;
++        int const shade = !MainEntryActive(&rows, i) ? 25 : i == selected ? -24 : 8;
++        myprintext(x + 1, y + 1, rows.entries[i].label, 31);
++        myprintext(x, y, rows.entries[i].label, shade);
+     }
+ }
+ }
+@@ -1745,29 +1771,30 @@ void DrawMainRows(int selected, int first)
+ extern int ExhumedReadMenuTap();
+ extern int ExhumedReadMenuHover();
+ extern void ExhumedDrawMenuBackdrop();
+-static int ReadMainRow(int first, bool hover = false)
++static int ReadMainRow(const MainMenuRows &rows, bool hover = false)
+ {
+     int const tap = hover ? ExhumedReadMenuHover() : ExhumedReadMenuTap();
+     if (tap < 0 || ydim <= 0) return -1;
+     // Build's menu sprites are centered in the 4:3 area.
+     int const x = 160 + scale((tap & 1023) - 160, xdim * 3, ydim * 4);
+     int const y = (tap >> 10) - mainRowY + 4;
+-    if (abs(x - 160) > 78 || y < 0 || y >= mainRowHeight * (ARRAY_SIZE(mainRows) - first))
++    if (abs(x - 160) > 78 || y < 0 || y >= mainRowHeight * rows.count)
+         return -1;
+-    return first + y / mainRowHeight;
++    return y / mainRowHeight;
+ }
+ 
+ void ExhumedDrawDemoMenu()
+ {
+-    int const hover = ReadMainRow(1, true);
+-    int const selected = hover >= 1 && MainEntryActive(hover) ? hover : 1;
+-    DrawPlasma(true, mainRowY + (selected - 1) * mainRowHeight + 4);
+-    DrawMainRows(selected, 1);
++    auto const &rows = GetMainRows(false);
++    int const hover = ReadMainRow(rows, true);
++    int const selected = hover >= 0 && MainEntryActive(&rows, hover) ? hover : 0;
++    DrawPlasma(true, mainRowY + selected * mainRowHeight + 4);
++    DrawMainRows(rows, selected);
+ }
+ 
+ bool ExhumedQueueDemoMenuChoice()
+ {
+-    queuedMainRow = ReadMainRow(1);
++    queuedMainRow = ReadMainRow(GetMainRows(false));
+     return queuedMainRow >= 0;
+ }
+ 
+@@ -1812,6 +1839,8 @@ void DrawPage(char const *title, char const *const *rows, int count, int selecte
+     videoNextPage();
+ }
+ 
++bool PageEntryActive(const void *, int) { return true; }
++
+ int ChoosePage(char const *title, char const *const *rows, int count)
+ {
+     int selected = 0;
+@@ -1830,9 +1859,9 @@ int ChoosePage(char const *title, char const *const *rows, int count)
+         if (MenuKey(sc_Return) || MenuKey(sc_Space))
+             return selected;
+         if (MenuKey(sc_UpArrow))
+-            selected = (selected + count - 1) % count;
++            selected = AndroidMenuMove(count, selected, AndroidMenuMovement::Previous, nullptr, PageEntryActive);
+         if (MenuKey(sc_DownArrow))
+-            selected = (selected + 1) % count;
++            selected = AndroidMenuMove(count, selected, AndroidMenuMovement::Next, nullptr, PageEntryActive);
+         if (MenuKey(sc_Home))
+             selected = 0;
+         if (MenuKey(sc_End))
+@@ -1983,30 +2012,116 @@ void RunSoundPage()
+     }
+ }
+ 
++void RunVideoPage()
++{
++    int nextVsync = vsync;
++    int nextFps = r_maxfps;
++    int count;
++    const auto items = AndroidMenuItems(AndroidMenuScreen::Video, &count);
++    while (true)
++    {
++        char fpsLabel[32];
++        if (nextFps > 0)
++            Bsnprintf(fpsLabel, sizeof(fpsLabel), "FPS LIMIT  %d", nextFps);
++        else
++            Bsnprintf(fpsLabel, sizeof(fpsLabel), "FPS LIMIT  %s", nextFps < 0 ? "AUTO" : "NONE");
++        char const *const labels[] = {
++            nogl ? "VSYNC UNAVAILABLE" : nextVsync < 0 ? "VSYNC ADAPTIVE" : nextVsync ? "VSYNC ON" : "VSYNC OFF",
++            fpsLabel, "APPLY CHANGES", "BACK"
++        };
++        int const row = ChoosePage("VIDEO MODE", labels, ARRAY_SIZE(labels));
++        if (row < 0 || row >= count)
++            return;
++        switch (items[row])
++        {
++            case AndroidMenuItem::VSync:
++                if (!nogl)
++                    nextVsync = nextVsync == 1 ? -1 : nextVsync + 1;
++                break;
++            case AndroidMenuItem::FrameLimit:
++            {
++                constexpr int limits[] = { -1, 0, 30, 60, 75, 90, 120, 144, 165, 240 };
++                int i = 0;
++                while (i < int(ARRAY_SIZE(limits)) && limits[i] <= nextFps) ++i;
++                nextFps = limits[i % ARRAY_SIZE(limits)];
++                break;
++            }
++            case AndroidMenuItem::Apply:
++                if (!nogl && nextVsync != vsync)
++                    vsync = videoSetVsync(nextVsync);
++                nextVsync = vsync;
++                r_maxfps = nextFps;
++                g_frameDelay = calcFrameDelay(r_maxfps);
++                CONFIG_WriteSetup(0);
++                return;
++            default: break;
++        }
++    }
++}
++
+ void RunOptionsPage()
+ {
+-    char const *const options[] = { "GAME SETUP", "DISPLAY SETUP", "SOUND SETUP", "SAVE SETTINGS", "BACK" };
++    int count;
++    const auto items = AndroidMenuItems(AndroidMenuScreen::Options, &count);
++    char const *labels[7];
++    for (int i = 0; i < count; ++i)
++    {
++        switch (items[i])
++        {
++            case AndroidMenuItem::GameSetup: labels[i] = "GAME SETUP"; break;
++            case AndroidMenuItem::Display: labels[i] = "DISPLAY SETUP"; break;
++            case AndroidMenuItem::Sound: labels[i] = "SOUND SETUP"; break;
++            case AndroidMenuItem::TouchSetup: labels[i] = "TOUCH SETUP"; break;
++            case AndroidMenuItem::Cheats: labels[i] = "CHEATS"; break;
++            default: return;
++        }
++    }
++    labels[count] = "SAVE SETTINGS";
++    labels[count + 1] = "BACK";
+     while (true)
+     {
+-        switch (ChoosePage("OPTIONS", options, ARRAY_SIZE(options)))
++        int const row = ChoosePage("OPTIONS", labels, count + 2);
++        if (row == count)
++        {
++            CONFIG_WriteSetup(0);
++            continue;
++        }
++        if (row < 0 || row >= count)
++            return;
++
++        switch (items[row])
+         {
+-            case 0:
++            case AndroidMenuItem::GameSetup:
+             {
+                 char const *const rows[] = { gShowCrosshair ? "CROSSHAIR  ON" : "CROSSHAIR  OFF", "BACK" };
+                 if (ChoosePage("GAME SETUP", rows, ARRAY_SIZE(rows)) == 0)
+                     gShowCrosshair = !gShowCrosshair;
+                 break;
+             }
+-            case 1:
++            case AndroidMenuItem::Display:
+             {
+-                char const *const rows[] = { r_usenewaspect ? "WIDESCREEN  ON" : "WIDESCREEN  OFF", "BACK" };
+-                if (ChoosePage("DISPLAY SETUP", rows, ARRAY_SIZE(rows)) == 0)
++                char const *const rows[] = { r_usenewaspect ? "WIDESCREEN  ON" : "WIDESCREEN  OFF", "VIDEO MODE", "BACK" };
++                int const choice = ChoosePage("DISPLAY SETUP", rows, ARRAY_SIZE(rows));
++                if (choice == 0)
+                     r_usenewaspect = !r_usenewaspect;
++                else if (choice == 1)
++                    RunVideoPage();
+                 break;
+             }
+-            case 2: RunSoundPage(); break;
+-            case 3: CONFIG_WriteSetup(0); break;
+-            default: return;
++            case AndroidMenuItem::Sound: RunSoundPage(); break;
++            case AndroidMenuItem::TouchSetup: AndroidOpenControlLayout(); break;
++            case AndroidMenuItem::Cheats:
++            {
++                char const *const cheats[] = { "GOD MODE", "NO CLIPPING", "BACK" };
++                if (!bInDemo && !nNetPlayerCount && nTotalPlayers <= 1)
++                {
++                    int const choice = ChoosePage("CHEATS", cheats, ARRAY_SIZE(cheats));
++                    if (choice == 0) OSD_Dispatch("god");
++                    else if (choice == 1) OSD_Dispatch("noclip");
++                }
++                break;
++            }
++            default: break;
+         }
+     }
+ }
+@@ -2024,8 +2139,8 @@ int ExhumedNewMenu(bool inLevel)
+     zoomsize = 0x10000;
+     menu_ResetKeyTimer();
+ 
+-    int const first = inLevel ? 0 : 1;
+-    int selected = MoveMainEntry(first, first, false, true);
++    auto const &rows = GetMainRows(inLevel);
++    int selected = AndroidMenuMove(rows.count, -1, AndroidMenuMovement::First, &rows, MainEntryActive);
+     int tapped = queuedMainRow;
+     queuedMainRow = -1;
+     while (true)
+@@ -2033,14 +2148,14 @@ int ExhumedNewMenu(bool inLevel)
+         HandleAsync();
+         OSD_DispatchQueued();
+         ExhumedDrawMenuBackdrop();
+-        int const hover = ReadMainRow(first, true);
+-        int const highlighted = hover >= first && MainEntryActive(hover) ? hover : selected;
+-        DrawPlasma(true, mainRowY + (highlighted - first) * mainRowHeight + 4);
+-        DrawMainRows(highlighted, first);
++        int const hover = ReadMainRow(rows, true);
++        int const highlighted = hover >= 0 && MainEntryActive(&rows, hover) ? hover : selected;
++        DrawPlasma(true, mainRowY + highlighted * mainRowHeight + 4);
++        DrawMainRows(rows, highlighted);
+         videoNextPage();
+ 
+         if (tapped < 0)
+-            tapped = ReadMainRow(first);
++            tapped = ReadMainRow(rows);
+ 
+         int result = -2;
+         if (KB_KeyDown[sc_Escape])
+@@ -2049,7 +2164,7 @@ int ExhumedNewMenu(bool inLevel)
+             if (inLevel)
+                 result = -1;
+             else
+-                selected = ARRAY_SIZE(mainRows) - 1;
++                selected = rows.count - 1;
+             menu_ResetKeyTimer();
+         }
+         else if (KB_KeyDown[sc_UpArrow] || KB_KeyDown[sc_DownArrow] ||
+@@ -2057,19 +2172,21 @@ int ExhumedNewMenu(bool inLevel)
+         {
+             bool const endpoint = KB_KeyDown[sc_Home] || KB_KeyDown[sc_End];
+             bool const up = endpoint ? KB_KeyDown[sc_End] : KB_KeyDown[sc_UpArrow];
+-            selected = MoveMainEntry(selected, first, up, endpoint);
++            const auto movement = endpoint ? (up ? AndroidMenuMovement::Last : AndroidMenuMovement::First)
++                                           : (up ? AndroidMenuMovement::Previous : AndroidMenuMovement::Next);
++            selected = AndroidMenuMove(rows.count, selected, movement, &rows, MainEntryActive);
+             KB_KeyDown[sc_UpArrow] = KB_KeyDown[sc_DownArrow] = 0;
+             KB_KeyDown[sc_Home] = KB_KeyDown[sc_End] = 0;
+             PlayLocalSound(StaticSound[kSoundSwitchWtr1], 0);
+             menu_ResetKeyTimer();
+         }
+-        else if ((tapped >= first && MainEntryActive(tapped)) || KB_KeyDown[sc_Return] || KB_KeyDown[sc_Space])
++        else if ((tapped >= 0 && MainEntryActive(&rows, tapped)) || KB_KeyDown[sc_Return] || KB_KeyDown[sc_Space])
+         {
+-            if ((tapped >= first && MainEntryActive(tapped)))
++            if ((tapped >= 0 && MainEntryActive(&rows, tapped)))
+                 selected = tapped;
+             KB_KeyDown[sc_Return] = KB_KeyDown[sc_Space] = 0;
+             PlayLocalSound(StaticSound[kSoundSwitchFoot], 0);
+-            switch (mainRows[selected].link)
++            switch (rows.entries[selected].link)
+             {
+                 case Resume: result = -1; break;
+                 case NewGame:
+@@ -2096,6 +2213,19 @@ int ExhumedNewMenu(bool inLevel)
+                     break;
+                 case Training: result = 3; break;
+                 case Options: RunOptionsPage(); break;
++                case Help:
++                {
++                    char const *const help[] = { "TOUCH SETUP FOR CONTROLS", "TRAINING FOR PRACTICE", "BACK" };
++                    ChoosePage("HELP", help, ARRAY_SIZE(help));
++                    break;
++                }
++                case Credits:
++                {
++                    DoCredits();
++                    GrabPalette();
++                    break;
++                }
++                case EndGame: if (ConfirmPage("END GAME?")) result = 4; break;
+                 case Quit: if (ConfirmPage("QUIT GAME?")) result = 0; break;
+             }
+             zoomsize = 0x10000;
+diff --git a/source/exhumed/src/exhumed.cpp b/source/exhumed/src/exhumed.cpp
+--- a/source/exhumed/src/exhumed.cpp
++++ b/source/exhumed/src/exhumed.cpp
+@@ -717,7 +717,11 @@ short bRecord = kFalse;
+ short bPlayback = kFalse;
+ short bPause = kFalse;
+ short bInDemo = kFalse;
++#ifdef __ANDROID__
++bool g_exhumedClassicMenu = false;
++#else
+ bool g_exhumedClassicMenu = true;
++#endif
+ short bSlipMode = kFalse;
+ short bDoFlashes = kTrue;
+ short bHolly = kFalse;
+@@ -2833,6 +2837,10 @@ LOOP3:
+                     case 1:
+                         goto STARTGAME1;
+ 
++                    case 4:
++                        CONTROL_BindsEnabled = 0;
++                        goto MENU;
++
+                     case 2:
+                         levelnum = levelnew = menu_GameLoad(SavePosition);
+                         lastlevel = -1;

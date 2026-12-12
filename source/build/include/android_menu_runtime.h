@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-enum class AndroidMenuScreen : uint8_t { Main, Pause, Options, GameSetup, TouchSetup, TouchSensitivity };
+enum class AndroidMenuScreen : uint8_t { Main, Pause, Options, GameSetup, TouchSetup, TouchSensitivity, Video };
 
 enum class AndroidMenuItem : uint8_t
 {
@@ -12,6 +12,7 @@ enum class AndroidMenuItem : uint8_t
     ParentalLock, AutoAim, QuickSwitch, CrouchLock, SaveSetup, Cheats,
     Sensitivity, Buttons, Arrange,
     RunSensitivity, StrafeSensitivity, LookSensitivity, TurnSensitivity, Spacer, Invert,
+    VSync, FrameLimit, Apply,
 };
 
 enum class AndroidMenuMovement : uint8_t { First, Last, Previous, Next };

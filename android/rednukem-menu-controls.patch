@@ -1,0 +1,122 @@
+diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
+--- a/source/rr/src/menus.cpp
++++ b/source/rr/src/menus.cpp
+@@ -621,7 +621,7 @@ static MenuLink_t MEO_GAMESETUP_CHEATS = { MENU_CHEATS, MA_Advance, };
+ static MenuEntry_t ME_GAMESETUP_CHEATS = MAKE_MENUENTRY( "Cheats", &MF_Redfont, &MEF_BigOptionsRt, &MEO_GAMESETUP_CHEATS, Link );
+ 
+ #ifdef __ANDROID__
+-static MenuEntry_t *MEL_GAMESETUP[6];
++static MenuEntry_t *MEL_GAMESETUP[5];
+ #else
+ static MenuEntry_t *MEL_GAMESETUP[] = {
+ #ifdef EDUKE32_ANDROID_MENU
+@@ -665,11 +665,14 @@ MAKE_MENU_TOP_ENTRYLINK( "Controller Setup", MEF_BigOptionsRtSections, OPTIONS_J
+ MAKE_MENU_TOP_ENTRYLINK( "Touch Setup", MEF_BigOptionsRtSections, OPTIONS_TOUCHSETUP, MENU_TOUCHSETUP );
+ static MenuEntry_t ME_OPTIONS_TOUCHSETUP_TOP = MAKE_MENUENTRY( "Touch Setup", &MF_Redfont, &MEF_OptionsMenu, &MEO_OPTIONS_TOUCHSETUP, Link );
+ #endif
+-#ifdef EDUKE32_SIMPLE_MENU
++#if defined(__ANDROID__) || defined(EDUKE32_SIMPLE_MENU)
+ MAKE_MENU_TOP_ENTRYLINK("Cheats", MEF_OptionsMenu, OPTIONS_CHEATS, MENU_CHEATS);
+ #endif
+ 
+ static int32_t newresolution, newrendermode, newfullscreen, newvsync, newborderless;
++#ifdef __ANDROID__
++static int32_t newmaxfps;
++#endif
+ 
+ enum resflags_t {
+     RES_FS  = 0x1,
+@@ -737,7 +740,11 @@ static MenuEntry_t ME_VIDEOSETUP_VSYNC = MAKE_MENUENTRY("VSync:", &MF_Redfont, &
+ static char const *MEOSN_VIDEOSETUP_FRAMELIMIT [] = { "Auto", "None", "30 fps", "60 fps", "75 fps", "100 fps", "120 fps", "144 fps", "165 fps", "240 fps" };
+ static int32_t MEOSV_VIDEOSETUP_FRAMELIMIT [] = { -1, 0, 30, 60, 75, 100, 120, 144, 165, 240 };
+ static MenuOptionSet_t MEOS_VIDEOSETUP_FRAMELIMIT = MAKE_MENUOPTIONSET(MEOSN_VIDEOSETUP_FRAMELIMIT, MEOSV_VIDEOSETUP_FRAMELIMIT, 0x0);
++#ifdef __ANDROID__
++static MenuOption_t MEO_VIDEOSETUP_FRAMELIMIT= MAKE_MENUOPTION(&MF_Redfont, &MEOS_VIDEOSETUP_FRAMELIMIT, &newmaxfps);
++#else
+ static MenuOption_t MEO_VIDEOSETUP_FRAMELIMIT= MAKE_MENUOPTION(&MF_Redfont, &MEOS_VIDEOSETUP_FRAMELIMIT, &r_maxfps);
++#endif
+ static MenuEntry_t ME_VIDEOSETUP_FRAMELIMIT = MAKE_MENUENTRY("Framerate limit:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_VIDEOSETUP_FRAMELIMIT, Option);
+ 
+ // static MenuRangeInt32_t MEO_VIDEOSETUP_FRAMELIMITOFFSET = MAKE_MENURANGE( &r_maxfpsoffset, &MF_Redfont, -10, 10, 0, 21, 1 );
+@@ -881,7 +888,7 @@ static MenuEntry_t ME_CheatCodes[] = {
+ };
+ 
+ #ifdef __ANDROID__
+-static MenuEntry_t *MEL_OPTIONS[4];
++static MenuEntry_t *MEL_OPTIONS[5];
+ #else
+ static MenuEntry_t *MEL_OPTIONS[] = {
+ #ifdef EDUKE32_ANDROID_MENU
+@@ -922,6 +929,9 @@ static MenuEntry_t *MEL_CHEATS[ARRAY_SIZE(ME_CheatCodes)+1] = {
+     &ME_ENTERCHEAT,
+ };
+ 
++#ifdef __ANDROID__
++static MenuEntry_t *MEL_VIDEOSETUP[3];
++#else
+ static MenuEntry_t *MEL_VIDEOSETUP[] = {
+     &ME_VIDEOSETUP_RESOLUTION,
+ #ifdef USE_OPENGL
+@@ -933,6 +943,7 @@ static MenuEntry_t *MEL_VIDEOSETUP[] = {
+     &ME_Space6_Redfont,
+     &ME_VIDEOSETUP_APPLY,
+ };
++#endif
+ static MenuEntry_t *MEL_DISPLAYSETUP[] = {
+     &ME_DISPLAYSETUP_SCREENSETUP,
+     &ME_DISPLAYSETUP_COLORCORR,
+@@ -1880,7 +1891,7 @@ static Menu_t Menus[] = {
+     { &M_SAVESETUP, MENU_SAVESETUP, MENU_OPTIONS, MA_Return, Menu },
+ #endif
+     { &M_SAVECLEANVERIFY, MENU_SAVECLEANVERIFY, MENU_SAVESETUP, MA_None, Verify },
+-#ifdef EDUKE32_SIMPLE_MENU
++#if defined(__ANDROID__) || (defined(EDUKE32_SIMPLE_MENU))
+     { &M_CHEATS, MENU_CHEATS, MENU_OPTIONS, MA_Return, Menu },
+ #else
+     { &M_CHEATS, MENU_CHEATS, MENU_GAMESETUP, MA_Return, Menu },
+@@ -2580,6 +2591,9 @@ static void Menu_Pre(MenuID_t cm)
+ 
+     case MENU_VIDEOSETUP:
+     {
++#ifdef __ANDROID__
++        Menu_UpdateAndroidVideoSetup();
++#else
+         Bmemset(resolution, 0, sizeof(resolution));
+         MEOS_VIDEOSETUP_RESOLUTION.numOptions = 0;
+ 
+@@ -2642,6 +2656,7 @@ static void Menu_Pre(MenuID_t cm)
+         // MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_FRAMELIMITOFFSET, r_maxfps <= 0);
+ #ifdef USE_OPENGL
+         MenuEntry_HideOnCondition(&ME_VIDEOSETUP_RENDERER, REALITY);
++#endif
+ #endif
+         break;
+     }
+@@ -4438,6 +4453,9 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
+ 
+     if (entry == &ME_VIDEOSETUP_APPLY)
+     {
++#ifdef __ANDROID__
++        Menu_ApplyAndroidVideoSetup();
++#else
+         resolution_t p = { xres, yres, fullscreen, bpp, 0 };
+         int32_t prend = videoGetRenderMode();
+         int32_t pvsync = vsync;
+@@ -4480,6 +4498,7 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
+         ud.setup.xdim = xres;
+         ud.setup.ydim = yres;
+         ud.setup.bpp = bpp;
++#endif
+     }
+     else if (entry == &ME_SOUND_RESTART)
+     {
+@@ -5569,6 +5588,9 @@ static void Menu_AboutToStartDisplaying(Menu_t * m)
+         newfullscreen = fullscreen;
+         newvsync = vsync;
+         newborderless = r_borderless;
++#ifdef __ANDROID__
++        newmaxfps = r_maxfps;
++#endif
+         break;
+ 
+     case MENU_SOUND:

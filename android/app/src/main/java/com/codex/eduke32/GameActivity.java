@@ -335,7 +335,6 @@ public final class GameActivity extends SDLActivity {
     @Override protected String[] getArguments() {
         java.util.ArrayList<String> args=new java.util.ArrayList<>();
         if(getIntent().getBooleanExtra("emergency_start",false))args.add("-androidsafe");
-        if (getIntent().getBooleanExtra("exhumed_new_menu", false)) args.add("-androidnewmenu");
         String[] gameArgs=getIntent().getStringArrayExtra("game_arguments");
         if(gameArgs!=null)java.util.Collections.addAll(args,gameArgs);
         return args.toArray(new String[0]);

@@ -396,11 +396,9 @@ public final class LauncherActivity extends Activity {
         catch(Exception error) {Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();return;}
         DiagnosticApp.stage("Launch requested: preset="+preset.id+" renderer="+renderer.id+" emergency="+emergency);
         android.content.SharedPreferences settings = getSharedPreferences("launcher_settings", MODE_PRIVATE);
-        final boolean newExhumedMenu = preset == GamePreset.EXHUMED
-                && settings.getBoolean("exhumed_new_menu", true);
         String signature = preset.id + ":" + renderer.id + ":" + readGameDir() + ":safe=" + emergency
                 + ":batch=" + java.util.Arrays.toString(batchArguments)
-                + ":direct=" + (DirectGameStorage.selected(this,preset)!=null) + ":newExhumedMenu=" + newExhumedMenu;
+                + ":direct=" + (DirectGameStorage.selected(this,preset)!=null);
         android.app.ActivityManager manager = (android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
         int runningPid = 0;
         java.util.List<android.app.ActivityManager.RunningAppProcessInfo> processes = manager.getRunningAppProcesses();
@@ -431,7 +429,6 @@ public final class LauncherActivity extends Activity {
             settings.edit().putString("running_game_signature", signature).apply();
             Intent intent = new Intent(this, GameActivity.class);
             intent.putExtra("game_preset", preset.id);
-            intent.putExtra("exhumed_new_menu", newExhumedMenu);
             intent.putExtra("emergency_start",emergency);
             intent.putExtra("game_arguments",batchArguments);
             startActivity(intent);
@@ -611,22 +608,6 @@ public final class LauncherActivity extends Activity {
         LinearLayout.LayoutParams rendererParams = new LinearLayout.LayoutParams(-1, -2);
         rendererParams.topMargin = (int) (10 * density);
         content.addView(rendererCard, rendererParams);
-        if (preset == GamePreset.EXHUMED) {
-            boolean newMenu = launcherSettings.getBoolean("exhumed_new_menu", true);
-            addLauncherAction(content, "MENU", "Exhumed menu", newMenu ? "New" : "Classic",
-                    () -> new android.app.AlertDialog.Builder(this)
-                            .setTitle("Exhumed menu")
-                            .setSingleChoiceItems(new String[] { "Classic", "New" }, newMenu ? 1 : 0,
-                                    (dialog, index) -> {
-                                        launcherSettings.edit().putBoolean("exhumed_new_menu", index == 1).apply();
-                                        dialog.dismiss();
-                                        showLauncher();
-                                    })
-                            .setNegativeButton(android.R.string.cancel, null)
-                            .show(),
-                    surface, textPrimary, textSecondary, blue, density);
-        }
-
         LinearLayout fireCard=new LinearLayout(this);
         fireCard.setGravity(Gravity.CENTER_VERTICAL);
         fireCard.setPadding(rendererInset,(int)(12*density),rendererInset,(int)(12*density));

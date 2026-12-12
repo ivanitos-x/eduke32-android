@@ -22,7 +22,7 @@ static MenuEntry_t *Menu_ResolveAndroidItem(AndroidMenuItem item)
         case AndroidMenuItem::QuickSwitch: return &ME_GAMESETUP_QUICKSWITCH;
         case AndroidMenuItem::CrouchLock: return &ME_GAMESETUP_CROUCHLOCK;
         case AndroidMenuItem::SaveSetup: return &ME_GAMESETUP_SAVESETUP;
-        case AndroidMenuItem::Cheats: return &ME_GAMESETUP_CHEATS;
+        case AndroidMenuItem::Cheats: return &ME_OPTIONS_CHEATS;
         case AndroidMenuItem::Sensitivity: return &ME_TOUCHSENS;
         case AndroidMenuItem::Buttons: return &ME_TOUCHBUTTONS;
         case AndroidMenuItem::Arrange: return &ME_TOUCHLAYOUT;
@@ -32,6 +32,9 @@ static MenuEntry_t *Menu_ResolveAndroidItem(AndroidMenuItem item)
         case AndroidMenuItem::TurnSensitivity: return &ME_TOUCHSETUP_SENSITIVITY_TURN;
         case AndroidMenuItem::Spacer: return &ME_Space2_Redfont;
         case AndroidMenuItem::Invert: return &ME_TOUCHSETUP_INVERT;
+        case AndroidMenuItem::VSync: return &ME_VIDEOSETUP_VSYNC;
+        case AndroidMenuItem::FrameLimit: return &ME_VIDEOSETUP_FRAMELIMIT;
+        case AndroidMenuItem::Apply: return &ME_VIDEOSETUP_APPLY;
     }
     return nullptr;
 }
@@ -55,6 +58,21 @@ static void Menu_BindAndroidScreens()
     Menu_BindAndroidScreen(AndroidMenuScreen::GameSetup, M_GAMESETUP, MEL_GAMESETUP);
     Menu_BindAndroidScreen(AndroidMenuScreen::TouchSetup, M_TOUCHSETUP, MEL_TOUCHSETUP);
     Menu_BindAndroidScreen(AndroidMenuScreen::TouchSensitivity, M_TOUCHSENS, MEL_TOUCHSENS);
-    MenuEntry_DisableOnCondition(&ME_DISPLAYSETUP_VIDEOSETUP, true);
+    Menu_BindAndroidScreen(AndroidMenuScreen::Video, M_VIDEOSETUP, MEL_VIDEOSETUP);
+}
+
+static void Menu_UpdateAndroidVideoSetup()
+{
+    MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_VSYNC, nogl);
+    MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_APPLY, (nogl || newvsync == vsync) && newmaxfps == r_maxfps);
+}
+
+static void Menu_ApplyAndroidVideoSetup()
+{
+    if (!nogl && newvsync != vsync)
+        vsync = videoSetVsync(newvsync);
+    newvsync = vsync;
+    r_maxfps = newmaxfps;
+    g_frameDelay = calcFrameDelay(r_maxfps);
 }
 #endif

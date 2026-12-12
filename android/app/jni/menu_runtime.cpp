@@ -39,7 +39,7 @@ const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count)
         {
             static constexpr Item items[] = {
                 Item::GameSetup, Item::Display, Item::Sound,
-                Item::TouchSetup,
+                Item::TouchSetup, Item::Cheats,
             };
             return GetItems(items, count);
         }
@@ -47,7 +47,14 @@ const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count)
         {
             static constexpr Item items[] = {
                 Item::ParentalLock, Item::AutoAim, Item::QuickSwitch,
-                Item::CrouchLock, Item::SaveSetup, Item::Cheats,
+                Item::CrouchLock, Item::SaveSetup,
+            };
+            return GetItems(items, count);
+        }
+        case AndroidMenuScreen::Video:
+        {
+            static constexpr Item items[] = {
+                Item::VSync, Item::FrameLimit, Item::Apply,
             };
             return GetItems(items, count);
         }

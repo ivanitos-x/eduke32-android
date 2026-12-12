@@ -531,7 +531,7 @@ static MenuLink_t MEO_GAMESETUP_CHEATS = { MENU_CHEATS, MA_Advance, };
 static MenuEntry_t ME_GAMESETUP_CHEATS = MAKE_MENUENTRY( "Cheats", &MF_Redfont, &MEF_BigOptionsRt, &MEO_GAMESETUP_CHEATS, Link );
 
 #ifdef __ANDROID__
-static MenuEntry_t *MEL_GAMESETUP[6];
+static MenuEntry_t *MEL_GAMESETUP[5];
 #else
 static MenuEntry_t *MEL_GAMESETUP[] = {
 #ifdef EDUKE32_ANDROID_MENU
@@ -572,7 +572,7 @@ MAKE_MENU_TOP_ENTRYLINK( "Touch Setup", MEF_BigOptionsRtSections, OPTIONS_TOUCHS
 // top-level Options list its own format so it lines up with its sibling rows.
 static MenuEntry_t ME_OPTIONS_TOUCHSETUP_TOP = MAKE_MENUENTRY( "Touch Setup", &MF_Redfont, &MEF_OptionsMenu, &MEO_OPTIONS_TOUCHSETUP, Link );
 #endif
-#ifdef EDUKE32_RETAIL_MENU
+#if defined(__ANDROID__) || defined(EDUKE32_RETAIL_MENU)
 MAKE_MENU_TOP_ENTRYLINK("Cheats", MEF_OptionsMenu, OPTIONS_CHEATS, MENU_CHEATS);
 #endif
 
@@ -820,7 +820,7 @@ static MenuEntry_t ME_CheatCodes[] = {
 };
 
 #ifdef __ANDROID__
-static MenuEntry_t *MEL_OPTIONS[4];
+static MenuEntry_t *MEL_OPTIONS[5];
 #else
 static MenuEntry_t *MEL_OPTIONS[] = {
 #ifdef EDUKE32_ANDROID_MENU
@@ -883,6 +883,9 @@ static MenuEntry_t *MEL_CHEATS[ARRAY_SIZE(ME_CheatCodes)+1] = {
 };
 #endif
 
+#ifdef __ANDROID__
+static MenuEntry_t *MEL_VIDEOSETUP[3];
+#else
 static MenuEntry_t *MEL_VIDEOSETUP[] = {
     &ME_VIDEOSETUP_RESOLUTION,
 #ifdef USE_OPENGL
@@ -900,6 +903,7 @@ static MenuEntry_t *MEL_VIDEOSETUP[] = {
     &ME_Space4_Redfont,
     &ME_VIDEOSETUP_APPLY,
 };
+#endif
 static MenuEntry_t *MEL_DISPLAYSETUP[] = {
     &ME_DISPLAYSETUP_SCREENSETUP,
     &ME_DISPLAYSETUP_COLORCORR,
@@ -1771,7 +1775,7 @@ static Menu_t Menus[] = {
 #endif
     { &M_SAVECLEANVERIFY, MENU_SAVECLEANVERIFY, MENU_SAVESETUP, MA_None, Verify },
     { &M_RESETSTATSVERIFY, MENU_RESETSTATSVERIFY, MENU_SAVESETUP, MA_None, Verify },
-#if defined(EDUKE32_RETAIL_MENU) && !defined(EDUKE32_ANDROID_MENU)
+#if defined(__ANDROID__) || (defined(EDUKE32_RETAIL_MENU) && !defined(EDUKE32_ANDROID_MENU))
     { &M_CHEATS, MENU_CHEATS, MENU_OPTIONS, MA_Return, Menu },
 #else
     { &M_CHEATS, MENU_CHEATS, MENU_GAMESETUP, MA_Return, Menu },
@@ -2799,7 +2803,11 @@ static void Menu_Pre(MenuID_t cm)
 
     case MENU_VIDEOSETUP:
     {
+#ifdef __ANDROID__
+        Menu_UpdateAndroidVideoSetup();
+#else
         Menu_PopulateVideoSetup();
+#endif
         break;
     }
 
@@ -4118,6 +4126,9 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
 
     if (entry == &ME_VIDEOSETUP_APPLY)
     {
+#ifdef __ANDROID__
+        Menu_ApplyAndroidVideoSetup();
+#else
         resolution_t p = { xres, yres, fullscreen, bpp, 0 };
         int32_t prend = videoGetRenderMode();
         int32_t pvsync = vsync;
@@ -4163,6 +4174,7 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
         ud.setup.xdim = xres;
         ud.setup.ydim = yres;
         ud.setup.bpp = bpp;
+#endif
     }
     else if (entry == &ME_SOUND_RESTART)
     {
