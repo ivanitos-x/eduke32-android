@@ -884,7 +884,7 @@ static MenuEntry_t *MEL_CHEATS[ARRAY_SIZE(ME_CheatCodes)+1] = {
 #endif
 
 #ifdef __ANDROID__
-static MenuEntry_t *MEL_VIDEOSETUP[3];
+static MenuEntry_t *MEL_VIDEOSETUP[6];
 #else
 static MenuEntry_t *MEL_VIDEOSETUP[] = {
     &ME_VIDEOSETUP_RESOLUTION,
@@ -2708,7 +2708,7 @@ static void Menu_Pre(MenuID_t cm)
 #if !defined EDUKE32_STANDALONE && !defined EDUKE32_RETAIL_MENU
         MenuEntry_HideOnCondition(&ME_DISPLAYSETUP_RENDERER, videoGetRenderMode() < REND_POLYMOST);
 #endif
-#ifdef TEXFILTER_MENU_OPTIONS
+#if defined(TEXFILTER_MENU_OPTIONS) && !defined(__ANDROID__)
         MEO_DISPLAYSETUP_TEXFILTER.options->optionNames = MEOSN_DISPLAYSETUP_TEXFILTER[0];
 #endif
 #endif
@@ -4425,6 +4425,13 @@ static void Menu_EntryOptionDidModify(MenuEntry_t *entry)
 #ifdef __ANDROID__
     if (entry == &ME_VIDEOSETUP_FRAMELIMIT)
         Menu_ApplyAndroidFrameLimit();
+    if (entry == &ME_ANDROID_TEXTURE_FILTER || entry == &ME_RENDERERSETUP_TEXFILTER)
+    {
+        Menu_ApplyAndroidTextureFilter();
+        return;
+    }
+    if (entry == &ME_ANDROID_ANISOTROPY)
+        Menu_ApplyAndroidAnisotropy();
 #endif
 #ifdef USE_OPENGL
     int domodechange = 0;
@@ -5493,6 +5500,11 @@ static void Menu_ChangingTo(Menu_t * m)
 {
     switch (m->menuID)
     {
+#ifdef __ANDROID__
+    case MENU_POLYMER:
+        m->parentID = g_previousMenu == MENU_VIDEOSETUP ? MENU_VIDEOSETUP : MENU_RENDERER;
+        break;
+#endif
     case MENU_USERMAP:
         // terrible hack
         if (g_previousMenu != MENU_SKILL && g_previousMenu != MENU_USERMAP)

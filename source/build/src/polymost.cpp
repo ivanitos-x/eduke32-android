@@ -329,7 +329,13 @@ void gltexinvalidatetype(int32_t type)
 
 void bind_2d_texture(GLuint texture, int filter)
 {
+#ifdef __ANDROID__
+    if (!texture)
+        return;
+    buildgl_bindTexture(GL_TEXTURE_2D, texture);
+#else
     UNREFERENCED_PARAMETER(texture);
+#endif
 
     if (filter == -1)
         filter = gltexfiltermode;
@@ -345,6 +351,9 @@ void gltexapplyprops(void)
         return;
 
     buildgl_resetSamplerObjects();
+#ifdef __ANDROID__
+    buildgl_activeTexture(GL_TEXTURE0);
+#endif
 
     for (bssize_t i=0; i<=GLTEXCACHEADSIZ-1; i++)
     {

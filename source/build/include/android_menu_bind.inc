@@ -1,4 +1,6 @@
 #ifdef __ANDROID__
+#include "android_menu_video_settings.h"
+
 static int32_t newAndroidRenderer;
 static char const *MEOSN_ANDROID_RENDERER[] = { "Classic", "Polymost", "Polymer" };
 static int32_t MEOSV_ANDROID_RENDERER[] = { 0, 2, 3 };
@@ -6,6 +8,21 @@ static MenuOptionSet_t MEOS_ANDROID_RENDERER = MAKE_MENUOPTIONSET(MEOSN_ANDROID_
 static MenuOption_t MEO_ANDROID_RENDERER = MAKE_MENUOPTION(&MF_Redfont, &MEOS_ANDROID_RENDERER, &newAndroidRenderer);
 static MenuEntry_t ME_ANDROID_RENDERER =
     MAKE_MENUENTRY("Renderer:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_ANDROID_RENDERER, Option);
+
+static char const *MEOSN_ANDROID_TEXTURE_FILTER[AndroidMenuTextureFilterCount];
+static MenuEntry_t ME_ANDROID_TEXTURE_FILTER =
+    MAKE_MENUENTRY("Textures:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_DISPLAYSETUP_TEXFILTER, Option);
+
+static int32_t androidAnisotropy;
+static char const *MEOSN_ANDROID_ANISOTROPY[AndroidMenuAnisotropyCount];
+static MenuOptionSet_t MEOS_ANDROID_ANISOTROPY = MAKE_MENUOPTIONSET(MEOSN_ANDROID_ANISOTROPY, nullptr, 0x2);
+static MenuOption_t MEO_ANDROID_ANISOTROPY = MAKE_MENUOPTION(&MF_Redfont, &MEOS_ANDROID_ANISOTROPY, &androidAnisotropy);
+static MenuEntry_t ME_ANDROID_ANISOTROPY =
+    MAKE_MENUENTRY("Anisotropy:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_ANDROID_ANISOTROPY, Option);
+
+static MenuLink_t MEO_ANDROID_POLYMER_SETUP = { MENU_POLYMER, MA_Advance };
+static MenuEntry_t ME_ANDROID_POLYMER_SETUP =
+    MAKE_MENUENTRY("Polymer Setup", &MF_Redfont, &MEF_BigOptionsRt, &MEO_ANDROID_POLYMER_SETUP, Link);
 
 static int Menu_GetAndroidRenderer()
 {
@@ -48,6 +65,9 @@ static MenuEntry_t *Menu_ResolveAndroidItem(AndroidMenuItem item)
         case AndroidMenuItem::Renderer: return &ME_ANDROID_RENDERER;
         case AndroidMenuItem::FrameLimit: return &ME_VIDEOSETUP_FRAMELIMIT;
         case AndroidMenuItem::Apply: return &ME_VIDEOSETUP_APPLY;
+        case AndroidMenuItem::TextureFilter: return &ME_ANDROID_TEXTURE_FILTER;
+        case AndroidMenuItem::Anisotropy: return &ME_ANDROID_ANISOTROPY;
+        case AndroidMenuItem::PolymerSetup: return &ME_ANDROID_POLYMER_SETUP;
     }
     return nullptr;
 }
@@ -73,6 +93,15 @@ static void Menu_BindAndroidScreens()
     Menu_BindAndroidScreen(AndroidMenuScreen::TouchSensitivity, M_TOUCHSENS, MEL_TOUCHSENS);
     Menu_BindAndroidScreen(AndroidMenuScreen::Video, M_VIDEOSETUP, MEL_VIDEOSETUP);
     ME_VIDEOSETUP_APPLY.name = "Apply Renderer";
+    for (int i = 0; i < AndroidMenuTextureFilterCount; ++i)
+        MEOSN_ANDROID_TEXTURE_FILTER[i] = AndroidMenuTextureFilterName(i);
+    for (int i = 0; i < AndroidMenuAnisotropyCount; ++i)
+        MEOSN_ANDROID_ANISOTROPY[i] = AndroidMenuAnisotropyName(i);
+
+    auto &textureOptions = *MEO_DISPLAYSETUP_TEXFILTER.options;
+    textureOptions.optionNames = MEOSN_ANDROID_TEXTURE_FILTER;
+    textureOptions.optionValues = nullptr;
+    textureOptions.numOptions = AndroidMenuTextureFilterCount;
 }
 
 static void Menu_UpdateAndroidVideoSetup()
@@ -105,6 +134,13 @@ static void Menu_UpdateAndroidVideoSetup()
         }
     }
     MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_APPLY, newAndroidRenderer == Menu_GetAndroidRenderer());
+    int const renderer = videoGetRenderMode();
+    int const anisotropyCount = AndroidVideoAnisotropyOptions();
+    MEOS_ANDROID_ANISOTROPY.numOptions = anisotropyCount;
+    androidAnisotropy = AndroidVideoAnisotropyIndex(anisotropyCount);
+    MenuEntry_DisableOnCondition(&ME_ANDROID_TEXTURE_FILTER, renderer == REND_CLASSIC);
+    MenuEntry_DisableOnCondition(&ME_ANDROID_ANISOTROPY, renderer == REND_CLASSIC || anisotropyCount <= 1);
+    MenuEntry_HideOnCondition(&ME_ANDROID_POLYMER_SETUP, renderer != REND_POLYMER);
 }
 
 static void Menu_OpenAndroidVideoSetup()
@@ -144,6 +180,19 @@ static void Menu_ApplyAndroidFrameLimit()
     r_maxfps = newmaxfps;
     g_frameDelay = calcFrameDelay(r_maxfps);
     AndroidMenuSelectFrameRate(r_maxfps);
+    CONFIG_WriteSetup(0);
+}
+
+static void Menu_ApplyAndroidTextureFilter()
+{
+    AndroidVideoApplyTextureFilter();
+    CONFIG_WriteSetup(0);
+}
+
+static void Menu_ApplyAndroidAnisotropy()
+{
+    glanisotropy = 1 << androidAnisotropy;
+    gltexapplyprops();
     CONFIG_WriteSetup(0);
 }
 

@@ -54,7 +54,8 @@ const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count)
         case AndroidMenuScreen::Video:
         {
             static constexpr Item items[] = {
-                Item::Renderer, Item::FrameLimit, Item::Apply,
+                Item::Renderer, Item::TextureFilter, Item::Anisotropy,
+                Item::PolymerSetup, Item::FrameLimit, Item::Apply,
             };
             return GetItems(items, count);
         }
@@ -77,6 +78,20 @@ const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count)
 
     *count = 0;
     return nullptr;
+}
+
+const char *AndroidMenuTextureFilterName(int index)
+{
+    static constexpr const char *names[AndroidMenuTextureFilterCount] = {
+        "Nearest", "Bilinear", "Nearest mipmap", "Bilinear mipmap", "Nearest + mip blend", "Trilinear",
+    };
+    return names[index];
+}
+
+const char *AndroidMenuAnisotropyName(int index)
+{
+    static constexpr const char *names[AndroidMenuAnisotropyCount] = { "Off", "2x", "4x", "8x", "16x" };
+    return names[index];
 }
 
 AndroidMenuMetrics AndroidMenuMeasure(int count, int32_t top, int32_t bottom, const void *context, AndroidMenuGetRow getRow)

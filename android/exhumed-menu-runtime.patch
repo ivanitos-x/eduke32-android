@@ -2,7 +2,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 --- a/source/exhumed/src/menu.cpp
 +++ b/source/exhumed/src/menu.cpp
 @@ -1,4 +1,9 @@
-+#include "android_menu_runtime.h"
++#include "android_menu_video_settings.h"
 +#include "osdcmds.h"
  extern "C" void AndroidShowKeyboard(int);
 +extern "C" void AndroidOpenControlLayout();
@@ -94,13 +94,13 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +    static const auto title = BuildMainRows(false);
 +    static const auto pause = BuildMainRows(true);
 +    return inLevel ? pause : title;
-+}
+ }
 +
 +bool MainEntryActive(const void *context, int row)
 +{
 +    auto const &rows = *static_cast<const MainMenuRows *>(context);
 +    return !rows.entries[row].singlePlayerOnly || (!nNetPlayerCount && nTotalPlayers <= 1);
- }
++}
 +
  int queuedMainRow = -1;
  
@@ -251,13 +251,44 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          if (MenuKey(sc_Home))
              selected = 0;
          if (MenuKey(sc_End))
-@@ -1983,30 +2053,133 @@ void RunSoundPage()
+@@ -1983,30 +2053,227 @@ void RunSoundPage()
      }
  }
  
 +int CurrentVideoRenderer()
 +{
 +    return bpp <= 8 ? 0 : videoGetRenderMode() == REND_POLYMER ? 2 : 1;
++}
++
++void RunPolymerPage()
++{
++    int selected = 0;
++    while (videoGetRenderMode() == REND_POLYMER)
++    {
++        char lightCount[12];
++        Bsnprintf(lightCount, sizeof(lightCount), "%d", r_pr_maxlightpasses);
++        char const *const labels[] = { "DYNAMIC LIGHTS", "LIGHT LIMIT", "DYNAMIC SHADOWS", "BACK" };
++        char const *const values[] = { pr_lighting ? "ON" : "OFF", lightCount, pr_shadows ? "ON" : "OFF", nullptr };
++        int step;
++        switch (ChoosePage("POLYMER SETUP", labels, ARRAY_SIZE(labels), values, &selected, &step))
++        {
++            case 0:
++                pr_lighting = !pr_lighting;
++                polymer_invalidatelights();
++                break;
++            case 1:
++                r_pr_maxlightpasses = clamp(r_pr_maxlightpasses + step, 1, PR_MAXPLANELIGHTS);
++                pr_maxlightpasses = r_pr_maxlightpasses;
++                polymer_invalidatelights();
++                break;
++            case 2:
++                pr_shadows = !pr_shadows;
++                break;
++            default:
++                return;
++        }
++        CONFIG_WriteSetup(0);
++    }
 +}
 +
 +void RunVideoPage()
@@ -290,16 +321,79 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +            Bsnprintf(fpsLabel, sizeof(fpsLabel), "UNLIMITED");
 +        else
 +            Bsnprintf(fpsLabel, sizeof(fpsLabel), "%d FPS", rates[selectedRate]);
-+        char const *const labels[] = { "RENDERER", "FPS LIMIT", "APPLY RENDERER", "BACK" };
-+        char const *const values[] = { rendererNames[selectedRenderer], fpsLabel, nullptr, nullptr };
++        char filterLabel[24], anisoLabel[8];
++        Bsnprintf(filterLabel, sizeof(filterLabel), "%s",
++                  AndroidMenuTextureFilterName(clamp(gltexfiltermode, 0, AndroidMenuTextureFilterCount - 1)));
++        int const anisoCount = AndroidVideoAnisotropyOptions();
++        int const aniso = AndroidVideoAnisotropyIndex(anisoCount);
++        Bsnprintf(anisoLabel, sizeof(anisoLabel), "%s", AndroidMenuAnisotropyName(aniso));
++        bool const classic = videoGetRenderMode() == REND_CLASSIC;
++        AndroidMenuItem visible[6];
++        char const *labels[7];
++        char const *values[7];
++        int rows = 0;
++        for (int i = 0; i < count; ++i)
++        {
++            if (items[i] == AndroidMenuItem::PolymerSetup && videoGetRenderMode() != REND_POLYMER)
++                continue;
++            visible[rows] = items[i];
++            values[rows] = nullptr;
++            switch (items[i])
++            {
++                case AndroidMenuItem::Renderer:
++                    labels[rows] = "RENDERER";
++                    values[rows] = rendererNames[selectedRenderer];
++                    break;
++                case AndroidMenuItem::TextureFilter:
++                    labels[rows] = "TEXTURES";
++                    values[rows] = classic ? "N/A" : Bstrupr(filterLabel);
++                    break;
++                case AndroidMenuItem::Anisotropy:
++                    labels[rows] = "ANISOTROPY";
++                    values[rows] = classic || anisoCount <= 1 ? "N/A" : Bstrupr(anisoLabel);
++                    break;
++                case AndroidMenuItem::PolymerSetup: labels[rows] = "POLYMER SETUP"; break;
++                case AndroidMenuItem::FrameLimit:
++                    labels[rows] = "FPS LIMIT";
++                    values[rows] = fpsLabel;
++                    break;
++                case AndroidMenuItem::Apply: labels[rows] = "APPLY RENDERER"; break;
++                default: continue;
++            }
++            ++rows;
++        }
++        labels[rows] = "BACK";
++        values[rows] = nullptr;
++        selectedRow = min(selectedRow, rows);
++
 +        int step;
-+        int const row = ChoosePage("VIDEO MODE", labels, ARRAY_SIZE(labels), values, &selectedRow, &step);
-+        if (row < 0 || row >= count)
++        int const row = ChoosePage("VIDEO MODE", labels, rows + 1, values, &selectedRow, &step);
++        if (row < 0 || row >= rows)
 +            return;
-+        switch (items[row])
++        switch (visible[row])
 +        {
 +            case AndroidMenuItem::Renderer:
 +                selectedRenderer = (selectedRenderer + step + ARRAY_SIZE(rendererNames)) % ARRAY_SIZE(rendererNames);
++                break;
++            case AndroidMenuItem::TextureFilter:
++                if (!classic)
++                {
++                    int const filter = clamp(gltexfiltermode, 0, AndroidMenuTextureFilterCount - 1);
++                    gltexfiltermode = (filter + step + AndroidMenuTextureFilterCount) % AndroidMenuTextureFilterCount;
++                    AndroidVideoApplyTextureFilter();
++                    CONFIG_WriteSetup(0);
++                }
++                break;
++            case AndroidMenuItem::Anisotropy:
++                if (!classic && anisoCount > 1)
++                {
++                    glanisotropy = 1 << ((aniso + step + anisoCount) % anisoCount);
++                    gltexapplyprops();
++                    CONFIG_WriteSetup(0);
++                }
++                break;
++            case AndroidMenuItem::PolymerSetup:
++                RunPolymerPage();
 +                break;
 +            case AndroidMenuItem::FrameLimit:
 +            {
@@ -344,7 +438,8 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 -        switch (ChoosePage("OPTIONS", options, ARRAY_SIZE(options)))
 +        int const row = ChoosePage("OPTIONS", labels, count + 2);
 +        if (row == count)
-+        {
+         {
+-            case 0:
 +            CONFIG_WriteSetup(0);
 +            continue;
 +        }
@@ -352,8 +447,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +            return;
 +
 +        switch (items[row])
-         {
--            case 0:
++        {
 +            case AndroidMenuItem::GameSetup:
              {
                  char const *const rows[] = { gShowCrosshair ? "CROSSHAIR  ON" : "CROSSHAIR  OFF", "BACK" };
@@ -394,7 +488,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          }
      }
  }
-@@ -2024,8 +2197,8 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2024,8 +2291,8 @@ int ExhumedNewMenu(bool inLevel)
      zoomsize = 0x10000;
      menu_ResetKeyTimer();
  
@@ -405,7 +499,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
      int tapped = queuedMainRow;
      queuedMainRow = -1;
      while (true)
-@@ -2033,14 +2206,14 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2033,14 +2300,14 @@ int ExhumedNewMenu(bool inLevel)
          HandleAsync();
          OSD_DispatchQueued();
          ExhumedDrawMenuBackdrop();
@@ -425,7 +519,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
  
          int result = -2;
          if (KB_KeyDown[sc_Escape])
-@@ -2049,7 +2222,7 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2049,7 +2316,7 @@ int ExhumedNewMenu(bool inLevel)
              if (inLevel)
                  result = -1;
              else
@@ -434,7 +528,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
              menu_ResetKeyTimer();
          }
          else if (KB_KeyDown[sc_UpArrow] || KB_KeyDown[sc_DownArrow] ||
-@@ -2057,19 +2230,21 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2057,19 +2324,21 @@ int ExhumedNewMenu(bool inLevel)
          {
              bool const endpoint = KB_KeyDown[sc_Home] || KB_KeyDown[sc_End];
              bool const up = endpoint ? KB_KeyDown[sc_End] : KB_KeyDown[sc_UpArrow];
@@ -460,7 +554,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
              {
                  case Resume: result = -1; break;
                  case NewGame:
-@@ -2096,6 +2271,19 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2096,6 +2365,19 @@ int ExhumedNewMenu(bool inLevel)
                      break;
                  case Training: result = 3; break;
                  case Options: RunOptionsPage(); break;
