@@ -1,0 +1,176 @@
+diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
+--- a/source/rr/src/menus.cpp
++++ b/source/rr/src/menus.cpp
+@@ -331,6 +331,13 @@ MenuFont_t MF_Minifont =              { { 4<<16, 5<<16 },   { 1<<16, 1<<16 },
+ 
+ 
+ #include "android_menu_screens.h"
++#include "android_menu_navigation.h"
++
++// This Android port uses the common touch menus even when the upstream header
++// disables its original Android menu configuration.
++#if defined(__ANDROID__) && !defined(EDUKE32_ANDROID_MENU)
++#define EDUKE32_ANDROID_MENU 1
++#endif
+ #include "android_death_prompt.h"
+ 
+ #ifdef __ANDROID__
+@@ -486,6 +493,9 @@ MAKE_MENU_TOP_ENTRYLINK( "Target Range", MEF_MainMenu, MAIN_DHTARGET, MENU_DHTAR
+ MAKE_MENU_TOP_ENTRYLINK( "Trophies", MEF_MainMenu, MAIN_DHTROPHIES, MENU_DHTROPHIES );
+ 
+ static MenuEntry_t *MEL_MAIN[] = {
++#ifdef EDUKE32_ANDROID_MENU
++    ANDROID_MAIN_MENU_ENTRIES
++#else
+     &ME_MAIN_NEWGAME,
+     &ME_MAIN_LOADGAME,
+     &ME_MAIN_OPTIONS,
+@@ -494,9 +504,13 @@ static MenuEntry_t *MEL_MAIN[] = {
+     &ME_MAIN_CREDITS,
+ #endif
+     &ME_MAIN_QUIT,
++#endif
+ };
+ 
+ static MenuEntry_t *MEL_MAIN_INGAME[] = {
++#ifdef EDUKE32_ANDROID_MENU
++    ANDROID_PAUSE_MENU_ENTRIES
++#else
+ #ifdef EDUKE32_SIMPLE_MENU
+     &ME_MAIN_RESUMEGAME,
+ #else
+@@ -510,6 +524,7 @@ static MenuEntry_t *MEL_MAIN_INGAME[] = {
+ #ifndef EDUKE32_SIMPLE_MENU
+     &ME_MAIN_QUITGAME,
+ #endif
++#endif
+ };
+ 
+ // Episode and Skill will be dynamically generated after CONs are parsed
+@@ -525,10 +540,14 @@ static MenuEntry_t ME_SKILL_TEMPLATE = MAKE_MENUENTRY( NULL, &MF_Redfont, &MEF_C
+ static MenuEntry_t ME_SKILL[MAXSKILLS];
+ static MenuEntry_t *MEL_SKILL[MAXSKILLS];
+ 
+-#ifdef EDUKE32_SIMPLE_MENU
++#if defined(EDUKE32_ANDROID_MENU) || defined(EDUKE32_SIMPLE_MENU)
+ static MenuLink_t MEO_GAMESETUP_SAVESETUP = { MENU_SAVESETUP, MA_Advance, };
++#ifdef EDUKE32_ANDROID_MENU
++static MenuEntry_t ME_GAMESETUP_SAVESETUP = MAKE_MENUENTRY( "Save Setup", &MF_Redfont, &MEF_BigOptionsRt, &MEO_GAMESETUP_SAVESETUP, Link );
++#else
+ static MenuEntry_t ME_GAMESETUP_SAVESETUP = MAKE_MENUENTRY( "Save setup", &MF_Redfont, &MEF_BigOptionsRt, &MEO_GAMESETUP_SAVESETUP, Link );
+ #endif
++#endif
+ 
+ #if defined STARTUP_SETUP_WINDOW && !defined EDUKE32_SIMPLE_MENU
+ static MenuOption_t MEO_GAMESETUP_STARTWIN = MAKE_MENUOPTION( &MF_Redfont, &MEOS_OffOn, &ud.setup.forcesetup );
+@@ -590,6 +609,9 @@ static MenuLink_t MEO_GAMESETUP_CHEATS = { MENU_CHEATS, MA_Advance, };
+ static MenuEntry_t ME_GAMESETUP_CHEATS = MAKE_MENUENTRY( "Cheats", &MF_Redfont, &MEF_BigOptionsRt, &MEO_GAMESETUP_CHEATS, Link );
+ 
+ static MenuEntry_t *MEL_GAMESETUP[] = {
++#ifdef EDUKE32_ANDROID_MENU
++    ANDROID_GAME_SETUP_ENTRIES
++#else
+     &ME_ADULTMODE,
+ #if defined STARTUP_SETUP_WINDOW && !defined EDUKE32_SIMPLE_MENU
+     &ME_GAMESETUP_STARTWIN,
+@@ -606,6 +628,7 @@ static MenuEntry_t *MEL_GAMESETUP[] = {
+ #endif
+ #endif
+     &ME_GAMESETUP_CHEATS,
++#endif
+ };
+ #endif
+ 
+@@ -624,6 +647,7 @@ MAKE_MENU_TOP_ENTRYLINK( "Mouse Setup", MEF_BigOptionsRtSections, OPTIONS_MOUSES
+ MAKE_MENU_TOP_ENTRYLINK( "Controller Setup", MEF_BigOptionsRtSections, OPTIONS_JOYSTICKSETUP, MENU_JOYSTICKSETUP );
+ #ifdef EDUKE32_ANDROID_MENU
+ MAKE_MENU_TOP_ENTRYLINK( "Touch Setup", MEF_BigOptionsRtSections, OPTIONS_TOUCHSETUP, MENU_TOUCHSETUP );
++static MenuEntry_t ME_OPTIONS_TOUCHSETUP_TOP = MAKE_MENUENTRY( "Touch Setup", &MF_Redfont, &MEF_OptionsMenu, &MEO_OPTIONS_TOUCHSETUP, Link );
+ #endif
+ #ifdef EDUKE32_SIMPLE_MENU
+ MAKE_MENU_TOP_ENTRYLINK("Cheats", MEF_OptionsMenu, OPTIONS_CHEATS, MENU_CHEATS);
+@@ -841,6 +865,9 @@ static MenuEntry_t ME_CheatCodes[] = {
+ };
+ 
+ static MenuEntry_t *MEL_OPTIONS[] = {
++#ifdef EDUKE32_ANDROID_MENU
++    ANDROID_OPTIONS_MENU_ENTRIES
++#else
+ #ifndef EDUKE32_SIMPLE_MENU
+     &ME_OPTIONS_GAMESETUP,
+ #endif
+@@ -858,6 +885,7 @@ static MenuEntry_t *MEL_OPTIONS[] = {
+     &ME_GAMESETUP_SAVESETUP,
+     &ME_OPTIONS_CHEATS
+ #endif
++#endif
+ };
+ 
+ static MenuEntry_t *MEL_CONTROLS[] = {
+@@ -926,8 +954,10 @@ static MenuEntry_t *MEL_DISPLAYSETUP_GL[] = {
+ static MenuEntry_t *MEL_DISPLAYSETUP_RT[] = {
+     &ME_DISPLAYSETUP_SCREENSETUP,
+     &ME_DISPLAYSETUP_COLORCORR,
++#ifndef EDUKE32_ANDROID_MENU
+     &ME_DISPLAYSETUP_VIDEOSETUP,
+     &ME_DISPLAYSETUP_ASPECTRATIO,
++#endif
+     &ME_DISPLAYSETUP_FOV,
+     &ME_DISPLAYSETUP_TEXFILTER,
+     &ME_DISPLAYSETUP_ANISOTROPY,
+@@ -1076,19 +1106,29 @@ static MenuEntry_t ME_TOUCHSETUP_INVERT = MAKE_MENUENTRY("Invert look:", &MF_Red
+ 
+ MAKE_MENU_TOP_ENTRYLINK("Sensitivity", MEF_CenterMenu, TOUCHSENS, MENU_TOUCHSENS);
+ MAKE_MENU_TOP_ENTRYLINK("Button Setup", MEF_CenterMenu, TOUCHBUTTONS, MENU_TOUCHBUTTONS);
++extern "C" void AndroidOpenControlLayout(void);
++MAKE_MENU_TOP_ENTRYLINK("Arrange controls", MEF_CenterMenu, TOUCHLAYOUT, MENU_NULL);
+ 
+ static MenuEntry_t *MEL_TOUCHSETUP [] = {
++#ifdef EDUKE32_ANDROID_MENU
++    ANDROID_TOUCH_SETUP_ENTRIES
++#else
+     &ME_TOUCHSENS,
+     &ME_TOUCHBUTTONS,
++#endif
+ };
+ 
+ static MenuEntry_t *MEL_TOUCHSENS [] = {
++#ifdef EDUKE32_ANDROID_MENU
++    ANDROID_TOUCH_SENSITIVITY_ENTRIES
++#else
+     &ME_TOUCHSETUP_SENSITIVITY_MOVE,
+     &ME_TOUCHSETUP_SENSITIVITY_STRAFE,
+     &ME_TOUCHSETUP_SENSITIVITY_LOOK,
+     &ME_TOUCHSETUP_SENSITIVITY_TURN,
+     &ME_Space2_Redfont,
+     &ME_TOUCHSETUP_INVERT,
++#endif
+ };
+ #endif
+ 
+@@ -1798,7 +1838,11 @@ static Menu_t Menus[] = {
+     { &M_SOUND_DEVSETUP, MENU_SOUND_DEVSETUP, MENU_SOUND, MA_Return, Menu },
+     { &M_SOUND_SF2, MENU_SOUND_SF2, MENU_SOUND_DEVSETUP, MA_Return, FileSelect },
+     { &M_CDPLAYER, MENU_CDPLAYER, MENU_SOUND, MA_Return, CdPlayer },
++#ifdef EDUKE32_ANDROID_MENU
++    { &M_SAVESETUP, MENU_SAVESETUP, MENU_GAMESETUP, MA_Return, Menu },
++#else
+     { &M_SAVESETUP, MENU_SAVESETUP, MENU_OPTIONS, MA_Return, Menu },
++#endif
+     { &M_SAVECLEANVERIFY, MENU_SAVECLEANVERIFY, MENU_SAVESETUP, MA_None, Verify },
+ #ifdef EDUKE32_SIMPLE_MENU
+     { &M_CHEATS, MENU_CHEATS, MENU_OPTIONS, MA_Return, Menu },
+@@ -7190,6 +7234,13 @@ static MenuEntry_t *Menu_RunInput_Menu_Movement(MenuMenu_t *menu, MenuMovement_t
+ 
+ static void Menu_RunInput_EntryLink_Activate(MenuEntry_t *entry)
+ {
++#ifdef EDUKE32_ANDROID_MENU
++    if (entry == &ME_TOUCHLAYOUT)
++    {
++        AndroidOpenControlLayout();
++        return;
++    }
++#endif
+     auto *link = (MenuLink_t*)entry->entry;
+ 
+     Menu_EntryLinkActivate(entry);

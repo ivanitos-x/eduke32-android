@@ -24,8 +24,18 @@ diff --git a/source/rr/src/game.cpp b/source/rr/src/game.cpp
 diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
 --- a/source/rr/src/menus.cpp
 +++ b/source/rr/src/menus.cpp
-@@ -2895,6 +2895,9 @@ static void Menu_PreDraw(MenuID_t cm, MenuEntry_t *entry, const vec2_t origin)
+@@ -2893,8 +2893,19 @@ static void Menu_PreDraw(MenuID_t cm, MenuEntry_t *entry, const vec2_t origin)
+ 
+     case MENU_RESETPLAYER:
          videoFadeToBlack(1);
++#ifdef __ANDROID__
++        if (!g_quickload || !g_quickload->isValid())
++        {
++            Menu_DrawVerifyPrompt(origin.x, origin.y, "Restart this level?");
++            mgametextcenter(origin.x, origin.y + (90 << 16) + MF_Bluefont.get_yline(), "Tap to restart. Back to cancel.");
++            break;
++        }
++#endif
          Bsprintf(tempbuf, "Load last game:\n\"%s\"", g_quickload->name);
          Menu_DrawVerifyPrompt(origin.x, origin.y, tempbuf, 2);
 +#ifdef __ANDROID__
@@ -34,7 +44,7 @@ diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
          break;
  
      case MENU_LOAD:
-@@ -4812,6 +4815,13 @@ static void Menu_Verify(int32_t input)
+@@ -4812,6 +4823,18 @@ static void Menu_Verify(int32_t input)
          break;
  
      case MENU_RESETPLAYER:
@@ -43,6 +53,11 @@ diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
 +        {
 +            Menu_Change(MENU_CLOSE);
 +            break;
++        }
++        if (!g_quickload || !g_quickload->isValid())
++        {
++            if (G_EnterLevel(MODE_GAME)) G_BackToMenu();
++            return;
 +        }
 +#endif
          switch (input)

@@ -1,0 +1,59 @@
+#ifdef __ANDROID__
+static MenuEntry_t *Menu_ResolveAndroidItem(AndroidMenuItem item)
+{
+    switch (item)
+    {
+        case AndroidMenuItem::NewGame: return &ME_MAIN_NEWGAME;
+        case AndroidMenuItem::Load: return &ME_MAIN_LOADGAME;
+        case AndroidMenuItem::Options: return &ME_MAIN_OPTIONS;
+        case AndroidMenuItem::Help: return &ME_MAIN_HELP;
+        case AndroidMenuItem::Credits: return &ME_MAIN_CREDITS;
+        case AndroidMenuItem::Quit: return &ME_MAIN_QUIT;
+        case AndroidMenuItem::NewGameInProgress: return &ME_MAIN_NEWGAME_INGAME;
+        case AndroidMenuItem::Save: return &ME_MAIN_SAVEGAME;
+        case AndroidMenuItem::EndGame: return &ME_MAIN_QUITTOTITLE;
+        case AndroidMenuItem::QuitGame: return &ME_MAIN_QUITGAME;
+        case AndroidMenuItem::GameSetup: return &ME_OPTIONS_GAMESETUP;
+        case AndroidMenuItem::Display: return &ME_OPTIONS_DISPLAYSETUP;
+        case AndroidMenuItem::Sound: return &ME_OPTIONS_SOUNDSETUP;
+        case AndroidMenuItem::TouchSetup: return &ME_OPTIONS_TOUCHSETUP_TOP;
+        case AndroidMenuItem::ParentalLock: return &ME_ADULTMODE;
+        case AndroidMenuItem::AutoAim: return &ME_GAMESETUP_AIM_AUTO;
+        case AndroidMenuItem::QuickSwitch: return &ME_GAMESETUP_QUICKSWITCH;
+        case AndroidMenuItem::CrouchLock: return &ME_GAMESETUP_CROUCHLOCK;
+        case AndroidMenuItem::SaveSetup: return &ME_GAMESETUP_SAVESETUP;
+        case AndroidMenuItem::Cheats: return &ME_GAMESETUP_CHEATS;
+        case AndroidMenuItem::Sensitivity: return &ME_TOUCHSENS;
+        case AndroidMenuItem::Buttons: return &ME_TOUCHBUTTONS;
+        case AndroidMenuItem::Arrange: return &ME_TOUCHLAYOUT;
+        case AndroidMenuItem::RunSensitivity: return &ME_TOUCHSETUP_SENSITIVITY_MOVE;
+        case AndroidMenuItem::StrafeSensitivity: return &ME_TOUCHSETUP_SENSITIVITY_STRAFE;
+        case AndroidMenuItem::LookSensitivity: return &ME_TOUCHSETUP_SENSITIVITY_LOOK;
+        case AndroidMenuItem::TurnSensitivity: return &ME_TOUCHSETUP_SENSITIVITY_TURN;
+        case AndroidMenuItem::Spacer: return &ME_Space2_Redfont;
+        case AndroidMenuItem::Invert: return &ME_TOUCHSETUP_INVERT;
+    }
+    return nullptr;
+}
+
+template <int Capacity>
+static void Menu_BindAndroidScreen(AndroidMenuScreen screen, MenuMenu_t &menu, MenuEntry_t *(&entries)[Capacity])
+{
+    int count;
+    const auto items = AndroidMenuItems(screen, &count);
+    Bassert(count > 0 && count <= Capacity);
+    menu.numEntries = (count <= Capacity) ? count : Capacity;
+    for (int index = 0; index < menu.numEntries; ++index)
+        entries[index] = Menu_ResolveAndroidItem(items[index]);
+}
+
+static void Menu_BindAndroidScreens()
+{
+    Menu_BindAndroidScreen(AndroidMenuScreen::Main, M_MAIN, MEL_MAIN);
+    Menu_BindAndroidScreen(AndroidMenuScreen::Pause, M_MAIN_INGAME, MEL_MAIN_INGAME);
+    Menu_BindAndroidScreen(AndroidMenuScreen::Options, M_OPTIONS, MEL_OPTIONS);
+    Menu_BindAndroidScreen(AndroidMenuScreen::GameSetup, M_GAMESETUP, MEL_GAMESETUP);
+    Menu_BindAndroidScreen(AndroidMenuScreen::TouchSetup, M_TOUCHSETUP, MEL_TOUCHSETUP);
+    Menu_BindAndroidScreen(AndroidMenuScreen::TouchSensitivity, M_TOUCHSENS, MEL_TOUCHSENS);
+}
+#endif

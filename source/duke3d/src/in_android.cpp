@@ -406,8 +406,10 @@ int32_t AndroidRead(portableread_t r)
         else if (ud.overhead_on && (g_player[myconnectindex].ps->gm & MODE_GAME))
             rv = TOUCH_SCREEN_AUTOMAP;
         else if ((g_player[myconnectindex].ps->gm & MODE_GAME))
-            if (AndroidRead(R_PLAYER_DEAD_FLAG))
-                rv = TOUCH_SCREEN_BLANK_TAP;
+            if (sprite[g_player[myconnectindex].ps->i].extra <= 0)
+                rv = androidDeathScreen == AndroidDeathScreen::Prompt ? TOUCH_SCREEN_DEATH_PROMPT
+                     : androidDeathScreen == AndroidDeathScreen::Camera ? TOUCH_SCREEN_DEATH_CAMERA
+                     : TOUCH_SCREEN_BLANK_TAP;
             else
                 rv = TOUCH_SCREEN_GAME;
         else

@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 #include "sbar.h"
 #include "menus.h"
+#include "android_death_prompt.h"
 
 int32_t g_textstat = RS_AUTO | RS_NOCLIP | RS_TOPLEFT;
 
@@ -539,6 +540,10 @@ void G_PrintGameQuotes(int32_t snum)
         }
 #endif
 
+#ifdef __ANDROID__
+        if (ps->ftq == QUOTE_DEAD && androidDeathScreen == AndroidDeathScreen::Prompt)
+            break;
+#endif
         height = gametext_(x, y, apStrings[ps->ftq], textsh(k), pal, texto(k), texta(k), TEXT_XCENTER).y + (1<<16);
     }
     while (0);

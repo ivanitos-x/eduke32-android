@@ -15,7 +15,7 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
     New-Item -ItemType Directory -Force $stageRelative | Out-Null
     $stage = (Resolve-Path $stageRelative).Path.Replace('\', '/')
-    $sources = 'menus', 'game', 'screens'
+    $sources = 'menus', 'game', 'screens', 'screentext'
     foreach ($source in $sources) {
         $contents = [IO.File]::ReadAllText("$rednukemSource/$source.cpp").Replace("`r`n", "`n")
         [IO.File]::WriteAllText("$stage/$source.cpp", $contents)
@@ -24,14 +24,15 @@ try {
     [IO.File]::WriteAllText("$stage/in_android.cpp", $inputSource)
     Copy-Item -LiteralPath "$migration/in_android.h" -Destination "$stage/in_android.h" -Force
     $sources += 'in_android'
-    foreach ($patch in 'rednukem-shared-menus.patch', 'rednukem-automap.patch', 'rednukem-death-prompt.patch') {
+    foreach ($patch in 'rednukem-shared-menus.patch', 'rednukem-automap.patch', 'rednukem-death-prompt.patch', 'rednukem-death-camera.patch', 'rednukem-menu-navigation.patch', 'rednukem-menu-runtime.patch') {
         git apply --ignore-space-change -p4 "--directory=$stageRelative" "android/$patch"
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
     }
 
     $compileDatabase = Get-Content -LiteralPath $commands -Raw | ConvertFrom-Json
     foreach ($source in $sources) {
-        $localSource = (Resolve-Path -LiteralPath "source/duke3d/src/$source.cpp").Path.Replace('\', '/')
+        $dukeSource = if ($source -eq 'screentext') { 'text' } else { $source }
+        $localSource = (Resolve-Path -LiteralPath "source/duke3d/src/$dukeSource.cpp").Path.Replace('\', '/')
         $command = @($compileDatabase | Where-Object { $_.file.Replace('\', '/') -eq $localSource })
         if ($command.Count -ne 1) { throw "Expected one Android EDuke32 compile command for $source.cpp." }
         $tokens = @([regex]::Matches($command[0].command, '(?:[^\s"]+|"[^"]*")+') |
@@ -67,6 +68,12 @@ try {
     }
     $response = "$stage/redneck.rsp"
     $library = "$stage/libredneck.so"
+    $cache = Get-Content -LiteralPath (Join-Path (Split-Path $commands) 'CMakeCache.txt') -Raw
+    $libraryOutput = [regex]::Match($cache, '(?m)^CMAKE_LIBRARY_OUTPUT_DIRECTORY:[^=]+=(.+)\r?$').Groups[1].Value.Trim()
+    if (!$libraryOutput) { throw 'CMake library output directory is missing.' }
+    $menuLibrary = Join-Path $libraryOutput 'libeduke_menu.so'
+    if (!(Test-Path -LiteralPath $menuLibrary)) { throw 'Build the shared Android menu library first.' }
+    $link += [Environment]::NewLine + '"' + $menuLibrary.Replace('\', '/') + '"'
     [IO.File]::WriteAllText($response, $link)
     $target = $flags | Where-Object { $_ -like '--target=*' }
     & $compiler $target "@$response" '-Wl,-soname,libredneck.so' -o $library

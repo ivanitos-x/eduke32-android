@@ -1,0 +1,69 @@
+diff --git a/source/rr/src/in_android.cpp b/source/rr/src/in_android.cpp
+--- a/source/rr/src/in_android.cpp
++++ b/source/rr/src/in_android.cpp
+@@ -462,8 +462,10 @@ int32_t AndroidRead(portableread_t r)
+         else if (ud.overhead_on && (g_player[myconnectindex].ps->gm & MODE_GAME))
+             rv = TOUCH_SCREEN_AUTOMAP;
+         else if ((g_player[myconnectindex].ps->gm & MODE_GAME))
+-            if (AndroidRead(R_PLAYER_DEAD_FLAG))
+-                rv = TOUCH_SCREEN_BLANK_TAP;
++            if (sprite[g_player[myconnectindex].ps->i].extra <= 0)
++                rv = androidDeathScreen == AndroidDeathScreen::Prompt ? TOUCH_SCREEN_DEATH_PROMPT
++                     : androidDeathScreen == AndroidDeathScreen::Camera ? TOUCH_SCREEN_DEATH_CAMERA
++                     : TOUCH_SCREEN_BLANK_TAP;
+             else
+                 rv = TOUCH_SCREEN_GAME;
+         else
+diff --git a/source/rr/src/screentext.cpp b/source/rr/src/screentext.cpp
+--- a/source/rr/src/screentext.cpp
++++ b/source/rr/src/screentext.cpp
+@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ #include "compat.h"
+ #include "sbar.h"
+ #include "menus.h"
++#include "android_death_prompt.h"
+ 
+ // get the string length until the next '\n'
+ int32_t G_GetStringLineLength(const char *text, const char *end, const int32_t iter)
+@@ -1121,6 +1122,10 @@ void G_PrintGameQuotes(int32_t snum)
+ #endif
+         if (REALITY)
+             RT_RotateSpriteSetColor(64, 200, 200, 256 - texta(k));
++#ifdef __ANDROID__
++        if (ps->ftq == QUOTE_DEAD && androidDeathScreen == AndroidDeathScreen::Prompt)
++            break;
++#endif
+         height = gametext_(x, y, apStrings[ps->ftq], textsh(k), pal, texto(k), texta(k), TEXT_XCENTER | (REALITY ? TEXT_N64NOPAL : 0)).y + (1<<16);
+     }
+     while (0);
+diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
+--- a/source/rr/src/menus.cpp
++++ b/source/rr/src/menus.cpp
+@@ -331,6 +331,7 @@ MenuFont_t MF_Minifont =              { { 4<<16, 5<<16 },   { 1<<16, 1<<16 },
+ 
+ 
+ #include "android_menu_screens.h"
++#include "android_death_prompt.h"
+ 
+ #ifdef __ANDROID__
+ static MenuFont_t MF_SaveSlot;
+@@ -2768,6 +2769,8 @@ static void Menu_DrawVerifyPrompt(int32_t x, int32_t y, const char * text, int n
+ #endif
+ }
+ 
++#include "android_death_draw.inc"
++
+ static void Menu_PreDraw(MenuID_t cm, MenuEntry_t *entry, const vec2_t origin)
+ {
+     int32_t i, j, l = 0;
+@@ -8395,6 +8398,10 @@ void M_DisplayMenus(void)
+ 
+     if ((g_player[myconnectindex].ps->gm&MODE_MENU) == 0)
+     {
++#ifdef __ANDROID__
++        if (androidDeathScreen == AndroidDeathScreen::Prompt)
++            Menu_DrawAndroidDeathPrompt(origin);
++#endif
+         walock[TILE_LOADSHOT] = 1;
+         return;
+     }

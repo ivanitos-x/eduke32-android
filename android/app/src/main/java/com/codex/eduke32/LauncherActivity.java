@@ -650,7 +650,6 @@ public final class LauncherActivity extends Activity {
         LinearLayout.LayoutParams fireParams=new LinearLayout.LayoutParams(-1,-2);
         fireParams.topMargin=(int)(10*density); content.addView(fireCard,fireParams);
 
-        addPerformanceToggle(content,launcherSettings,surface,textPrimary,textSecondary,blue,density);
 
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.VERTICAL);
@@ -664,24 +663,6 @@ public final class LauncherActivity extends Activity {
         footer.addView(launch, new LinearLayout.LayoutParams(-1, (int) (58 * density)));
         root.addView(footer, new LinearLayout.LayoutParams(-1, -2));
         setContentView(root);
-    }
-
-    private void addPerformanceToggle(LinearLayout content,android.content.SharedPreferences settings,
-            int surface,int textPrimary,int textSecondary,int blue,float density) {
-        LinearLayout card=new LinearLayout(this);card.setGravity(Gravity.CENTER_VERTICAL);
-        int inset=(int)(14*density);card.setPadding(inset,(int)(12*density),inset,(int)(12*density));
-        GradientDrawable shape=new GradientDrawable();shape.setColor(surface);shape.setCornerRadius(16*density);
-        card.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22FFFFFF),shape,null));
-        LinearLayout copy=new LinearLayout(this);copy.setOrientation(LinearLayout.VERTICAL);
-        TextView title=new TextView(this);title.setText("Prefer performance cores");title.setTextColor(textPrimary);title.setTextSize(15);
-        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));copy.addView(title);
-        TextView hint=new TextView(this);hint.setText("Experimental - Polymer render thread");hint.setTextColor(textSecondary);hint.setTextSize(12);copy.addView(hint);
-        card.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
-        ToggleSwitch toggle=new ToggleSwitch(this);toggle.setContentDescription("Prefer performance CPU cores");
-        toggle.setChecked(settings.getBoolean("prefer_big_cores",false));
-        toggle.setOnCheckedChangeListener((button,checked)->settings.edit().putBoolean("prefer_big_cores",checked).apply());
-        card.addView(toggle);card.setOnClickListener(view->toggle.setChecked(!toggle.isChecked()));
-        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.topMargin=(int)(10*density);content.addView(card,params);
     }
 
     private boolean writeRendererConfig(RendererMode renderer) {

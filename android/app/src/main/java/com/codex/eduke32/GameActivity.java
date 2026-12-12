@@ -357,7 +357,7 @@ public final class GameActivity extends SDLActivity {
         private String[] gameFunctions;
         private final android.graphics.Paint customPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private static final int TOUCH_GAME = 5, TOUCH_AUTOMAP = 6, TOUCH_CONSOLE = 7, TOUCH_USERMAP = 8;
-        private static final int TOUCH_DEATH_PROMPT = 9;
+        private static final int TOUCH_DEATH_PROMPT = 9, TOUCH_DEATH_CAMERA = 10;
         private float deathTouchX, deathTouchY;
         private boolean deathTap;
         private static final int[] GAME_ICONS = ControlLayoutView.EXTRA_ICONS;
@@ -708,7 +708,7 @@ public final class GameActivity extends SDLActivity {
                 return true;
             }
             if (event.getPointerCount() == 0) return false;
-            if (inputMode == TOUCH_DEATH_PROMPT) {
+            if (inputMode == TOUCH_DEATH_PROMPT || inputMode == TOUCH_DEATH_CAMERA) {
                 handleDeathPromptTouch(event);
                 return true;
             }

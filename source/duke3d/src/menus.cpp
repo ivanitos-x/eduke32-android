@@ -232,6 +232,12 @@ static MenuFont_t &MF_SaveSlot = MF_Minifont;
 
 
 #include "android_menu_screens.h"
+#ifdef __ANDROID__
+#include "android_menu_runtime.h"
+#else
+#include "android_menu_navigation.h"
+#endif
+#include "android_death_prompt.h"
 
 static MenuMenuFormat_t MMF_Top_Main =             { {  MENU_MARGIN_CENTER<<16, 55<<16, }, -(170<<16) };
 static MenuMenuFormat_t MMF_Top_Episode =          { {  MENU_MARGIN_CENTER<<16, 48<<16, }, -(190<<16) };
@@ -378,16 +384,22 @@ MAKE_MENU_TOP_ENTRYLINK( "Read me!", MEF_MainMenu, MAIN_HELP, MENU_STORY );
 #else
 MAKE_MENU_TOP_ENTRYLINK("Help", MEF_MainMenu, MAIN_HELP, MENU_STORY);
 #endif
-#ifndef EDUKE32_RETAIL_MENU
+#if defined(EDUKE32_ANDROID_MENU) || !defined(EDUKE32_RETAIL_MENU)
 MAKE_MENU_TOP_ENTRYLINK( s_Credits, MEF_MainMenu, MAIN_CREDITS, MENU_CREDITS );
 #endif
 MAKE_MENU_TOP_ENTRYLINK( "End Game", MEF_MainMenu, MAIN_QUITTOTITLE, MENU_QUITTOTITLE );
 MAKE_MENU_TOP_ENTRYLINK( "Quit", MEF_MainMenu, MAIN_QUIT, MENU_QUIT );
-#ifndef EDUKE32_RETAIL_MENU
+#if defined(EDUKE32_ANDROID_MENU) || !defined(EDUKE32_RETAIL_MENU)
 MAKE_MENU_TOP_ENTRYLINK( "Quit Game", MEF_MainMenu, MAIN_QUITGAME, MENU_QUIT );
 #endif
 
+#ifdef __ANDROID__
+static MenuEntry_t *MEL_MAIN[6];
+#else
 static MenuEntry_t *MEL_MAIN[] = {
+#ifdef EDUKE32_ANDROID_MENU
+    ANDROID_MAIN_MENU_ENTRIES
+#else
     &ME_MAIN_NEWGAME,
     &ME_MAIN_LOADGAME,
     &ME_MAIN_OPTIONS,
@@ -396,9 +408,17 @@ static MenuEntry_t *MEL_MAIN[] = {
     &ME_MAIN_CREDITS,
 #endif
     &ME_MAIN_QUIT,
+#endif
 };
+#endif
 
+#ifdef __ANDROID__
+static MenuEntry_t *MEL_MAIN_INGAME[7];
+#else
 static MenuEntry_t *MEL_MAIN_INGAME[] = {
+#ifdef EDUKE32_ANDROID_MENU
+    ANDROID_PAUSE_MENU_ENTRIES
+#else
 #ifdef EDUKE32_RETAIL_MENU
     &ME_MAIN_RESUMEGAME,
 #else
@@ -412,7 +432,9 @@ static MenuEntry_t *MEL_MAIN_INGAME[] = {
 #ifndef EDUKE32_RETAIL_MENU
     &ME_MAIN_QUITGAME,
 #endif
+#endif
 };
+#endif
 
 // Episode and Skill will be dynamically generated after CONs are parsed
 static MenuLink_t MEO_EPISODE = { MENU_SKILL, MA_Advance, };
@@ -444,9 +466,13 @@ static MenuEntry_t ME_SKILL_TEMPLATE = MAKE_MENUENTRY( NULL, &MF_Redfont, &MEF_C
 static MenuEntry_t ME_SKILL[MAXSKILLS];
 static MenuEntry_t *MEL_SKILL[MAXSKILLS];
 
-#ifdef EDUKE32_RETAIL_MENU
+#if defined(EDUKE32_ANDROID_MENU) || defined(EDUKE32_RETAIL_MENU)
 static MenuLink_t MEO_GAMESETUP_SAVESETUP = { MENU_SAVESETUP, MA_Advance, };
+#ifdef EDUKE32_ANDROID_MENU
+static MenuEntry_t ME_GAMESETUP_SAVESETUP = MAKE_MENUENTRY( "Save Setup", &MF_Redfont, &MEF_BigOptionsRt, &MEO_GAMESETUP_SAVESETUP, Link );
+#else
 static MenuEntry_t ME_GAMESETUP_SAVESETUP = MAKE_MENUENTRY( "Save setup", &MF_Redfont, &MEF_OptionsMenu, &MEO_GAMESETUP_SAVESETUP, Link );
+#endif
 #endif
 
 #if defined STARTUP_SETUP_WINDOW && !defined EDUKE32_RETAIL_MENU
@@ -504,7 +530,13 @@ static MenuEntry_t ME_GAMESETUP_QUICKSWITCH = MAKE_MENUENTRY("Quick weapon switc
 static MenuLink_t MEO_GAMESETUP_CHEATS = { MENU_CHEATS, MA_Advance, };
 static MenuEntry_t ME_GAMESETUP_CHEATS = MAKE_MENUENTRY( "Cheats", &MF_Redfont, &MEF_BigOptionsRt, &MEO_GAMESETUP_CHEATS, Link );
 
+#ifdef __ANDROID__
+static MenuEntry_t *MEL_GAMESETUP[6];
+#else
 static MenuEntry_t *MEL_GAMESETUP[] = {
+#ifdef EDUKE32_ANDROID_MENU
+    ANDROID_GAME_SETUP_ENTRIES
+#else
     &ME_ADULTMODE,
 #if defined STARTUP_SETUP_WINDOW && !defined EDUKE32_RETAIL_MENU
     &ME_GAMESETUP_STARTWIN,
@@ -516,10 +548,12 @@ static MenuEntry_t *MEL_GAMESETUP[] = {
 #endif
 #endif
     &ME_GAMESETUP_CHEATS,
+#endif
 };
 #endif
+#endif
 
-#ifndef EDUKE32_RETAIL_MENU
+#if defined(EDUKE32_ANDROID_MENU) || !defined(EDUKE32_RETAIL_MENU)
 MAKE_MENU_TOP_ENTRYLINK( "Game Setup", MEF_OptionsMenu, OPTIONS_GAMESETUP, MENU_GAMESETUP );
 #endif
 MAKE_MENU_TOP_ENTRYLINK( "Sound Setup", MEF_OptionsMenu, OPTIONS_SOUNDSETUP, MENU_SOUND );
@@ -785,7 +819,13 @@ static MenuEntry_t ME_CheatCodes[] = {
     MAKE_MENUCHEAT( CheatDescriptions[CHEAT_DEBUG] ),
 };
 
+#ifdef __ANDROID__
+static MenuEntry_t *MEL_OPTIONS[4];
+#else
 static MenuEntry_t *MEL_OPTIONS[] = {
+#ifdef EDUKE32_ANDROID_MENU
+    ANDROID_OPTIONS_MENU_ENTRIES
+#else
 #ifndef EDUKE32_RETAIL_MENU
     &ME_OPTIONS_GAMESETUP,
 #endif
@@ -803,7 +843,9 @@ static MenuEntry_t *MEL_OPTIONS[] = {
     &ME_GAMESETUP_SAVESETUP,
     &ME_OPTIONS_CHEATS
 #endif
+#endif
 };
+#endif
 
 static MenuEntry_t *MEL_CONTROLS[] = {
 #ifndef EDUKE32_ANDROID_MENU
@@ -990,22 +1032,26 @@ extern "C" void AndroidOpenControlLayout(void);
 MAKE_MENU_TOP_ENTRYLINK("Arrange controls", MEF_CenterMenu, TOUCHLAYOUT, MENU_NULL);
 #endif
 
+#ifdef __ANDROID__
+static MenuEntry_t *MEL_TOUCHSETUP[3];
+#else
 static MenuEntry_t *MEL_TOUCHSETUP [] = {
+#ifdef __ANDROID__
+    ANDROID_TOUCH_SETUP_ENTRIES
+#else
     &ME_TOUCHSENS,
     &ME_TOUCHBUTTONS,
-#ifdef __ANDROID__
-    &ME_TOUCHLAYOUT,
 #endif
 };
+#endif
 
+#ifdef __ANDROID__
+static MenuEntry_t *MEL_TOUCHSENS[6];
+#else
 static MenuEntry_t *MEL_TOUCHSENS [] = {
-    &ME_TOUCHSETUP_SENSITIVITY_MOVE,
-    &ME_TOUCHSETUP_SENSITIVITY_STRAFE,
-    &ME_TOUCHSETUP_SENSITIVITY_LOOK,
-    &ME_TOUCHSETUP_SENSITIVITY_TURN,
-    &ME_Space2_Redfont,
-    &ME_TOUCHSETUP_INVERT,
+    ANDROID_TOUCH_SENSITIVITY_ENTRIES
 };
+#endif
 #endif
 
 static MenuOption_t MEO_JOYSTICK_ENABLE = MAKE_MENUOPTION( &MF_Redfont, &MEOS_NoYes, &ud.setup.usejoystick );
@@ -1558,7 +1604,7 @@ static MenuMenu_t M_SKILL = MAKE_MENUMENU( "Select Skill", &MMF_Top_Skill, MEL_S
 static MenuMenu_t M_NEWGAMECUSTOM = MAKE_MENUMENU( s_NewGame, &MMF_Top_NewGameCustom, MEL_NEWGAMECUSTOM );
 static MenuMenu_t M_NEWGAMECUSTOMSUB = MAKE_MENUMENU( s_NewGame, &MMF_Top_NewGameCustomSub, MEL_NEWGAMECUSTOMSUB );
 static MenuMenu_t M_NEWGAMECUSTOML3 = MAKE_MENUMENU( s_NewGame, &MMF_Top_NewGameCustomL3, MEL_NEWGAMECUSTOML3 );
-#ifndef EDUKE32_RETAIL_MENU
+#if defined(EDUKE32_ANDROID_MENU) || !defined(EDUKE32_RETAIL_MENU)
 static MenuMenu_t M_GAMESETUP = MAKE_MENUMENU( "Game Setup", &MMF_BigOptions, MEL_GAMESETUP );
 #endif
 static MenuMenu_t M_OPTIONS = MAKE_MENUMENU( s_Options, &MMF_Top_Options, MEL_OPTIONS );
@@ -1663,7 +1709,7 @@ static Menu_t Menus[] = {
     { &M_NEWGAMECUSTOMSUB, MENU_NEWGAMECUSTOMSUB, MENU_NEWGAMECUSTOM, MA_Return, Menu },
     { &M_NEWGAMECUSTOML3, MENU_NEWGAMECUSTOML3, MENU_NEWGAMECUSTOMSUB, MA_Return, Menu },
     { &M_SKILL, MENU_SKILL, MENU_PREVIOUS, MA_Return, Menu },
-#ifndef EDUKE32_RETAIL_MENU
+#if defined(EDUKE32_ANDROID_MENU) || !defined(EDUKE32_RETAIL_MENU)
     { &M_GAMESETUP, MENU_GAMESETUP, MENU_OPTIONS, MA_Return, Menu },
 #endif
     { &M_OPTIONS, MENU_OPTIONS, MENU_MAIN, MA_Return, Menu },
@@ -1709,10 +1755,14 @@ static Menu_t Menus[] = {
 #ifndef EDUKE32_RETAIL_MENU
     { &M_SOUND_SF2, MENU_SOUND_SF2, MENU_SOUND_DEVSETUP, MA_Return, FileSelect },
 #endif
+#ifdef EDUKE32_ANDROID_MENU
+    { &M_SAVESETUP, MENU_SAVESETUP, MENU_GAMESETUP, MA_Return, Menu },
+#else
     { &M_SAVESETUP, MENU_SAVESETUP, MENU_OPTIONS, MA_Return, Menu },
+#endif
     { &M_SAVECLEANVERIFY, MENU_SAVECLEANVERIFY, MENU_SAVESETUP, MA_None, Verify },
     { &M_RESETSTATSVERIFY, MENU_RESETSTATSVERIFY, MENU_SAVESETUP, MA_None, Verify },
-#ifdef EDUKE32_RETAIL_MENU
+#if defined(EDUKE32_RETAIL_MENU) && !defined(EDUKE32_ANDROID_MENU)
     { &M_CHEATS, MENU_CHEATS, MENU_OPTIONS, MA_Return, Menu },
 #else
     { &M_CHEATS, MENU_CHEATS, MENU_GAMESETUP, MA_Return, Menu },
@@ -1795,10 +1845,15 @@ static MenuEntry_t *Menu_AdjustForCurrentEntryAssignment(MenuMenu_t *menu)
 
     Menu_EntryFocus(/*currentry*/);
 
+#ifdef __ANDROID__
+    menu->scrollPos = AndroidMenuScrollToRow(menu->scrollPos, menu->format->pos.y,
+                                           klabs(menu->format->bottomcutoff), currentry->ytop, currentry->ybottom);
+#else
     if (currentry->ybottom - menu->scrollPos > klabs(menu->format->bottomcutoff))
         menu->scrollPos = currentry->ybottom - klabs(menu->format->bottomcutoff);
     else if (currentry->ytop - menu->scrollPos < menu->format->pos.y)
         menu->scrollPos = currentry->ytop - menu->format->pos.y;
+#endif
 
     return currentry;
 }
@@ -2045,8 +2100,14 @@ static void Menu_SetKeyboardScanCode(MenuCustom2Col_t* columnEntry, const int32_
 This function prepares data after ART and CON have been processed.
 It also initializes some data in loops rather than statically at compile time.
 */
+#include "android_menu_bind.inc"
+
 void Menu_Init(void)
 {
+#ifdef __ANDROID__
+    Menu_BindAndroidScreens();
+#endif
+
     int32_t i, j, k;
     int32_t const *init_keybind_order = NULL;
 
@@ -2979,6 +3040,8 @@ static void Menu_DrawVerifyPrompt(int32_t x, int32_t y, const char * text, int n
 #endif
 }
 
+#include "android_death_draw.inc"
+
 static void msaveloadtext(const vec2_t& origin, int level, int volume, int skill, const char *boardfn, int16_t health)
 {
     int const xoffset  = 22;
@@ -3115,6 +3178,14 @@ static void Menu_PreDraw(MenuID_t cm, MenuEntry_t* entry, const vec2_t origin)
 
     case MENU_RESETPLAYER:
         videoFadeToBlack(1);
+#ifdef __ANDROID__
+        if (!g_quickload || !g_quickload->isValid())
+        {
+            Menu_DrawVerifyPrompt(origin.x, origin.y, "Restart this level?");
+            mgametextcenter(origin.x, origin.y + (90 << 16) + MF_Bluefont.get_yline(), "Tap to restart. Back to cancel.");
+            break;
+        }
+#endif
         Bsprintf(tempbuf, "Load last game:\n\"%s\"", g_quickload->name);
         Menu_DrawVerifyPrompt(origin.x, origin.y, tempbuf, 2);
 #ifdef __ANDROID__
@@ -4601,6 +4672,11 @@ static void Menu_Verify(int32_t input)
             Menu_Change(MENU_CLOSE);
             break;
         }
+        if (!g_quickload || !g_quickload->isValid())
+        {
+            if (G_EnterLevel(MODE_GAME)) G_BackToMenu();
+            return;
+        }
 #endif
         switch (input)
         {
@@ -5899,6 +5975,18 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
         const int32_t y_upper = menu->format->pos.y;
         const int32_t y_lower = klabs(menu->format->bottomcutoff);
         int32_t y = 0;
+#ifdef __ANDROID__
+        const auto metrics = AndroidMenuMeasure(menu->numEntries, y_upper, menu->format->bottomcutoff, menu,
+            [](const void *context, int index) -> AndroidMenuRowMetrics {
+                const auto entry = static_cast<const MenuMenu_t *>(context)->entrylist[index];
+                if (!entry || (entry->flags & MEF_Hidden))
+                    return {};
+
+                return { entry->getHeight(), entry->getMarginBottom(), true };
+            });
+        totalHeight = metrics.height;
+        const int32_t calculatedentryspacing = metrics.spacing;
+#else
         int32_t calculatedentryspacing = 0;
 
         if (menu->format->bottomcutoff < 0)
@@ -5936,6 +6024,7 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
             y += (!calculatedentryspacing || calculatedentryspacing > entry->getMarginBottom()) ? entry->getMarginBottom() : calculatedentryspacing;
         }
         y = 0;
+#endif
 
         int32_t ydim_upper, ydim_lower;
         if (y_upper + totalHeight > y_lower)
@@ -6927,6 +7016,31 @@ static MenuEntry_t *Menu_RunInput_Menu_Movement(MenuMenu_t *menu, MenuMovement_t
     if (menu->numEntries == 1)
         return menu->entrylist[menu->currentEntry];
 
+#ifdef __ANDROID__
+    AndroidMenuMovement movement;
+    switch (direction)
+    {
+        case MM_Home: movement = AndroidMenuMovement::First; break;
+        case MM_End: movement = AndroidMenuMovement::Last; break;
+        case MM_Up: movement = AndroidMenuMovement::Previous; break;
+        case MM_Down: movement = AndroidMenuMovement::Next; break;
+        case MM_Swap:
+            menu->currentColumn = !menu->currentColumn;
+            return Menu_RunInput_Menu_MovementVerify(menu);
+        default:
+            return Menu_RunInput_Menu_MovementVerify(menu);
+    }
+
+    int const index = AndroidMenuMove(menu->numEntries, menu->currentEntry, movement, menu,
+        [](const void *context, int index) -> bool {
+            const auto entry = static_cast<const MenuMenu_t *>(context)->entrylist[index];
+            return entry && !(entry->flags & MEF_Hidden) && entry->type != Spacer;
+        });
+    if (index < 0)
+        return menu->entrylist[menu->currentEntry];
+
+    menu->currentEntry = index;
+#else
     switch (direction)
     {
         case MM_End:
@@ -6962,6 +7076,8 @@ static MenuEntry_t *Menu_RunInput_Menu_Movement(MenuMenu_t *menu, MenuMovement_t
         default:
             break;
     }
+
+#endif
 
     return Menu_RunInput_Menu_MovementVerify(menu);
 }
@@ -7328,15 +7444,23 @@ static void Menu_RunInput_EntryString_Cancel(/*MenuEntry_t *entry, */MenuString_
 
 static void Menu_RunInput_FileSelect_MovementVerify(MenuFileSelect_t *object)
 {
+    if (!object->findhigh[object->currentList])
+        return;
+
     const int32_t listytop = object->format[object->currentList]->pos.y;
     const int32_t listybottom = klabs(object->format[object->currentList]->bottomcutoff);
     const int32_t ytop = listytop + object->findhigh[object->currentList]->type * (object->font[object->currentList]->get_yline() + object->getMarginBottom(object->currentList));
     const int32_t ybottom = ytop + object->font[object->currentList]->get_yline();
 
+#ifdef __ANDROID__
+    auto &scroll = object->scrollPos[object->currentList];
+    scroll = AndroidMenuScrollToRow(scroll, listytop, listybottom, ytop, ybottom);
+#else
     if (ybottom - object->scrollPos[object->currentList] > listybottom)
         object->scrollPos[object->currentList] = ybottom - listybottom;
     else if (ytop - object->scrollPos[object->currentList] < listytop)
         object->scrollPos[object->currentList] = ytop - listytop;
+#endif
 }
 
 static void Menu_RunInput_FileSelect_Movement(MenuFileSelect_t *object, MenuMovement_t direction)
@@ -8138,6 +8262,10 @@ void M_DisplayMenus(void)
 
     if ((g_player[myconnectindex].ps->gm&MODE_MENU) == 0)
     {
+#ifdef __ANDROID__
+        if (androidDeathScreen == AndroidDeathScreen::Prompt)
+            Menu_DrawAndroidDeathPrompt(origin);
+#endif
         walock[TILE_LOADSHOT] = CACHE1D_FREE;
         return;
     }
