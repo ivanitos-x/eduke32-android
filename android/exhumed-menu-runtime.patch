@@ -1,16 +1,17 @@
 diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 --- a/source/exhumed/src/menu.cpp
 +++ b/source/exhumed/src/menu.cpp
-@@ -1,4 +1,8 @@
+@@ -1,4 +1,9 @@
 +#include "android_menu_runtime.h"
 +#include "osdcmds.h"
  extern "C" void AndroidShowKeyboard(int);
 +extern "C" void AndroidOpenControlLayout();
 +extern void DoCredits();
++extern void UpdateScreenSize();
  //-------------------------------------------------------------------------
  /*
  Copyright (C) 2010-2019 EDuke32 developers and contributors
-@@ -1690,54 +1694,77 @@ void menu_ResetZoom()
+@@ -1690,54 +1695,77 @@ void menu_ResetZoom()
  }
  
  namespace {
@@ -123,7 +124,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
      }
  }
  }
-@@ -1745,29 +1772,30 @@ void DrawMainRows(int selected, int first)
+@@ -1745,29 +1773,30 @@ void DrawMainRows(int selected, int first)
  extern int ExhumedReadMenuTap();
  extern int ExhumedReadMenuHover();
  extern void ExhumedDrawMenuBackdrop();
@@ -162,7 +163,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
      return queuedMainRow >= 0;
  }
  
-@@ -1798,7 +1826,7 @@ bool MenuKey(int key)
+@@ -1798,7 +1827,7 @@ bool MenuKey(int key)
      return pressed;
  }
  
@@ -171,7 +172,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
  {
      ExhumedDrawMenuBackdrop();
      int x;
-@@ -1808,31 +1836,70 @@ void DrawPage(char const *title, char const *const *rows, int count, int selecte
+@@ -1808,31 +1837,72 @@ void DrawPage(char const *title, char const *const *rows, int count, int selecte
      DrawPlasma(true, kPageTop + selected * kPageStep + 4);
      DrawPageText(58, title, -12);
      for (int i = 0; i < count; ++i)
@@ -210,12 +211,14 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +        int const mode = AndroidMenuTakeRenderer();
 +        if (mode >= 0)
 +        {
-+            int const renderer = mode == 3 ? REND_POLYMER : REND_POLYMOST;
-+            if (bpp == 32 && !nogl && videoSetRenderMode(renderer) == 0 && videoGetRenderMode() == renderer)
++            int const renderer = mode == 0 ? REND_CLASSIC : mode == 3 ? REND_POLYMER : REND_POLYMOST;
++            if (videoSetAndroidRenderer(renderer))
 +            {
-+                onvideomodechange(1);
++                gSetup.bpp = bpp;
++                onvideomodechange(bpp > 8);
++                UpdateScreenSize();
 +                CONFIG_WriteSetup(0);
-+                AndroidMenuReportRenderer(mode);
++                AndroidMenuReportRenderer(mode == 2 && bpp == 16 ? 1 : mode);
 +            }
 +            else
 +                AndroidMenuReportRenderer(-1);
@@ -248,13 +251,13 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          if (MenuKey(sc_Home))
              selected = 0;
          if (MenuKey(sc_End))
-@@ -1983,30 +2050,132 @@ void RunSoundPage()
+@@ -1983,30 +2053,133 @@ void RunSoundPage()
      }
  }
  
 +int CurrentVideoRenderer()
 +{
-+    return bpp <= 8 ? 0 : bpp == 16 ? 1 : videoGetRenderMode() == REND_POLYMER ? 3 : 2;
++    return bpp <= 8 ? 0 : videoGetRenderMode() == REND_POLYMER ? 2 : 1;
 +}
 +
 +void RunVideoPage()
@@ -276,7 +279,8 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +    }
 +    int count;
 +    const auto items = AndroidMenuItems(AndroidMenuScreen::Video, &count);
-+    char const *const rendererNames[] = { "CLASSIC", "POLYMOST 16 BIT", "POLYMOST 32 BIT", "POLYMER" };
++    char const *const rendererNames[] = { "CLASSIC", "POLYMOST", "POLYMER" };
++    int const rendererModes[] = { 0, 2, 3 };
 +    int selectedRenderer = CurrentVideoRenderer();
 +    int selectedRow = 0;
 +    while (true)
@@ -308,7 +312,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +                break;
 +            }
 +            case AndroidMenuItem::Apply:
-+                AndroidMenuSelectRenderer(CurrentVideoRenderer(), selectedRenderer);
++                AndroidMenuSelectRenderer(rendererModes[CurrentVideoRenderer()], rendererModes[selectedRenderer]);
 +                break;
 +            default: break;
 +        }
@@ -390,7 +394,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          }
      }
  }
-@@ -2024,8 +2193,8 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2024,8 +2197,8 @@ int ExhumedNewMenu(bool inLevel)
      zoomsize = 0x10000;
      menu_ResetKeyTimer();
  
@@ -401,7 +405,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
      int tapped = queuedMainRow;
      queuedMainRow = -1;
      while (true)
-@@ -2033,14 +2202,14 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2033,14 +2206,14 @@ int ExhumedNewMenu(bool inLevel)
          HandleAsync();
          OSD_DispatchQueued();
          ExhumedDrawMenuBackdrop();
@@ -421,7 +425,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
  
          int result = -2;
          if (KB_KeyDown[sc_Escape])
-@@ -2049,7 +2218,7 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2049,7 +2222,7 @@ int ExhumedNewMenu(bool inLevel)
              if (inLevel)
                  result = -1;
              else
@@ -430,7 +434,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
              menu_ResetKeyTimer();
          }
          else if (KB_KeyDown[sc_UpArrow] || KB_KeyDown[sc_DownArrow] ||
-@@ -2057,19 +2226,21 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2057,19 +2230,21 @@ int ExhumedNewMenu(bool inLevel)
          {
              bool const endpoint = KB_KeyDown[sc_Home] || KB_KeyDown[sc_End];
              bool const up = endpoint ? KB_KeyDown[sc_End] : KB_KeyDown[sc_UpArrow];
@@ -456,7 +460,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
              {
                  case Resume: result = -1; break;
                  case NewGame:
-@@ -2096,6 +2267,19 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2096,6 +2271,19 @@ int ExhumedNewMenu(bool inLevel)
                      break;
                  case Training: result = 3; break;
                  case Options: RunOptionsPage(); break;

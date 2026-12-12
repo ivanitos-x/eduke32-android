@@ -46,38 +46,6 @@ extern "C" void AndroidOpenControlLayout(void)
 #ifdef POLYMER
 extern char nogl;
 
-static bool AndroidOpenGLEnabled(std::string const &configPath)
-{
-    std::ifstream config(configPath.c_str());
-    std::string line;
-    bool inScreenSetup = false;
-    while (std::getline(config, line))
-    {
-        size_t const first = line.find_first_not_of(" \t\r");
-        if (first == std::string::npos)
-            continue;
-        line.erase(0, first);
-        if (line.front() == '[' && line.back() == ']')
-        {
-            inScreenSetup = line.compare(1, line.size() - 2, "Screen Setup") == 0;
-            continue;
-        }
-        if (!inScreenSetup)
-            continue;
-        size_t const equal = line.find('=');
-        if (equal == std::string::npos)
-            continue;
-        std::string key = line.substr(0, equal);
-        size_t const keyEnd = key.find_last_not_of(" \t");
-        if (keyEnd != std::string::npos)
-            key.erase(keyEnd + 1);
-        if (key != "ScreenBPP")
-            continue;
-        size_t const value = line.find_first_not_of(" \t", equal + 1);
-        return value != std::string::npos && strtol(line.c_str()+value,nullptr,10) > 8;
-    }
-    return false;
-}
 #endif
 extern int32_t g_bloodCMCompat;
 extern "C" int eduke32_android_main(int argc, char const *argv[]);
@@ -340,10 +308,6 @@ extern "C" int SDL_main(int argc, char **argv)
         mkdir(configRoot.c_str(), 0700);
         mkdir(configDir.c_str(), 0700);
         setenv("EDUKE32_TOUCH_SETTINGS", (configDir + "/android-touch.cfg").c_str(), 1);
-#ifdef POLYMER
-        // Use the original 8-bit classic renderer when Polymer is disabled.
-        nogl = AndroidOpenGLEnabled(configDir + "/eduke32.cfg") ? 0 : 1;
-#endif
         // Keep the bundled GeneralUser bank in app-private storage so the MIDI
         // driver can open it through the normal VFS and app upgrades preserve it.
         std::string soundFontPath = configDir + "/GeneralUser GS SoftSynth v1.44.sf2";
@@ -451,9 +415,6 @@ extern "C" int SDL_main(int argc, char **argv)
             std::string cfg = preset == "bloodcm" ? "bloodcm-android.cfg" :
                               preset == "redneck" ? "rednukem.cfg" :
                               preset == "exhumed" ? "pcexhumed.cfg" : "eduke32.cfg";
-#ifdef POLYMER
-            nogl = AndroidOpenGLEnabled(folder + "/" + cfg) ? 0 : 1;
-#endif
             std::vector<char const *> directArgs={"eduke32","-usecwd","-nosetup","-cfg",cfg.c_str()};
             std::string group,script;
             if(preset=="bloodcm") {
@@ -496,9 +457,6 @@ extern "C" int SDL_main(int argc, char **argv)
             mkdir(profile.c_str(), 0700);
             // A local alias lets the VFS open the shared bank without absolute paths.
             symlink(soundFontPath.c_str(), (profile + "/generaluser.sf2").c_str());
-#ifdef POLYMER
-            nogl = AndroidOpenGLEnabled(profile + "/bloodcm-android.cfg") ? 0 : 1;
-#endif
             unsetenv("DUKE3DGRP");
             if (chdir(profile.c_str()) != 0)
             {

@@ -1540,6 +1540,9 @@ int32_t   editorDraw2dLine(int32_t x1, int32_t y1, int32_t x2, int32_t y2, int c
 void   editorDraw2dCircle(int32_t x1, int32_t y1, int32_t r, int32_t eccen, char col);
 
 int32_t   videoSetRenderMode(int32_t renderer);
+#if defined(__ANDROID__) && defined(POLYMER)
+bool videoSetAndroidRenderer(int32_t renderer);
+#endif
 
 #ifdef USE_OPENGL
 void    renderSetRollAngle(int32_t rolla);

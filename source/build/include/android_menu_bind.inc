@@ -1,14 +1,15 @@
 #ifdef __ANDROID__
 static int32_t newAndroidRenderer;
-static char const *MEOSN_ANDROID_RENDERER[] = { "Classic", "Polymost 16-bit", "Polymost 32-bit", "Polymer" };
-static MenuOptionSet_t MEOS_ANDROID_RENDERER = MAKE_MENUOPTIONSET(MEOSN_ANDROID_RENDERER, nullptr, 0x2);
+static char const *MEOSN_ANDROID_RENDERER[] = { "Classic", "Polymost", "Polymer" };
+static int32_t MEOSV_ANDROID_RENDERER[] = { 0, 2, 3 };
+static MenuOptionSet_t MEOS_ANDROID_RENDERER = MAKE_MENUOPTIONSET(MEOSN_ANDROID_RENDERER, MEOSV_ANDROID_RENDERER, 0x2);
 static MenuOption_t MEO_ANDROID_RENDERER = MAKE_MENUOPTION(&MF_Redfont, &MEOS_ANDROID_RENDERER, &newAndroidRenderer);
 static MenuEntry_t ME_ANDROID_RENDERER =
     MAKE_MENUENTRY("Renderer:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_ANDROID_RENDERER, Option);
 
 static int Menu_GetAndroidRenderer()
 {
-    return bpp <= 8 ? 0 : bpp == 16 ? 1 : videoGetRenderMode() == REND_POLYMER ? 3 : 2;
+    return bpp <= 8 ? 0 : videoGetRenderMode() == REND_POLYMER ? 3 : 2;
 }
 
 static MenuEntry_t *Menu_ResolveAndroidItem(AndroidMenuItem item)
@@ -79,18 +80,23 @@ static void Menu_UpdateAndroidVideoSetup()
     int const mode = AndroidMenuTakeRenderer();
     if (mode >= 0)
     {
-        bool allowed = bpp == 32 && !nogl;
+        bool allowed = !nogl;
+#ifdef GAMEFLAG_NOCLASSIC
+        if (mode == 0 && (g_gameType & GAMEFLAG_NOCLASSIC))
+            allowed = false;
+#endif
 #ifdef GAMEFLAG_NOPOLYMER
         if (mode == 3 && (g_gameType & GAMEFLAG_NOPOLYMER))
             allowed = false;
 #endif
-        int const renderer = mode == 3 ? REND_POLYMER : REND_POLYMOST;
-        if (allowed && videoSetRenderMode(renderer) == 0 && videoGetRenderMode() == renderer)
+        int const renderer = mode == 0 ? REND_CLASSIC : mode == 3 ? REND_POLYMER : REND_POLYMOST;
+        if (allowed && videoSetAndroidRenderer(renderer))
         {
-            onvideomodechange(1);
+            ud.setup.bpp = bpp;
+            onvideomodechange(bpp > 8);
             G_UpdateScreenArea();
             CONFIG_WriteSetup(0);
-            AndroidMenuReportRenderer(mode);
+            AndroidMenuReportRenderer(mode == 2 && bpp == 16 ? 1 : mode);
         }
         else
         {

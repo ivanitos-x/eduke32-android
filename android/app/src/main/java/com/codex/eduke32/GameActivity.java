@@ -209,23 +209,6 @@ public final class GameActivity extends SDLActivity {
         });
     }
 
-    public void confirmRendererRestart(int mode) {
-        runOnUiThread(() -> {
-            if (isFinishing() || isDestroyed()) return;
-            RendererMode renderer = RendererMode.values()[mode];
-            new android.app.AlertDialog.Builder(this).setTitle("Restart game?")
-                    .setMessage("Switch to " + renderer.title + " and restart the game. Unsaved progress will be lost.")
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton("Restart", (dialog, which) -> {
-                        android.content.Intent intent = new android.content.Intent(this, RendererRestartActivity.class);
-                        intent.putExtra("game_preset", getIntent().getStringExtra("game_preset"));
-                        intent.putExtra("game_arguments", getIntent().getStringArrayExtra("game_arguments"));
-                        intent.putExtra("renderer", renderer.id);
-                        startActivity(intent);
-                    }).show();
-        });
-    }
-
     public void onMenuRendererResult(int mode) {
         runOnUiThread(() -> {
             if (mode < 0) {

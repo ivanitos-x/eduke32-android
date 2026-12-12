@@ -1985,6 +1985,10 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
         {
             LOG_F(ERROR, "Unable to set video mode: %s failed: %s.", sdl_window ? "SDL_GL_CreateContext" : "SDL_GL_CreateWindow",  SDL_GetError());
             nogl = 1;
+#ifdef __ANDROID__
+            destroy_window_resources();
+            return c == 8 ? videoSetMode(x, y, c, fs) : -1;
+#endif
         }
 
 #if defined(__ANDROID__) && defined(EDUKE32_GLES)

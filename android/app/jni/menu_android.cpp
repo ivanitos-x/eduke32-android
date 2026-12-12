@@ -83,12 +83,9 @@ void AndroidMenuSelectFrameRate(int rate)
 
 void AndroidMenuSelectRenderer(int current, int mode)
 {
-    if (mode == current || mode < 0 || mode > 3)
+    if (mode == current || (mode != 0 && mode != 2 && mode != 3))
         return;
-    if (current >= 2 && mode >= 2)
-        pendingRenderer.store(mode, std::memory_order_relaxed);
-    else
-        GameActivity{}.set("confirmRendererRestart", mode);
+    pendingRenderer.store(mode, std::memory_order_relaxed);
 }
 
 int AndroidMenuTakeRenderer()

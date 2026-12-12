@@ -33,7 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.zip.CRC32;
 
-public class LauncherActivity extends Activity {
+public final class LauncherActivity extends Activity {
     private static final int PICK_GAME_FOLDER = 1002;
     private static final int PICK_SAVE_FOLDER = 1003;
     private File gameData;
@@ -394,10 +394,6 @@ public class LauncherActivity extends Activity {
         final String[] batchArguments;
         try {batchArguments=emergency?new String[0]:selectedBatchArguments();}
         catch(Exception error) {Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();return;}
-        launchPreset(renderer, emergency, batchArguments, false);
-    }
-
-    private void launchPreset(RendererMode renderer, boolean emergency, String[] batchArguments, boolean restartFromGame) {
         DiagnosticApp.stage("Launch requested: preset="+preset.id+" renderer="+renderer.id+" emergency="+emergency);
         android.content.SharedPreferences settings = getSharedPreferences("launcher_settings", MODE_PRIVATE);
         String signature = preset.id + ":" + renderer.id + ":" + readGameDir() + ":safe=" + emergency
@@ -412,7 +408,7 @@ public class LauncherActivity extends Activity {
         Runnable start = () -> {
             // A resumed process owns its config. Prepare files only for a new
             // process, after any requested restart has stopped the old one.
-            if (restartFromGame || gamePid == 0 || !signature.equals(settings.getString("running_game_signature", ""))) {
+            if (gamePid == 0 || !signature.equals(settings.getString("running_game_signature", ""))) {
                 try {
                     File base=baseConfigDir();
                     if(!base.isDirectory()&&!base.mkdirs())throw new java.io.IOException("Cannot create config folder");
@@ -430,20 +426,14 @@ public class LauncherActivity extends Activity {
                     Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();return;
                 }
             }
-            android.content.SharedPreferences.Editor changes = settings.edit().putString("running_game_signature", signature);
-            if (restartFromGame) changes.putString(preset.rendererKey + "_mode", renderer.id);
-            changes.apply();
+            settings.edit().putString("running_game_signature", signature).apply();
             Intent intent = new Intent(this, GameActivity.class);
             intent.putExtra("game_preset", preset.id);
             intent.putExtra("emergency_start",emergency);
             intent.putExtra("game_arguments",batchArguments);
             startActivity(intent);
-            if (restartFromGame) finish();
         };
-        if (restartFromGame && gamePid != 0) {
-            android.os.Process.killProcess(gamePid);
-            new android.os.Handler(getMainLooper()).postDelayed(start, 300);
-        } else if (gamePid != 0 && !signature.equals(settings.getString("running_game_signature", ""))) {
+        if (gamePid != 0 && !signature.equals(settings.getString("running_game_signature", ""))) {
             new AlertDialog.Builder(this).setTitle("Restart game?")
                     .setMessage("Apply the selected preset, folder and renderer by restarting the game. Unsaved progress will be lost.")
                     .setNegativeButton("Cancel", null)
@@ -461,16 +451,6 @@ public class LauncherActivity extends Activity {
         File configDir = new File(getFilesDir(), ".config/eduke32");
         gameData = new File(configDir, "DUKE3D.GRP");
         gameDirMarker = new File(configDir, "android-game-dir.txt");
-        if (this instanceof RendererRestartActivity) {
-            if (state == null) {
-                preset = GamePreset.fromId(getIntent().getStringExtra("game_preset"));
-                gameDirMarker = new File(configDir, preset.directoryMarker);
-                String[] args = getIntent().getStringArrayExtra("game_arguments");
-                launchPreset(RendererMode.fromId(getIntent().getStringExtra("renderer")), false,
-                        args == null ? new String[0] : args, true);
-            } else finish();
-            return;
-        }
         showLauncher();
     }
     @Override protected void onSaveInstanceState(Bundle state) {

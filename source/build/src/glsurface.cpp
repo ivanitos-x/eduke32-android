@@ -11,6 +11,10 @@
 #include "baselayer.h"
 #include "build.h"
 
+#ifdef __ANDROID__
+#include "glsurface_android.inc"
+#else
+
 static int bufferSize;
 static void* buffer;
 static GLuint bufferTexID;
@@ -268,3 +272,4 @@ void glsurface_refresh()
     buildgl_activeTexture(GL_TEXTURE0);
     buildgl_bindTexture(GL_TEXTURE_2D, bufferTexID);
 }
+#endif

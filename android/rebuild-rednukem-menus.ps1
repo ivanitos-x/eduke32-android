@@ -55,6 +55,10 @@ try {
 
     # Reuse the existing game objects and the Polymer object from the current Android build.
     $link = Get-Content -LiteralPath "$migration/redneck-polymer-sky.rsp" -Raw
+    $bootstrap = Join-Path (Split-Path $commands) 'CMakeFiles/main.dir/main.cpp.o'
+    if (!(Test-Path -LiteralPath $bootstrap)) { throw 'Build the Android bootstrap first.' }
+    $link = $link.Replace('"' + "$migration/combined-bootstrap.o" + '"',
+                           '"' + $bootstrap.Replace('\', '/') + '"')
     $polymer = [regex]::Match((Get-Content -LiteralPath "$migration/redneck-combined.rsp" -Raw),
         '(?m)^\s*("[^"]+/polymer\.cpp\.o")\s*$').Groups[1].Value
     if (!$polymer -or !(Test-Path -LiteralPath $polymer.Trim('"'))) { throw 'Build the Android Polymer object first.' }

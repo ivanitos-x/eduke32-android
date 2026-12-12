@@ -34,6 +34,10 @@ try {
     $flags = @('-iquote', $exhumedSource) + @($tokens[1..($tokens.Count - 1)] |
         Where-Object { $_ -notmatch '^-I.*[/\\]source[/\\]duke3d[/\\]src$' })
     $link = Get-Content -LiteralPath "$migration/exhumed-polymer-sky.rsp" -Raw
+    $bootstrap = Join-Path (Split-Path $commands) 'CMakeFiles/main.dir/main.cpp.o'
+    if (!(Test-Path -LiteralPath $bootstrap)) { throw 'Build the Android bootstrap first.' }
+    $link = $link.Replace('"' + "$migration/combined-bootstrap.o" + '"',
+                           '"' + $bootstrap.Replace('\', '/') + '"')
     $outputIndex = [array]::IndexOf($flags, '-o')
     $sourceIndex = [array]::IndexOf($flags, '-c')
     if ($outputIndex -lt 0 -or $sourceIndex -lt 0) { throw 'Unexpected CMake compile command format.' }
