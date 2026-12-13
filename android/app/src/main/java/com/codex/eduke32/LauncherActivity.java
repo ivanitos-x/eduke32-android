@@ -913,16 +913,13 @@ public final class LauncherActivity extends Activity {
     }
 
     private void shareLog() {
-        File configLog = new File(presetConfigDir(), "eduke32.log");
+        String logName = preset == GamePreset.REDNECK ? "rednukem.log"
+                : preset == GamePreset.EXHUMED ? "pcexhumed.log" : "eduke32.log";
+        File configLog = new File(presetConfigDir(), logName);
         String gamePath = readGameDir();
-        File gameLog = gamePath == null ? null : new File(gamePath, "eduke32.log");
-        File log = null;
-        if (configLog.isFile()) log = configLog;
-        if (gameLog != null && gameLog.isFile()
-                && (log == null || gameLog.lastModified() >= log.lastModified()))
-            log = gameLog;
+        File gameLog = gamePath == null ? null : new File(gamePath, logName);
         try {
-            DiagnosticApp.export(this,configLog,gameLog);
+            DiagnosticApp.export(this, configLog, configLog.equals(gameLog) ? null : gameLog);
             Uri attachment = Uri.parse("content://com.codex.eduke32.logprovider/eduke32-runtime.txt");
 
             Intent send = new Intent(Intent.ACTION_SEND);

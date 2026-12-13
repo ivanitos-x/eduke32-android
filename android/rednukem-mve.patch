@@ -1,0 +1,91 @@
+diff --git a/source/rr/src/playmve.cpp b/source/rr/src/playmve.cpp
+--- a/source/rr/src/playmve.cpp
++++ b/source/rr/src/playmve.cpp
+@@ -162,6 +162,7 @@ private:
+     uint32_t nFrameDuration;
+ 
+     uint8_t* pVideoBuffers[2];
++    uint8_t* pFrame = nullptr;
+     uint32_t nCurrentVideoBuffer, nPreviousVideoBuffer;
+     int32_t videoStride;
+ 
+@@ -245,6 +246,14 @@ InterplayDecoder::InterplayDecoder()
+ 
+ InterplayDecoder::~InterplayDecoder()
+ {
++    Close();
++    if (pFrame)
++    {
++        waloff[kMVETile] = 0;
++        walock[kMVETile] = 0;
++        tileInvalidate(kMVETile, -1, -1);
++        Xfree(pFrame);
++    }
+     file.Close();
+     mutex_destroy(&mutex);
+ 
+@@ -283,6 +292,7 @@ void InterplayDecoder::Close()
+ 
+     if (audio.hFx > 0) {
+         FX_StopSound(audio.hFx);
++        audio.hFx = 0;
+     }
+ }
+ 
+@@ -324,6 +334,7 @@ bool InterplayDecoder::Run()
+     int chunkType = 0;
+ 
+     auto const oyxaspect = yxaspect;
++    bool moviePaletteLoaded = false;
+ 
+     int nScale = tabledivide32(scale(65536, ydim << 2, xdim * 3), ((max(nHeight, 240 + 1u) + 239) / 240));
+     int nStat = 2|4|8|64|1024;
+@@ -481,7 +492,7 @@ bool InterplayDecoder::Run()
+ 
+                 videoStride = nWidth;
+ 
+-                uint8_t* pFrame = (uint8_t*)Xmalloc(nWidth * nHeight);
++                pFrame = (uint8_t*)Xrealloc(pFrame, nWidth * nHeight);
+                 memset(pFrame, 0, nWidth * nHeight);
+                 walock[kMVETile] = CACHE1D_PERMANENT;
+                 waloff[kMVETile] = (intptr_t)pFrame;
+@@ -597,18 +608,26 @@ bool InterplayDecoder::Run()
+                     break;
+                 }
+ 
+-                int nPalStart = file.ReadUint16LE();
+-                int nPalCount = file.ReadUint16LE();
++                int const nPalStart = file.ReadUint16LE();
++                int const nPalCount = file.ReadUint16LE();
++                int const dataSize = 3 * nPalCount;
++                if (nPalStart >= ARRAY_SSIZE(palette) || nPalCount > ARRAY_SSIZE(palette) - nPalStart || dataSize > opcodeSize - 4)
++                {
++                    file.Skip(opcodeSize - 4);
++                    break;
++                }
+ 
+-                for (int i = nPalStart; i <= nPalCount; i++)
++                for (int i = nPalStart; i < nPalStart + nPalCount; ++i)
+                 {
+                     palette[i].r = file.ReadByte() << 2;
+                     palette[i].g = file.ReadByte() << 2;
+                     palette[i].b = file.ReadByte() << 2;
+                 }
+ 
++                file.Skip(opcodeSize - 4 - dataSize);
+                 paletteSetColorTable(kMVEPal, (uint8_t*)palette);
+                 videoSetPalette(0, kMVEPal, 0);
++                moviePaletteLoaded = true;
+                 break;
+             }
+ 
+@@ -735,6 +754,9 @@ bool InterplayDecoder::Run()
+             }
+         }
+ 
++        if (moviePaletteLoaded && curbasepal != kMVEPal)
++            videoSetPalette(0, kMVEPal, 0);
++
+         videoClearScreen(0);
+ 
+         rotatesprite_fs(160 << 16, 100 << 16, nScale, 512, kMVETile, 0, 0, nStat);

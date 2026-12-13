@@ -10,7 +10,13 @@ diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
  static MenuLink_t MEO_DISPLAYSETUP_VIDEOSETUP = { MENU_VIDEOSETUP, MA_Advance, };
  static MenuEntry_t ME_DISPLAYSETUP_VIDEOSETUP = MAKE_MENUENTRY( "Video mode", &MF_Redfont, &MEF_BigOptionsRt, &MEO_DISPLAYSETUP_VIDEOSETUP, Link );
  #endif
-@@ -936,8 +936,10 @@ static MenuEntry_t *MEL_VIDEOSETUP[] = {
+@@ -930,3 +930,5 @@ static MenuEntry_t *MEL_DISPLAYSETUP_GL_POLYMER[] = {
+ #ifndef EDUKE32_SIMPLE_MENU
++#ifndef __ANDROID__
+     &ME_DISPLAYSETUP_ADVANCED_GL_POLYMER,
++#endif
+ #endif
+@@ -936,8 +938,10 @@ static MenuEntry_t *MEL_VIDEOSETUP[] = {
  static MenuEntry_t *MEL_DISPLAYSETUP[] = {
      &ME_DISPLAYSETUP_SCREENSETUP,
      &ME_DISPLAYSETUP_COLORCORR,

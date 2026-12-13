@@ -2034,7 +2034,11 @@ int G_EnterLevel(int gameMode)
         {
             S_PlayLevelMusicOrNothing(USERMAPMUSICFAKESLOT);
         }
-        else if (g_mapInfo[g_musicIndex].musicfn == NULL || m.musicfn == NULL ||
+        else if (
+#ifdef __ANDROID__
+            g_musicIndex != mapidx ||
+#endif
+            g_mapInfo[g_musicIndex].musicfn == NULL || m.musicfn == NULL ||
             strcmp(g_mapInfo[g_musicIndex].musicfn, m.musicfn) || g_musicSize == 0 || ud.last_level == -1)
         {
             S_PlayLevelMusicOrNothing(mapidx);

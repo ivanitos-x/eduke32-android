@@ -15,7 +15,7 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
     New-Item -ItemType Directory -Force $stageRelative | Out-Null
     $stage = (Resolve-Path $stageRelative).Path.Replace('\', '/')
-    $sources = 'menus', 'game', 'screens', 'screentext'
+    $sources = 'menus', 'game', 'screens', 'screentext', 'sounds', 'savegame', 'playmve'
     foreach ($source in $sources) {
         $contents = [IO.File]::ReadAllText("$rednukemSource/$source.cpp").Replace("`r`n", "`n")
         [IO.File]::WriteAllText("$stage/$source.cpp", $contents)
@@ -24,14 +24,18 @@ try {
     [IO.File]::WriteAllText("$stage/in_android.cpp", $inputSource)
     Copy-Item -LiteralPath "$migration/in_android.h" -Destination "$stage/in_android.h" -Force
     $sources += 'in_android'
-    foreach ($patch in 'rednukem-shared-menus.patch', 'rednukem-automap.patch', 'rednukem-death-prompt.patch', 'rednukem-death-camera.patch', 'rednukem-menu-navigation.patch', 'rednukem-menu-runtime.patch', 'rednukem-menu-video.patch', 'rednukem-menu-controls.patch', 'rednukem-menu-refresh.patch', 'rednukem-menu-inline.patch', 'rednukem-menu-video-settings.patch', 'rednukem-menu-fps.patch', 'rednukem-polymer-reset.patch') {
+    foreach ($patch in 'rednukem-shared-menus.patch', 'rednukem-automap.patch', 'rednukem-death-prompt.patch', 'rednukem-death-camera.patch', 'rednukem-menu-navigation.patch', 'rednukem-menu-runtime.patch', 'rednukem-menu-video.patch', 'rednukem-menu-controls.patch', 'rednukem-menu-refresh.patch', 'rednukem-menu-inline.patch', 'rednukem-menu-video-settings.patch', 'rednukem-menu-fps.patch', 'rednukem-polymer-reset.patch', 'rednukem-mp3.patch', 'rednukem-mve.patch') {
         git apply --ignore-space-change -p4 "--directory=$stageRelative" "android/$patch"
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
     }
 
     $compileDatabase = Get-Content -LiteralPath $commands -Raw | ConvertFrom-Json
     foreach ($source in $sources) {
-        $dukeSource = if ($source -eq 'screentext') { 'text' } else { $source }
+        $dukeSource = switch ($source) {
+            'screentext' { 'text' }
+            'playmve' { 'screens' }
+            default { $source }
+        }
         $localSource = (Resolve-Path -LiteralPath "source/duke3d/src/$dukeSource.cpp").Path.Replace('\', '/')
         $command = @($compileDatabase | Where-Object { $_.file.Replace('\', '/') -eq $localSource })
         if ($command.Count -ne 1) { throw "Expected one Android EDuke32 compile command for $source.cpp." }
@@ -70,6 +74,10 @@ try {
         if (!$link.Contains($oldObject)) { throw "Missing $source.o in the Rednukem link response file." }
         $link = $link.Replace($oldObject, '"' + "$stage/$source.o" + '"')
     }
+    $mixer = [regex]::Match($link, '(?m)^\s*"([^"]+)/fx_man\.cpp\.o"\s*$').Groups[1].Value
+    $mp3Object = "$mixer/mp3.cpp.o"
+    if (!$mixer -or !(Test-Path -LiteralPath $mp3Object)) { throw 'Build the Android MP3 object first.' }
+    $link += [Environment]::NewLine + '"' + $mp3Object.Replace('\', '/') + '"'
     $response = "$stage/redneck.rsp"
     $library = "$stage/libredneck.so"
     $cache = Get-Content -LiteralPath (Join-Path (Split-Path $commands) 'CMakeCache.txt') -Raw

@@ -248,11 +248,21 @@ static int FX_BadFmt3D(char *, uint32_t, int, int, int, int, int, fix16_t, intpt
 int FX_Play(char *ptr, uint32_t ptrlength, int loopstart, int loopend, int pitchoffset,
             int vol, int left, int right, int priority, fix16_t volume, intptr_t callbackval)
 {
-    static constexpr decltype(FX_Play) *func[] = { FX_BadFmt, nullptr, MV_PlayVOC, MV_PlayWAV, MV_PlayVorbis, MV_PlayFLAC, MV_PlayXA, MV_PlayXMP };
+    static constexpr decltype(FX_Play) *func[] = {
+        FX_BadFmt, nullptr, MV_PlayVOC, MV_PlayWAV, MV_PlayVorbis, MV_PlayFLAC, MV_PlayXA, MV_PlayXMP,
+#ifdef __ANDROID__
+        MV_PlayMP3,
+#endif
+    };
 
     EDUKE32_STATIC_ASSERT(FMT_MAX == ARRAY_SIZE(func));
 
-    int handle = func[FX_ReadFmt(ptr, ptrlength)](ptr, ptrlength, loopstart, loopend, pitchoffset, vol, left, right, priority, volume, callbackval);
+    auto format = FX_ReadFmt(ptr, ptrlength);
+#ifdef __ANDROID__
+    if (format == FMT_UNKNOWN && priority == FX_MUSIC_PRIORITY)
+        format = FMT_MP3;
+#endif
+    int handle = func[format](ptr, ptrlength, loopstart, loopend, pitchoffset, vol, left, right, priority, volume, callbackval);
 
     if (EDUKE32_PREDICT_FALSE(handle <= MV_Ok))
     {
@@ -266,7 +276,12 @@ int FX_Play(char *ptr, uint32_t ptrlength, int loopstart, int loopend, int pitch
 int FX_Play3D(char *ptr, uint32_t ptrlength, int loophow, int pitchoffset, int angle, int distance,
               int priority, fix16_t volume, intptr_t callbackval)
 {
-    static constexpr decltype(FX_Play3D) *func[] = { FX_BadFmt3D, nullptr, MV_PlayVOC3D, MV_PlayWAV3D, MV_PlayVorbis3D, MV_PlayFLAC3D, MV_PlayXA3D, MV_PlayXMP3D };
+    static constexpr decltype(FX_Play3D) *func[] = {
+        FX_BadFmt3D, nullptr, MV_PlayVOC3D, MV_PlayWAV3D, MV_PlayVorbis3D, MV_PlayFLAC3D, MV_PlayXA3D, MV_PlayXMP3D,
+#ifdef __ANDROID__
+        FX_BadFmt3D,
+#endif
+    };
 
     EDUKE32_STATIC_ASSERT(FMT_MAX == ARRAY_SIZE(func));
 

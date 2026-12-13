@@ -256,6 +256,13 @@ void MV_ReleaseFLACVoice(VoiceNode *voice);
 void MV_ReleaseXAVoice(VoiceNode *voice);
 void MV_ReleaseXMPVoice(VoiceNode *voice);
 
+#ifdef __ANDROID__
+decltype(MV_PlayVOC) MV_PlayMP3;
+int MV_GetMP3Position(VoiceNode *voice);
+void MV_SetMP3Position(VoiceNode *voice, int position);
+void MV_ReleaseMP3Voice(VoiceNode *voice);
+#endif
+
 #ifdef HAVE_XMP
 extern int MV_XMPInterpolation;
 #endif

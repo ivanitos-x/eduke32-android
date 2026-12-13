@@ -48,6 +48,9 @@ typedef enum wavefmt_t : char
     FMT_FLAC,
     FMT_XA,
     FMT_XMP,
+#ifdef __ANDROID__
+    FMT_MP3,
+#endif
     FMT_MAX
 } wavefmt_t;
 

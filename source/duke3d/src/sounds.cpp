@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "renderlayer.h"  // for win_gethwnd()
 #include "vfs.h"
+#include "android_music.h"
 
 #include <atomic>
 
@@ -260,15 +261,8 @@ void S_MenuSound(void)
         S_PlaySound(s);
 }
 
-static int S_PlayMusic(const char *fn)
+static int S_PlayMusicFile(const char *fn, buildvfs_kfd fp)
 {
-    if (!ud.config.MusicToggle)
-        return 0;
-
-    if (fn == NULL)
-        return 1;
-
-    buildvfs_kfd fp = S_OpenAudio(fn, 0, 1);
     if (/*EDUKE32_PREDICT_FALSE*/(fp == buildvfs_kfd_invalid))
     {
         LOG_F(ERROR, "Unable to play %s: file not found.",fn);
@@ -344,6 +338,29 @@ static int S_PlayMusic(const char *fn)
     return 0;
 }
 
+#ifdef __ANDROID__
+static bool S_TryMP3(char const *name)
+{
+    return ud.config.MusicToggle && AndroidTryMusicMP3(name, [](char const *path, buildvfs_kfd file)
+    {
+        return S_PlayMusicFile(path, file) == 0;
+    });
+}
+#endif
+
+static int S_PlayMusic(char const *fn)
+{
+    if (!ud.config.MusicToggle)
+        return 0;
+    if (!fn)
+        return 1;
+#ifdef __ANDROID__
+    if (S_TryMP3(fn))
+        return 0;
+#endif
+    return S_PlayMusicFile(fn, S_OpenAudio(fn, 0, 1));
+}
+
 static void S_SetMusicIndex(unsigned int m)
 {
     g_musicIndex = m;
@@ -360,6 +377,15 @@ bool S_TryPlayLevelMusic(unsigned int m)
 
     if (retval < 0)
         return false;
+
+#ifdef __ANDROID__
+    if (S_TryMP3(m == USERMAPMUSICFAKESLOT ? boardfilename : g_mapInfo[m].filename) ||
+        S_TryMP3(g_mapInfo[m].name))
+    {
+        S_SetMusicIndex(m);
+        return false;
+    }
+#endif
 
     if (g_gameType & GAMEFLAG_RRRA)
     {

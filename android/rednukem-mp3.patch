@@ -1,0 +1,151 @@
+diff --git a/source/rr/src/sounds.cpp b/source/rr/src/sounds.cpp
+--- a/source/rr/src/sounds.cpp
++++ b/source/rr/src/sounds.cpp
+@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ #include "duke3d.h"
+ #include "renderlayer.h" // for win_gethwnd()
+ #include "al_midi.h"
++#include "android_music.h"
+ #include <atomic>
+ 
+ #define DQSIZE 128
+@@ -214,16 +215,9 @@ void S_MenuSound(void)
+         S_PlaySound(s);
+ }
+ 
+-static int S_PlayMusic(const char *fn, int loop)
++static int S_PlayMusicFile(const char *fn, int loop, buildvfs_kfd fp)
+ {
+-    if (!ud.config.MusicToggle)
+-        return 0;
+-
+-    if (fn == NULL)
+-        return 1;
+-
+-    int32_t fp = S_OpenAudio(fn, 0, 1);
+-    if (EDUKE32_PREDICT_FALSE(fp < 0))
++    if (EDUKE32_PREDICT_FALSE(fp == buildvfs_kfd_invalid))
+     {
+         OSD_Printf(OSD_ERROR "S_PlayMusic(): error: can't open \"%s\" for playback!\n",fn);
+         return 2;
+@@ -305,6 +299,29 @@ static int S_PlayMusic(const char *fn, int loop)
+     return 0;
+ }
+ 
++#ifdef __ANDROID__
++static bool S_TryMP3(char const *name, int loop)
++{
++    return ud.config.MusicToggle && AndroidTryMusicMP3(name, [loop](char const *path, buildvfs_kfd file)
++    {
++        return S_PlayMusicFile(path, loop, file) == 0;
++    });
++}
++#endif
++
++static int S_PlayMusic(char const *fn, int loop)
++{
++    if (!ud.config.MusicToggle)
++        return 0;
++    if (!fn)
++        return 1;
++#ifdef __ANDROID__
++    if (S_TryMP3(fn, loop))
++        return 0;
++#endif
++    return S_PlayMusicFile(fn, loop, S_OpenAudio(fn, 0, 1));
++}
++
+ static void S_SetMusicIndex(unsigned int m)
+ {
+     g_musicIndex = m;
+@@ -312,10 +329,30 @@ static void S_SetMusicIndex(unsigned int m)
+     ud.music_level   = m % MAXLEVELS;
+ }
+ 
++#ifdef __ANDROID__
++static bool S_TryMapMP3(unsigned int m)
++{
++    if (m >= MAXVOLUMES * MAXLEVELS)
++        return false;
++
++    auto const &map = g_mapInfo[m];
++    auto const name = m == 7 && boardfilename[0] ? boardfilename : map.filename;
++    if (!S_TryMP3(name, 1) && !S_TryMP3(map.name, 1))
++        return false;
++
++    S_SetMusicIndex(m);
++    return true;
++}
++#endif
++
+ bool S_TryPlayLevelMusic(unsigned int m)
+ {
+     if (RR)
+         return 1;
++#ifdef __ANDROID__
++    if (S_TryMapMP3(m))
++        return false;
++#endif
+     char const * musicfn = g_mapInfo[m].musicfn;
+ 
+     if (musicfn != NULL)
+@@ -365,7 +402,7 @@ int S_TryPlaySpecialMusic(unsigned int m)
+     return 1;
+ }
+ 
+-void S_PlayRRMusic(int newTrack)
++static void S_PlayRRTrack(int newTrack, bool playMapMusic)
+ {
+     char fileName[16];
+     if (!RR)
+@@ -382,6 +419,13 @@ void S_PlayRRMusic(int newTrack)
+         return;
+     }
+ 
++#ifdef __ANDROID__
++    if (playMapMusic && S_TryMapMP3(ud.volume_number * MAXLEVELS + ud.level_number))
++        return;
++#else
++    (void)playMapMusic;
++#endif
++
+     int const result = S_PlayMusic(fileName, 0);
+     if (result)
+         LOG_F(WARNING, "Redneck CD audio: %s failed (code %d, mixer: %s)",
+@@ -390,6 +434,18 @@ void S_PlayRRMusic(int newTrack)
+         LOG_F(INFO, "Redneck CD audio: playing %s at volume %d", fileName, ud.config.MusicVolume);
+ }
+ 
++void S_PlayRRMusic(int newTrack)
++{
++    S_PlayRRTrack(newTrack, newTrack == -1);
++}
++
++#ifdef __ANDROID__
++void S_PlayRRLevelMusic(int newTrack)
++{
++    S_PlayRRTrack(newTrack, true);
++}
++#endif
++
+ void S_PlaySpecialMusicOrNothing(unsigned int m)
+ {
+     if (S_TryPlaySpecialMusic(m))
+diff --git a/source/rr/src/savegame.cpp b/source/rr/src/savegame.cpp
+--- a/source/rr/src/savegame.cpp
++++ b/source/rr/src/savegame.cpp
+@@ -2069,7 +2069,14 @@ static void postloadplayer(int32_t savegamep)
+         }
+ 
+         if (RR)
++        {
++#ifdef __ANDROID__
++            extern void S_PlayRRLevelMusic(int);
++            S_PlayRRLevelMusic(2 + (ud.level_number & 7));
++#else
+             S_PlayRRMusic(2 + (ud.level_number & 7));
++#endif
++        }
+         else if (g_mapInfo[musicIdx].musicfn != NULL && (musicIdx != g_musicIndex || different_user_map))
+         {
+             ud.music_episode = g_musicIndex / MAXLEVELS;

@@ -1,0 +1,127 @@
+diff --git a/source/exhumed/src/cd.cpp b/source/exhumed/src/cd.cpp
+--- a/source/exhumed/src/cd.cpp
++++ b/source/exhumed/src/cd.cpp
+@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ #include "sound.h"
+ #include "exhumed.h"
+ #include "config.h"
++#include "android_music.h"
+ #include <stdio.h>
+ #include <stdlib.h>
+ 
+@@ -49,37 +50,15 @@ void setCDaudiovolume(int val)
+     }
+ }
+ 
+-bool playCDtrack(int nTrack, bool bLoop)
++static bool PlayCDTrackFile(char const *filename, buildvfs_kfd hFile, bool bLoop)
+ {
+-//  if (!MusicToggle)
+-//      return true;
+-
+-    static const char *tracknameformats[] = { "Track%02d", "exhumed%02d", "track%02d" };
+-
+-    if (nTrack < 2) {
+-        return false;
+-    }
+-
+-    StopCD();
+-
+-    char filename[BMAX_PATH];
+-    int32_t hFile = -1;
+-
+-    for (auto fmt : tracknameformats)
++    int32_t const nFileLen = kfilelength(hFile);
++    if (nFileLen < 4)
+     {
+-        Bsnprintf(filename, sizeof(filename), fmt, nTrack);
+-        hFile = S_OpenAudio(filename, 0, 1);
+-        if (hFile >= 0)
+-            break;
+-    }
+-  
+-    if (hFile < 0) {
+-        OSD_Printf("Error opening music track %02d\n", nTrack);
++        kclose(hFile);
+         return false;
+     }
+ 
+-    int32_t nFileLen = kfilelength(hFile);
+-
+     pTrack = (char*)Xaligned_alloc(16, nFileLen);
+     if (pTrack == NULL)
+     {
+@@ -115,6 +94,48 @@ bool playCDtrack(int nTrack, bool bLoop)
+     return true;
+ }
+ 
++bool playCDtrack(int nTrack, bool bLoop)
++{
++    if (nTrack < 2)
++        return false;
++
++    StopCD();
++    static char const *const trackFormats[] = { "Track%02d", "exhumed%02d", "track%02d" };
++    char filename[BMAX_PATH];
++#ifdef __ANDROID__
++    for (auto fmt : trackFormats)
++    {
++        Bsnprintf(filename, sizeof(filename), fmt, nTrack);
++        if (AndroidTryMusicMP3(filename, [bLoop](char const *path, buildvfs_kfd file)
++            { return PlayCDTrackFile(path, file, bLoop); }))
++            return true;
++    }
++#endif
++    for (auto fmt : trackFormats)
++    {
++        Bsnprintf(filename, sizeof(filename), fmt, nTrack);
++        auto const file = S_OpenAudio(filename, 0, 1);
++        if (file != buildvfs_kfd_invalid)
++            return PlayCDTrackFile(filename, file, bLoop);
++    }
++
++    OSD_Printf("Error opening music track %02d\n", nTrack);
++    return false;
++}
++
++#ifdef __ANDROID__
++bool playCDtrackForMap(int level, int fallbackTrack)
++{
++    char map[32];
++    Bsnprintf(map, sizeof(map), "lev%d", level);
++    StopCD();
++    if (AndroidTryMusicMP3(map, [](char const *path, buildvfs_kfd file)
++        { return PlayCDTrackFile(path, file, true); }))
++        return true;
++    return playCDtrack(fallbackTrack, true);
++}
++#endif
++
+ void StartfadeCDaudio()
+ {
+     if (CDplaying()) {
+diff --git a/source/exhumed/src/exhumed.cpp b/source/exhumed/src/exhumed.cpp
+--- a/source/exhumed/src/exhumed.cpp
++++ b/source/exhumed/src/exhumed.cpp
+@@ -42,6 +42,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ #include "input.h"
+ #include "sound.h"
+ #include "cd.h"
++#ifdef __ANDROID__
++extern bool playCDtrackForMap(int level, int fallbackTrack);
++#endif
+ #include "view.h"
+ #include "status.h"
+ #include "config.h"
+@@ -2635,7 +2638,11 @@ LOOP3:
+                 nTrack--;
+             }
+ 
++#ifdef __ANDROID__
++            cdSuccess = playCDtrackForMap(levelnum, (nTrack % 8) + 11);
++#else
+             cdSuccess = playCDtrack((nTrack % 8) + 11, true);
++#endif
+         }
+ 
+ // TODO		CONTROL_GetButtonInput();

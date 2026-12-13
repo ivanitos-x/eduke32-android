@@ -1088,10 +1088,11 @@ namespace loguru
 #if LOGURU_PTLS_NAMES
 	static pthread_once_t s_pthread_key_once = PTHREAD_ONCE_INIT;
 	static pthread_key_t  s_pthread_key_name;
+	static bool           s_pthread_key_name_ready;
 
 	void make_pthread_key_name()
 	{
-		(void)pthread_key_create(&s_pthread_key_name, free);
+		s_pthread_key_name_ready = pthread_key_create(&s_pthread_key_name, free) == 0;
 	}
 #endif
 
@@ -1107,9 +1108,19 @@ namespace loguru
 	void set_thread_name(const char* name)
 	{
 		#if LOGURU_PTLS_NAMES
-			// Store thread name in thread-local storage at `s_pthread_key_name`
-			(void)pthread_once(&s_pthread_key_once, make_pthread_key_name);
-			(void)pthread_setspecific(s_pthread_key_name, STRDUP(name));
+			// pthread can destroy the name after the engine has returned.
+			// Match the system free() registered for this TLS key.
+			if (pthread_once(&s_pthread_key_once, make_pthread_key_name) != 0 || !s_pthread_key_name_ready) {
+				return;
+			}
+			if (char* const copy = strdup(name)) {
+				void* const previous = pthread_getspecific(s_pthread_key_name);
+				if (pthread_setspecific(s_pthread_key_name, copy) == 0) {
+					free(previous);
+				} else {
+					free(copy);
+				}
+			}
 		#elif LOGURU_PTHREADS
 			// Tell the OS the thread name
 			#ifdef __APPLE__
@@ -1138,8 +1149,11 @@ namespace loguru
 		CHECK_NOTNULL_F(buffer, "nullptr in get_thread_name");
 
 		#if LOGURU_PTLS_NAMES
-			(void)pthread_once(&s_pthread_key_once, make_pthread_key_name);
-			if (const char* name = static_cast<const char*>(pthread_getspecific(s_pthread_key_name))) {
+			const char* name = nullptr;
+			if (pthread_once(&s_pthread_key_once, make_pthread_key_name) == 0 && s_pthread_key_name_ready) {
+				name = static_cast<const char*>(pthread_getspecific(s_pthread_key_name));
+			}
+			if (name) {
 				snprintf(buffer, static_cast<size_t>(length), "%s", name);
 			} else {
 				buffer[0] = 0;

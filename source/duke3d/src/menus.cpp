@@ -1435,14 +1435,7 @@ static MenuEntry_t ME_SOUND_SF2 = MAKE_MENUENTRY( sf2bankfile, &MF_Redfont, &MEF
 
 static MenuEntry_t ME_SOUND_RESTART = MAKE_MENUENTRY( "Apply Changes", &MF_Redfont, &MEF_BigOptions_Apply, &MEO_NULL, Link );
 
-#ifdef __ANDROID__
-static MenuEntry_t ME_SOUND_CDPLAYER = MAKE_MENUENTRY( "8 Track Player", &MF_Redfont, &MEF_BigOptionsRt, &MEO_NULL, Link );
-#endif
-
 static MenuEntry_t *MEL_SOUND[] = {
-#ifdef __ANDROID__
-    &ME_SOUND_CDPLAYER,
-#endif
     &ME_SOUND,
     &ME_SOUND_VOLUME_MASTER,
     &ME_SOUND_VOLUME_FX,
@@ -1975,65 +1968,7 @@ void Menu_PopulateNewGameCustomL3(int e, int s)
 
 static void Menu_PopulateJoystick(void)
 {
-    // Android system/input devices may expose buttons but no controller axes.
-    // Only append trigger bindings whose axis index exists (SDL axes 4 and 5).
-    int const triggerCount = joystick.isGameController ? clamp(joystick.numAxes-4,0,2) : 0;
-    int const bindingCount = joystick.numButtons + 4*joystick.numHats + triggerCount;
-    for (int i = 0; i < bindingCount; ++i)
-    {
-        if (i < joystick.numButtons)
-        {
-            if (i == CONTROLLER_BUTTON_START || !joyHasButton(i))
-            {
-                ME_JOYSTICKBTNS[i] ={};
-                ME_JOYSTICKBTNS[i].flags = MEF_Hidden;
-                continue;
-            }
-
-            auto const name = joyGetName(1, i);
-            if(name) Bstrncpyz(MenuJoystickNames[i],name,MAXJOYBUTTONSTRINGLENGTH);
-            else Bsnprintf(MenuJoystickNames[i],MAXJOYBUTTONSTRINGLENGTH,"Button %d",i+1);
-        }
-        else
-        {
-            if (joystick.numHats && i < joystick.numButtons + 4*joystick.numHats)
-            {
-                Bsnprintf(MenuJoystickNames[i], MAXJOYBUTTONSTRINGLENGTH, "Hat %d %s", ((i - joystick.numButtons) >> 2),
-                          MenuJoystickHatDirections[((i - joystick.numButtons)) % 4]);
-            }
-            else if (joystick.isGameController)
-            {
-                int const axis = i - joystick.numButtons - 4*joystick.numHats + 4;
-                auto const name = joyGetName(0,axis);
-                if(name) Bstrncpyz(MenuJoystickNames[i],name,MAXJOYBUTTONSTRINGLENGTH);
-                else Bsnprintf(MenuJoystickNames[i],MAXJOYBUTTONSTRINGLENGTH,"Trigger %d",axis-3);
-            }
-        }
-
-        MEL_JOYSTICKBTNS[i] = &ME_JOYSTICKBTNS[i];
-        ME_JOYSTICKBTNS[i] = ME_MOUSEJOYSETUPBTNS_TEMPLATE;
-        ME_JOYSTICKBTNS[i].name = MenuJoystickNames[i];
-        ME_JOYSTICKBTNS[i].entry = &MEO_JOYSTICKBTNS[i];
-        MEO_JOYSTICKBTNS[i] = MEO_MOUSEJOYSETUPBTNS_TEMPLATE;
-
-        if (i < joystick.numButtons + 4*joystick.numHats)
-            MEO_JOYSTICKBTNS[i].data = &ud.config.JoystickFunctions[i][0];
-        else if (joystick.isGameController)
-            MEO_JOYSTICKBTNS[i].data = &ud.config.JoystickDigitalFunctions[i - joystick.numButtons - 4*joystick.numHats + 4][1];
-    }
-
-    M_JOYSTICKBTNS.numEntries = bindingCount;
-
-    for (int i = 0; i < joystick.numAxes; ++i)
-    {
-        auto const name = joyGetName(0, i);
-        ME_JOYSTICKAXES[i] = ME_JOYSTICKAXES_TEMPLATE;
-        if(name) Bstrncpyz(MenuJoystickAxes[i],name,MAXJOYBUTTONSTRINGLENGTH);
-        else Bsnprintf(MenuJoystickAxes[i],MAXJOYBUTTONSTRINGLENGTH,"Axis %d",i+1);
-        ME_JOYSTICKAXES[i].name = MenuJoystickAxes[i];
-        MEL_JOYSTICKAXES[i] = &ME_JOYSTICKAXES[i];
-    }
-    M_JOYSTICKAXES.numEntries = joystick.numAxes;
+#include "menu_joystick.inc"
 }
 
 static char const s_ellipsis[] = "...";
@@ -2126,7 +2061,6 @@ void Menu_Init(void)
 {
 #ifdef __ANDROID__
     Menu_BindAndroidScreens();
-    MenuEntry_DisableOnCondition(&ME_SOUND_CDPLAYER, true);
 #endif
 
     int32_t i, j, k;

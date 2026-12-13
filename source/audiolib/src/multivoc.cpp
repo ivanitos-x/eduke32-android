@@ -242,6 +242,9 @@ static void MV_CleanupVoice(VoiceNode* voice, bool useCallBack = true)
         case FMT_FLAC:   MV_ReleaseFLACVoice(voice); break;
 #endif
         case FMT_XA:     MV_ReleaseXAVoice(voice); break;
+#ifdef __ANDROID__
+        case FMT_MP3:    MV_ReleaseMP3Voice(voice); break;
+#endif
 #ifdef HAVE_XMP
         case FMT_XMP:    MV_ReleaseXMPVoice(voice); break;
 #endif
@@ -681,6 +684,9 @@ int MV_GetPosition(int handle, int *position)
         case FMT_FLAC:   *position = MV_GetFLACPosition(voice); break;
 #endif
         case FMT_XA:     *position = MV_GetXAPosition(voice); break;
+#ifdef __ANDROID__
+        case FMT_MP3:    *position = MV_GetMP3Position(voice); break;
+#endif
 #ifdef HAVE_XMP
         case FMT_XMP:    *position = MV_GetXMPPosition(voice); break;
 #endif
@@ -708,6 +714,9 @@ int MV_SetPosition(int handle, int position)
         case FMT_FLAC:   MV_SetFLACPosition(voice, position); break;
 #endif
         case FMT_XA:     MV_SetXAPosition(voice, position); break;
+#ifdef __ANDROID__
+        case FMT_MP3:    MV_SetMP3Position(voice, position); break;
+#endif
 #ifdef HAVE_XMP
         case FMT_XMP:    MV_SetXMPPosition(voice, position); break;
 #endif

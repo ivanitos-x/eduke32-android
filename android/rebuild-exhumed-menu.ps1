@@ -15,12 +15,12 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
     New-Item -ItemType Directory -Force $stageRelative | Out-Null
     $stage = (Resolve-Path $stageRelative).Path.Replace('\', '/')
-    $sources = 'menu.cpp', 'exhumed.cpp'
+    $sources = 'menu.cpp', 'exhumed.cpp', 'cd.cpp'
     foreach ($source in $sources) {
         $contents = [IO.File]::ReadAllText("$exhumedSource/$source").Replace("`r`n", "`n")
         [IO.File]::WriteAllText("$stage/$source", $contents)
     }
-    foreach ($patch in 'exhumed-menu-runtime.patch', 'exhumed-polymer-reset-fps.patch') {
+    foreach ($patch in 'exhumed-menu-runtime.patch', 'exhumed-polymer-reset-fps.patch', 'exhumed-mp3.patch') {
         git apply --ignore-space-change -p4 "--directory=$stageRelative" "android/$patch"
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
     }
@@ -58,6 +58,11 @@ try {
     & $compiler @flags
     if ($LASTEXITCODE -ne 0) { throw 'Failed to compile the Exhumed Android input bridge.' }
     $link += [Environment]::NewLine + '"' + "$stage/android-input.cpp.o" + '"'
+
+    $mixer = [regex]::Match($link, '(?m)^\s*"([^"]+)/fx_man\.cpp\.o"\s*$').Groups[1].Value
+    $mp3Object = "$mixer/mp3.cpp.o"
+    if (!$mixer -or !(Test-Path -LiteralPath $mp3Object)) { throw 'Build the Android MP3 object first.' }
+    $link += [Environment]::NewLine + '"' + $mp3Object.Replace('\', '/') + '"'
 
     $cache = Get-Content -LiteralPath (Join-Path (Split-Path $commands) 'CMakeCache.txt') -Raw
     $libraryOutput = [regex]::Match($cache, '(?m)^CMAKE_LIBRARY_OUTPUT_DIRECTORY:[^=]+=(.+)\r?$').Groups[1].Value.Trim()
