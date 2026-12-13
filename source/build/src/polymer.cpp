@@ -61,7 +61,7 @@ int32_t pr_hudfov             = 512;
 float   pr_hudxadd            = 0.0f;
 float   pr_hudyadd            = 0.0f;
 float   pr_hudzadd            = 0.0f;
-int32_t pr_lighting           = 1;
+int32_t pr_lighting           = PR_DEFAULT_LIGHTING;
 int32_t pr_maxlightpasses     = 10;
 int32_t pr_maxlightpriority   = PR_MAXLIGHTPRIORITY;
 int32_t pr_normalmapping      = 1;
@@ -72,10 +72,10 @@ int32_t pr_overrideparallax   = 0;
 int32_t pr_overridespecular   = 0;
 float   pr_parallaxbias       = 0.0f;
 float   pr_parallaxscale      = 0.1f;
-int32_t pr_shadowcount        = 5;
-int32_t pr_shadowdetail       = 4;
+int32_t pr_shadowcount        = PR_DEFAULT_SHADOW_COUNT;
+int32_t pr_shadowdetail       = PR_DEFAULT_SHADOW_DETAIL;
 int32_t pr_shadowfiltering    = 1;
-int32_t pr_shadows            = 1;
+int32_t pr_shadows            = PR_DEFAULT_SHADOWS;
 #ifdef __ANDROID__
 static int androidShadowTargets = 0;
 #endif
@@ -85,7 +85,7 @@ float   pr_specularpower      = 15.0f;
 int32_t pr_verbosity          = 1;  // 0: silent, 1: errors and one-times, 2: multiple-times, 3: flood
 int32_t pr_wireframe          = 0;
 int32_t r_pr_constrained    = 1;
-int32_t r_pr_maxlightpasses = 5;  // value of the cvar (not live value), used to detect changes
+int32_t r_pr_maxlightpasses = PR_DEFAULT_MAX_LIGHT_PASSES;  // config value used to detect changes
 
 GLenum mapvbousage   = GL_STREAM_DRAW;
 GLenum modelvbousage = GL_STATIC_DRAW;
@@ -1904,8 +1904,13 @@ void                polymer_drawsprite(int32_t snum)
         prsectors[tspr->sectnum]->wallsproffset += 0.5f;
         if (!depth || mirrors[depth-1].plane)
         {
+#ifdef __ANDROID__
+            // A large depth bias pulls distant sprites in front of unrelated walls.
+            glPolygonOffset(0.f, s->wallOrnament ? -1.f : 0.f);
+#else
             int const distance = clamp(sepldist(globalposx-tspr->x, globalposy-tspr->y) >> 2, 1, 2048);
             glPolygonOffset(-1.f / distance, -64);
+#endif
         }
         break;
     }
@@ -2094,6 +2099,28 @@ void                polymer_invalidatelights(void)
         prlights[i].flags.invalidate = prlights[i].flags.active;
     while (i--);
 }
+
+#ifdef __ANDROID__
+void polymer_resetMenuDefaults(void)
+{
+    bool const resizeShadows = clamp(pr_shadowcount, 0, 2) != clamp(PR_DEFAULT_SHADOW_COUNT, 0, 2)
+        || clamp(pr_shadowdetail, 0, 2) != clamp(PR_DEFAULT_SHADOW_DETAIL, 0, 2);
+
+    pr_lighting = PR_DEFAULT_LIGHTING;
+    r_pr_maxlightpasses = pr_maxlightpasses = PR_DEFAULT_MAX_LIGHT_PASSES;
+    pr_shadows = PR_DEFAULT_SHADOWS;
+    pr_shadowcount = PR_DEFAULT_SHADOW_COUNT;
+    pr_shadowdetail = PR_DEFAULT_SHADOW_DETAIL;
+
+    if (resizeShadows && prrts)
+    {
+        polymer_initrendertargets(0);
+        androidShadowTargets = 0;
+        polymer_initrendertargets(clamp(pr_shadowcount, 0, 2) + 1);
+    }
+    polymer_invalidatelights();
+}
+#endif
 
 void                polymer_texinvalidate(void)
 {
@@ -4448,6 +4475,65 @@ static inline void  polymer_scansprites(int16_t sectnum, tspriteptr_t localtspri
     }
 }
 
+#ifdef __ANDROID__
+static bool polymer_snapWallOrnament(tspritetype const &spr, float &angle, float (&position)[3])
+{
+    constexpr float maxWallDistance = 8.f;
+    constexpr float wallInset = 4.f;
+    float closestDistance = maxWallDistance;
+    int const top = spr.z - ((tilesiz[spr.picnum].y * spr.yrepeat) << 2);
+    int const firstWall = sector[spr.sectnum].wallptr;
+    int const endWall = firstWall + sector[spr.sectnum].wallnum;
+    vec2f_t bestNormal = {};
+    float bestDistance = 0.f;
+    fix16_t bestAngle = 0;
+
+    for (int i = firstWall; i < endWall; ++i)
+    {
+        auto const &start = wall[i];
+        auto const &end = POINT2(i);
+        int const dx = end.x - start.x;
+        int const dy = end.y - start.y;
+        if (!(dx || dy))
+            continue;
+
+        float const length = hypotf(float(dx), float(dy));
+        vec2f_t const normal = { -float(dy) / length, float(dx) / length };
+        float const x = float(spr.x - start.x);
+        float const y = float(spr.y - start.y);
+        float const distance = x * normal.x + y * normal.y;
+        float const along = x * normal.y - y * normal.x;
+        if (fabsf(distance) >= closestDistance || along < 0.f || along > length)
+            continue;
+
+        fix16_t const wallAngle = (gethiq16angle(-dx, -dy) + F16(1536)) & 0x7FFFFFF;
+        if (fix16_to_float(fix16_abs(getq16angledelta(fix16_from_int(spr.ang), wallAngle))) > MAXINTERSECTIONANGDIFF)
+            continue;
+
+        if (start.nextsector >= 0 && !(start.cstat & CSTAT_WALL_1WAY))
+        {
+            auto const &neighbor = sector[start.nextsector];
+            if (neighbor.ceilingz <= top && neighbor.floorz >= spr.z)
+                continue;
+        }
+
+        closestDistance = fabsf(distance);
+        bestNormal = normal;
+        bestDistance = distance;
+        bestAngle = wallAngle;
+    }
+
+    if (closestDistance == maxWallDistance)
+        return false;
+
+    angle = fix16_to_float((bestAngle + F16(1024)) & 0x7FFFFFF) * (360.f / 2048.f);
+    float const inset = max(0.f, wallInset - bestDistance);
+    position[0] += bestNormal.y * inset;
+    position[2] -= bestNormal.x * inset;
+    return true;
+}
+#endif
+
 void                polymer_updatesprite(int32_t snum)
 {
     int32_t         xsize, ysize, i, j;
@@ -4636,6 +4722,9 @@ void                polymer_updatesprite(int32_t snum)
         {
             ang = (float)((tspr->ang + 1024) & 2047) * (360.f / 2048.f);
 
+#ifdef __ANDROID__
+            s->wallOrnament = polymer_snapWallOrnament(*tspr, ang, spos);
+#else
             int const wallnum = polymost_findintersectingwall(*tspr);
             if (wallnum >= 0)
             {
@@ -4659,6 +4748,7 @@ void                polymer_updatesprite(int32_t snum)
                     spos[2] -= normal.x * inset;
                 }
             }
+#endif
 
 #ifdef __ANDROID__
             spriteTransform(ang, 0.f, -xoff, yoff-centeryoff, 0.f, xsize, ysize, 1.f);

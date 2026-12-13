@@ -20,8 +20,10 @@ try {
         $contents = [IO.File]::ReadAllText("$exhumedSource/$source").Replace("`r`n", "`n")
         [IO.File]::WriteAllText("$stage/$source", $contents)
     }
-    git apply --ignore-space-change -p4 "--directory=$stageRelative" 'android/exhumed-menu-runtime.patch'
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to apply the Exhumed menu patch.' }
+    foreach ($patch in 'exhumed-menu-runtime.patch', 'exhumed-polymer-reset-fps.patch') {
+        git apply --ignore-space-change -p4 "--directory=$stageRelative" "android/$patch"
+        if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
+    }
     Copy-Item -LiteralPath "$migration/exhumed-android-input.cpp" -Destination "$stage/android-input.cpp" -Force
 
     $compileDatabase = Get-Content -LiteralPath $commands -Raw | ConvertFrom-Json

@@ -34,8 +34,14 @@ extern int32_t polymer_textbatch_depth;
 void polymer_begintextbatch(void);
 void polymer_endtextbatch(void);
 void polymer_precacheuitile(int32_t tile, int32_t pal);
+void polymer_resetMenuDefaults(void);
 #endif
 extern int32_t      pr_lighting;
+constexpr int32_t PR_DEFAULT_LIGHTING = 1;
+constexpr int32_t PR_DEFAULT_MAX_LIGHT_PASSES = 5;
+constexpr int32_t PR_DEFAULT_SHADOWS = 1;
+constexpr int32_t PR_DEFAULT_SHADOW_COUNT = 5;
+constexpr int32_t PR_DEFAULT_SHADOW_DETAIL = 4;
 extern int32_t      pr_normalmapping;
 extern int32_t      pr_specularmapping;
 extern int32_t      pr_shadows;
@@ -353,6 +359,9 @@ typedef struct      s_prwall {
 typedef struct      s_prsprite {
     _prplane        plane;
     uint32_t        hash;
+#ifdef __ANDROID__
+    bool            wallOrnament;
+#endif
 }                   _prsprite;
 
 typedef struct      s_prmirror {

@@ -1249,12 +1249,19 @@ static MenuEntry_t *MEL_RENDERERSETUP[] = {
 };
 
 #ifdef POLYMER
+#ifdef __ANDROID__
+static MenuEntry_t ME_POLYMER_RESET =
+    MAKE_MENUENTRY("Reset To Defaults", &MF_Redfont, &MEF_BigOptionsRt, &MEO_NULL, Link);
+#endif
 static MenuEntry_t *MEL_RENDERERSETUP_POLYMER [] = {
     &ME_POLYMER_LIGHTS,
     &ME_POLYMER_LIGHTPASSES,
     &ME_POLYMER_SHADOWS,
     &ME_POLYMER_SHADOWCOUNT,
     &ME_POLYMER_SHADOWDETAIL,
+#ifdef __ANDROID__
+    &ME_POLYMER_RESET,
+#endif
 };
 #endif
 #endif
@@ -4023,6 +4030,17 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
 {
     switch (g_currentMenu)
     {
+#if defined(__ANDROID__) && defined(POLYMER)
+    case MENU_POLYMER:
+        if (entry == &ME_POLYMER_RESET)
+        {
+            polymer_resetMenuDefaults();
+            G_RefreshLights();
+            CONFIG_WriteSetup(0);
+        }
+        break;
+#endif
+
     case MENU_EPISODE:
         if (entry != &ME_EPISODE_USERMAP)
         {
