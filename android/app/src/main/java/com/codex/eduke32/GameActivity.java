@@ -368,6 +368,11 @@ public final class GameActivity extends SDLActivity {
         }
     }
 
+    public void reportVideoError(String message) {
+        runOnUiThread(() -> android.widget.Toast.makeText(getApplicationContext(), message,
+                android.widget.Toast.LENGTH_LONG).show());
+    }
+
     @Override public void loadLibraries() {
         DiagnosticApp.stage("Loading SDL2 and main native libraries");
         try { super.loadLibraries();DiagnosticApp.stage("Native libraries loaded"); }

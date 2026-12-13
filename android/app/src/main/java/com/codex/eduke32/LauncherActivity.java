@@ -406,9 +406,9 @@ public final class LauncherActivity extends Activity {
             if ((getPackageName() + ":game").equals(process.processName)) runningPid = process.pid;
         final int gamePid = runningPid;
         Runnable start = () -> {
-            // A resumed process owns its config. Prepare files only for a new
-            // process, after any requested restart has stopped the old one.
-            if (gamePid == 0 || !signature.equals(settings.getString("running_game_signature", ""))) {
+            // A resumed process owns its config. Prepare files only when
+            // there is no existing game process.
+            if (gamePid == 0) {
                 try {
                     File base=baseConfigDir();
                     if(!base.isDirectory()&&!base.mkdirs())throw new java.io.IOException("Cannot create config folder");
@@ -434,13 +434,17 @@ public final class LauncherActivity extends Activity {
             startActivity(intent);
         };
         if (gamePid != 0 && !signature.equals(settings.getString("running_game_signature", ""))) {
-            new AlertDialog.Builder(this).setTitle("Restart game?")
-                    .setMessage("Apply the selected preset, folder and renderer by restarting the game. Unsaved progress will be lost.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Restart", (dialog, which) -> {
-                        android.os.Process.killProcess(gamePid);
-                        new android.os.Handler(getMainLooper()).postDelayed(start, 300);
-                    }).show();
+            AlertDialog.Builder restart = new AlertDialog.Builder(this).setTitle("Game already running")
+                    .setMessage("Return to the game, save your progress and choose Quit. Then launch the selected preset.")
+                    .setNegativeButton("Close", null);
+            android.content.ComponentName game = new android.content.ComponentName(this, GameActivity.class);
+            for (android.app.ActivityManager.AppTask task : manager.getAppTasks()) {
+                if (game.equals(task.getTaskInfo().baseIntent.getComponent())) {
+                    restart.setPositiveButton("Return to game", (dialog, which) -> task.moveToFront());
+                    break;
+                }
+            }
+            restart.show();
         } else start.run();
     }
 
@@ -538,14 +542,16 @@ public final class LauncherActivity extends Activity {
         content.addView(appVersion, new LinearLayout.LayoutParams(-1, -2));
 
 
+        String missingData = missingStandaloneData(preset, folder);
         boolean gameReady = preset == GamePreset.REDNECK || preset == GamePreset.EXHUMED
-                ? folder != null && new File(folder).isDirectory()
+                ? folder != null && missingData == null
                 : preset == GamePreset.BLOODCM
                 ? folder != null && isBloodCmFolder(new File(folder)) : gameData.isFile() || folder != null;
         TextView status = new TextView(this);
         status.setText(gameReady ? "✓  Game data ready · "
-                + (preset == GamePreset.DUKE3D ? detectGrpVersion(folder) : preset.title)
+                + preset.title
                 : preset == GamePreset.BLOODCM ? "Choose the BloodCM folder in Game folder & mods"
+                : folder != null && missingData != null ? "Missing game data: " + missingData
                 : "Select game data to get started");
         status.setTextSize(14);
         File directFolder=DirectGameStorage.selected(this,preset);
@@ -553,6 +559,16 @@ public final class LauncherActivity extends Activity {
         status.setTextColor(gameReady ? 0xFFB7C4D3 : textSecondary);
         status.setPadding(0, (int) (5 * density), 0, (int) (9 * density));
         content.addView(status, new LinearLayout.LayoutParams(-1, -2));
+        if (gameReady && preset == GamePreset.DUKE3D) {
+            final CharSequence folderLine = directFolder == null ? "" : "\nRead/write folder: " + directFolder.getAbsolutePath();
+            grpVersionWorker.execute(() -> {
+                String version = detectGrpVersion(folder);
+                runOnUiThread(() -> {
+                    if (status.isAttachedToWindow())
+                        status.setText("✓  Game data ready · " + version + folderLine);
+                });
+            });
+        }
 
         addLauncherAction(content, "GAME", "Game preset", preset.title, () -> choosePreset(), surface, textPrimary, textSecondary, blue, density);
         addLauncherAction(content, "MOD", "Game folder & mods", (preset == GamePreset.BLOODCM ? "Select the folder containing BloodCM.grp and blcons" : "Manage game files and custom content"), () -> chooseGameFolder(), surface, textPrimary, textSecondary, blue, density);
@@ -724,6 +740,34 @@ public final class LauncherActivity extends Activity {
         if (!foundKey) result.append(key).append(" = ").append(value).append('\n');
         return result.toString();
     }
+    private static String missingStandaloneData(GamePreset preset, String folder) {
+        String[] required;
+        if (preset == GamePreset.REDNECK) required = new String[] {"REDNECK.GRP"};
+        else if (preset == GamePreset.EXHUMED) required = new String[] {"STUFF.DAT", "DEMO.VCR", "BOOK.MOV"};
+        else return null;
+        File[] files = folder == null ? null : new File(folder).listFiles();
+        java.util.Set<String> available = new java.util.HashSet<>();
+        if (files != null) for (File file : files) {
+            if (file.isFile() && file.canRead() && file.length() > 0)
+                available.add(file.getName().toUpperCase(Locale.ROOT));
+        }
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        for (String name : required) if (!available.contains(name)) missing.add(name);
+        return missing.isEmpty() ? null : String.join(", ", missing);
+    }
+
+    private static final java.util.concurrent.ExecutorService grpVersionWorker =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static File cachedGrp;
+    private static android.system.StructStat cachedGrpStat;
+    private static long cachedGrpModified, cachedGrpCrc;
+
+    private static boolean sameGrp(android.system.StructStat first, android.system.StructStat second) {
+        return first != null && second != null && first.st_dev == second.st_dev
+                && first.st_ino == second.st_ino && first.st_size == second.st_size
+                && first.st_mtime == second.st_mtime && first.st_ctime == second.st_ctime;
+    }
+
     private String detectGrpVersion(String selectedFolder) {
         File grp = null;
         if (selectedFolder != null) {
@@ -750,17 +794,32 @@ public final class LauncherActivity extends Activity {
         if (grp == null && gameData.isFile()) grp = gameData;
         if (grp == null || !grp.isFile()) return "Loose game files";
 
-        long size = grp.length();
-        CRC32 crc = new CRC32();
-        try (InputStream input = new FileInputStream(grp)) {
-            byte[] buffer = new byte[64 * 1024];
-            int count;
-            while ((count = input.read(buffer)) != -1) crc.update(buffer, 0, count);
-        } catch (Exception ignored) {
+        long size;
+        long checksum;
+        try {
+            android.system.StructStat before = android.system.Os.stat(grp.getPath());
+            long modified = grp.lastModified();
+            size = before.st_size;
+            if (grp.equals(cachedGrp) && modified == cachedGrpModified && sameGrp(before, cachedGrpStat)) {
+                checksum = cachedGrpCrc;
+            } else {
+                CRC32 crc = new CRC32();
+                try (InputStream input = new FileInputStream(grp)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) crc.update(buffer, 0, count);
+                }
+                if (modified != grp.lastModified() || !sameGrp(before, android.system.Os.stat(grp.getPath())))
+                    return "GRP version unknown";
+                checksum = crc.getValue();
+                cachedGrp = grp;
+                cachedGrpStat = before;
+                cachedGrpModified = modified;
+                cachedGrpCrc = checksum;
+            }
+        } catch (java.io.IOException | android.system.ErrnoException ignored) {
             return "GRP version unknown";
         }
-
-        long checksum = crc.getValue();
         // Archive signature from Rednukem's group scanner.
         if (isGrpVersion(checksum, size, 0x958018C6L, 191798609L))
             return "Redneck Rampage: Rides Again (engine support pending)";

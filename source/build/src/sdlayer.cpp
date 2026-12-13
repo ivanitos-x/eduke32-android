@@ -38,6 +38,7 @@
 
 #ifdef __ANDROID__
 # include <android/log.h>
+# include <jni.h>
 #elif defined __APPLE__
 # include "osxbits.h"
 # include <mach/mach.h>
@@ -724,6 +725,37 @@ int32_t sdlayer_checkversion(void)
 //
 // initsystem() -- init SDL systems
 //
+#ifdef __ANDROID__
+static void androidVideoError(const char *title, const char *problem, const char *detail)
+{
+    char message[512];
+    Bsnprintf(message, sizeof(message), "%s\n\n%s", problem, detail && *detail ? detail : "No additional details from SDL.");
+    SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "%s: %s", title, message);
+    auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
+    if (!env || env->ExceptionCheck())
+        return;
+    auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!activity)
+        return;
+    auto activityClass = env->GetObjectClass(activity);
+    auto report = activityClass ? env->GetMethodID(activityClass, "reportVideoError", "(Ljava/lang/String;)V") : nullptr;
+    if (report)
+    {
+        char notice[192];
+        Bsnprintf(notice, sizeof(notice), "%s: %s", title, problem);
+        if (auto text = env->NewStringUTF(notice))
+        {
+            env->CallVoidMethod(activity, report, text);
+            env->DeleteLocalRef(text);
+        }
+    }
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+    env->DeleteLocalRef(activityClass);
+    env->DeleteLocalRef(activity);
+}
+#endif
+
 int32_t initsystem(void)
 {
     mutex_init(&m_initprintf);
@@ -744,12 +776,17 @@ int32_t initsystem(void)
     if (err)
     {
         LOG_F(ERROR, "SDL initialization failed: %s.", SDL_GetError());
+#ifdef __ANDROID__
+        androidVideoError("Video initialization failed", "SDL could not initialize the Android video system.", SDL_GetError());
+        return -1;
+#else
         LOG_F(WARNING, "Non-interactive mode enabled; this is probably not what you want.");
         VLOG_F(LOG_GFX, "Video output disabled.");
 
         novideo = 1;
 #ifdef USE_OPENGL
         nogl = 1;
+#endif
 #endif
     }
 
@@ -769,6 +806,9 @@ int32_t initsystem(void)
         if (SDL_GL_LoadLibrary(0))
         {
             LOG_F(ERROR, "Failed loading OpenGL driver: %s; all OpenGL modes are unavailable.", SDL_GetError());
+#ifdef __ANDROID__
+            androidVideoError("OpenGL unavailable", "Could not load the OpenGL driver. Classic rendering is available if the device supports software rendering.", SDL_GetError());
+#endif
             nogl = 1;
         }
 #endif
@@ -1927,9 +1967,8 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
     int const display = r_displayindex < SDL_GetNumVideoDisplays() ? r_displayindex : 0;
 
     SDL_DisplayMode desktopmode;
-    SDL_GetDesktopDisplayMode(display, &desktopmode);
-
-    int const matchedResolution = (desktopmode.w == x && desktopmode.h == y);
+    bool const matchedResolution = SDL_GetDesktopDisplayMode(display, &desktopmode) == 0
+                                   && desktopmode.w == x && desktopmode.h == y;
     int const borderless = (r_borderless == 1 || (r_borderless == 2 && matchedResolution)) ? SDL_WINDOW_BORDERLESS : 0;
 
 #ifdef USE_OPENGL
@@ -1986,6 +2025,9 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
             LOG_F(ERROR, "Unable to set video mode: %s failed: %s.", sdl_window ? "SDL_GL_CreateContext" : "SDL_GL_CreateWindow",  SDL_GetError());
             nogl = 1;
 #ifdef __ANDROID__
+            androidVideoError("OpenGL unavailable", sdl_window ? "Could not create an OpenGL context. Trying Classic rendering."
+                                                               : "Could not create an OpenGL window. Trying Classic rendering.",
+                              SDL_GetError());
             destroy_window_resources();
             return c == 8 ? videoSetMode(x, y, c, fs) : -1;
 #endif
@@ -2008,6 +2050,11 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
         if (GLVersion.major < 2)
         {
             LOG_F(ERROR, "Video driver does not support OpenGL version 2 or greater; all OpenGL modes are unavailable.");
+#ifdef __ANDROID__
+            char detail[96];
+            Bsnprintf(detail, sizeof(detail), "Detected OpenGL version: %d.%d", GLVersion.major, GLVersion.minor);
+            androidVideoError("OpenGL unavailable", "The renderer requires OpenGL 2.0 or newer. Trying Classic rendering.", detail);
+#endif
             nogl = 1;
         }
 
@@ -2038,7 +2085,8 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
             SDL2_VIDEO_ERR("SDL_GetWindowSurface");
     }
 
-    setvideomode_sdlcommonpost(x, y, c, fs, regrab);
+    if (setvideomode_sdlcommonpost(x, y, c, fs, regrab))
+        return -1;
 
 #if MICROPROFILE_ENABLED != 0
     if (!nogl)
