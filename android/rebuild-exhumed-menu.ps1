@@ -35,7 +35,8 @@ try {
     $compiler = $tokens[0]
     $flags = @('-iquote', $exhumedSource) + @($tokens[1..($tokens.Count - 1)] |
         Where-Object { $_ -notmatch '^-I.*[/\\]source[/\\]duke3d[/\\]src$' })
-    $link = Get-Content -LiteralPath "$migration/exhumed-polymer-sky.rsp" -Raw
+    # Use the same current Polymer object as the main Android and Rednukem builds.
+    $link = Get-Content -LiteralPath "$migration/exhumed-combined.rsp" -Raw
     $bootstrap = Join-Path (Split-Path $commands) 'CMakeFiles/main.dir/main.cpp.o'
     if (!(Test-Path -LiteralPath $bootstrap)) { throw 'Build the Android bootstrap first.' }
     $link = $link.Replace('"' + "$migration/combined-bootstrap.o" + '"',
