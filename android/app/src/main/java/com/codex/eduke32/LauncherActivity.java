@@ -45,6 +45,7 @@ public final class LauncherActivity extends Activity {
     private File baseConfigDir() { return new File(getFilesDir(), ".config/eduke32"); }
     private File presetConfigDir() {
         File direct=DirectGameStorage.selected(this,preset);
+        if (direct != null && preset == GamePreset.NBLOOD) return new File(direct, "nblood-android");
         if(direct!=null)return direct;
         return preset == GamePreset.BLOODCM
                 ? new File(baseConfigDir(), "presets/bloodcm") : baseConfigDir();
@@ -76,8 +77,10 @@ public final class LauncherActivity extends Activity {
         org.json.JSONObject presets = customPresets();
         String activeId = activeCustomPreset(presets);
         for (GamePreset option : GamePreset.values()) {
+            if (option == GamePreset.NBLOOD && !getResources().getBoolean(org.libsdl.app.R.bool.nblood_enabled)) continue;
             boolean selected = option == preset && activeId.isEmpty();
-            String detail = option == GamePreset.BLOODCM ? "Blood Crossmatching" :
+            String detail = option == GamePreset.NBLOOD ? "Original Blood 1.21" :
+                    option == GamePreset.BLOODCM ? "Blood Crossmatching" :
                     option == GamePreset.REDNECK ? "Redneck and Rides Again" :
                     option == GamePreset.EXHUMED ? "PCExhumed DOS game data" : "Original game & Duke mods";
             addLauncherAction(panel, selected ? "✓" : option == GamePreset.BLOODCM ? "BCM" : "D3D",
@@ -391,8 +394,12 @@ public final class LauncherActivity extends Activity {
 
     private void launchPreset(RendererMode renderer, boolean emergency) {
         if(progressImportRunning) {Toast.makeText(this,"Wait for progress import to finish",Toast.LENGTH_LONG).show();return;}
+        if (preset == GamePreset.NBLOOD && missingStandaloneData(preset, readGameDir()) != null) {
+            Toast.makeText(this, "Choose a complete Blood 1.21 data folder", Toast.LENGTH_LONG).show();
+            return;
+        }
         final String[] batchArguments;
-        try {batchArguments=emergency?new String[0]:selectedBatchArguments();}
+        try {batchArguments=emergency || preset == GamePreset.NBLOOD ? new String[0] : selectedBatchArguments();}
         catch(Exception error) {Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();return;}
         DiagnosticApp.stage("Launch requested: preset="+preset.id+" renderer="+renderer.id+" emergency="+emergency);
         android.content.SharedPreferences settings = getSharedPreferences("launcher_settings", MODE_PRIVATE);
@@ -418,7 +425,14 @@ public final class LauncherActivity extends Activity {
                         DirectGameStorage.checkWritable(direct);
                         DirectGameStorage.bind(this, preset, direct);
                     } else if (direct != null) DirectGameStorage.checkWritable(direct);
-                    if(!emergency&&!writeRendererConfig(renderer))throw new java.io.IOException("Could not save renderer settings");
+                    if (preset == GamePreset.NBLOOD) {
+                        File profile = presetConfigDir();
+                        if (!profile.isDirectory() && !profile.mkdirs())
+                            throw new java.io.IOException("Could not create the NBlood profile");
+                        DirectGameStorage.checkWritable(profile);
+                    }
+                    if(!emergency && !writeRendererConfig(renderer))
+                        throw new java.io.IOException("Could not save renderer settings");
                     try(FileOutputStream output=new FileOutputStream(new File(base,"android-game-preset.txt"))) {
                         output.write(preset.id.getBytes(StandardCharsets.UTF_8));
                     }
@@ -431,6 +445,10 @@ public final class LauncherActivity extends Activity {
             intent.putExtra("game_preset", preset.id);
             intent.putExtra("emergency_start",emergency);
             intent.putExtra("game_arguments",batchArguments);
+            if (preset == GamePreset.NBLOOD) {
+                intent.putExtra("nblood_data_dir", readGameDir());
+                intent.putExtra("nblood_profile_dir", presetConfigDir().getAbsolutePath());
+            }
             startActivity(intent);
         };
         if (gamePid != 0 && !signature.equals(settings.getString("running_game_signature", ""))) {
@@ -543,7 +561,7 @@ public final class LauncherActivity extends Activity {
 
 
         String missingData = missingStandaloneData(preset, folder);
-        boolean gameReady = preset == GamePreset.REDNECK || preset == GamePreset.EXHUMED
+        boolean gameReady = preset == GamePreset.REDNECK || preset == GamePreset.EXHUMED || preset == GamePreset.NBLOOD
                 ? folder != null && missingData == null
                 : preset == GamePreset.BLOODCM
                 ? folder != null && isBloodCmFolder(new File(folder)) : gameData.isFile() || folder != null;
@@ -744,6 +762,12 @@ public final class LauncherActivity extends Activity {
         String[] required;
         if (preset == GamePreset.REDNECK) required = new String[] {"REDNECK.GRP"};
         else if (preset == GamePreset.EXHUMED) required = new String[] {"STUFF.DAT", "DEMO.VCR", "BOOK.MOV"};
+        else if (preset == GamePreset.NBLOOD) {
+            required = new String[24];
+            String[] core = {"BLOOD.INI", "BLOOD.RFF", "GUI.RFF", "SOUNDS.RFF", "SURFACE.DAT", "VOXEL.DAT"};
+            System.arraycopy(core, 0, required, 0, core.length);
+            for (int i = 0; i < 18; i++) required[core.length + i] = String.format(Locale.ROOT, "TILES%03d.ART", i);
+        }
         else return null;
         File[] files = folder == null ? null : new File(folder).listFiles();
         java.util.Set<String> available = new java.util.HashSet<>();
@@ -973,13 +997,14 @@ public final class LauncherActivity extends Activity {
 
     private void shareLog() {
         String logName = preset == GamePreset.REDNECK ? "rednukem.log"
-                : preset == GamePreset.EXHUMED ? "pcexhumed.log" : "eduke32.log";
+                : preset == GamePreset.EXHUMED ? "pcexhumed.log"
+                : preset == GamePreset.NBLOOD ? "nblood.log" : "eduke32.log";
         File configLog = new File(presetConfigDir(), logName);
         String gamePath = readGameDir();
         File gameLog = gamePath == null ? null : new File(gamePath, logName);
         try {
             DiagnosticApp.export(this, configLog, configLog.equals(gameLog) ? null : gameLog);
-            Uri attachment = Uri.parse("content://com.codex.eduke32.logprovider/eduke32-runtime.txt");
+            Uri attachment = Uri.parse("content://" + getPackageName() + ".logprovider/eduke32-runtime.txt");
 
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("text/plain");
@@ -1010,6 +1035,10 @@ public final class LauncherActivity extends Activity {
         DirectGameStorage.choose(this,selected,root->{
             if(selected==GamePreset.BLOODCM && !isBloodCmFolder(root))
                 throw new java.io.IOException("Select the folder containing BloodCM.grp and blcons/bloodcm.con");
+            if (selected == GamePreset.NBLOOD) {
+                String missing = missingStandaloneData(selected, root.getPath());
+                if (missing != null) throw new java.io.IOException("Missing Blood 1.21 data: " + missing);
+            }
             DirectGameStorage.bind(this,selected,root);
             getSharedPreferences("launcher_settings", MODE_PRIVATE).edit()
                     .putString("active_custom_preset", "")

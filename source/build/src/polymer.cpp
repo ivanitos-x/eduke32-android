@@ -2238,6 +2238,10 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 {
 #ifdef __ANDROID__
     AndroidPolymerMaterialBatch materialBatch;
+#ifdef POLYMER_FRAME_PROFILE
+    uint64_t const profileStart = timerGetNanoTicks();
+    uint64_t profilePortalDraw = 0;
+#endif
     uint64_t portalAngles[MAXSECTORS]{};
     bool const usePortalAngles = depth == 0 && polymer_androidPortalAngles(dacursectnum, portalAngles);
 #endif
@@ -2586,9 +2590,15 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         }
     }
 
+#ifdef POLYMER_FRAME_PROFILE
+    uint64_t const profilePortalsBegin = timerGetNanoTicks();
+#endif
     i = mirrorcount-1;
     while (i >= 0)
     {
+#ifdef POLYMER_FRAME_PROFILE
+        uint64_t const profilePortalViewBegin = timerGetNanoTicks();
+#endif
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, prrts[0].fbo);
         glPushAttrib(GL_VIEWPORT_BIT);
         glViewport(windowxy1.x, ydim-(windowxy2.y+1),windowxy2.x-windowxy1.x+1, windowxy2.y-windowxy1.y+1);
@@ -2644,6 +2654,9 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 
         mirrors[depth++] = mirrorlist[i];
         polymer_displayrooms(mirrorlist[i].sectnum);
+#ifdef POLYMER_FRAME_PROFILE
+        profilePortalDraw += timerGetNanoTicks() - profilePortalViewBegin;
+#endif
         depth--;
 
         cursectormasks = localsectormasks;
@@ -2666,6 +2679,26 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         i--;
     }
 
+#ifdef POLYMER_FRAME_PROFILE
+    if (depth == 0)
+    {
+        static uint64_t mainTicks, portalTicks, portalDrawTicks, surfacesTicks;
+        static unsigned frames, portals;
+        mainTicks += profilePortalsBegin - profileStart;
+        portalTicks += timerGetNanoTicks() - profilePortalsBegin;
+        portalDrawTicks += profilePortalDraw;
+        surfacesTicks += sectorDrawTicks + wallDrawTicks;
+        portals += mirrorcount;
+        if (++frames == 120)
+        {
+            double const toMs = 1000.0 / (timerGetNanoTickRate() * frames);
+            LOG_F(INFO, "Polymer frame profile: main=%.2f ms surfaces=%.2f ms portals=%.2f ms linkedView=%.2f ms views=%.2f",
+                  mainTicks * toMs, surfacesTicks * toMs, portalTicks * toMs, portalDrawTicks * toMs, double(portals) / frames);
+            mainTicks = portalTicks = portalDrawTicks = surfacesTicks = 0;
+            frames = portals = 0;
+        }
+    }
+#endif
     spritesortcnt = localspritesortcnt;
     Bmemcpy(tsprite, localtsprite, sizeof(tspritetype) * spritesortcnt);
     maskwallcnt = localmaskwallcnt;
@@ -4569,6 +4602,7 @@ void                polymer_updatesprite(int32_t snum)
         s->hash = 0xDEADBEEF;
     }
 
+#ifndef __ANDROID__
     if ((tspr->cstat & CSTAT_SPRITE_ALIGNMENT) && !s->plane.vbo)
     {
         if (pr_nullrender < 2)
@@ -4578,6 +4612,7 @@ void                polymer_updatesprite(int32_t snum)
             glBufferData(GL_ARRAY_BUFFER, 4 * sizeof(_prvert), NULL, mapvbousage);
         }
     }
+#endif
 
     if ((tspr->cstat & CSTAT_SPRITE_ALIGNMENT) && searchit != 2)
     {
@@ -4810,6 +4845,7 @@ void                polymer_updatesprite(int32_t snum)
 
     polymer_computeplane(&s->plane);
 
+#ifndef __ANDROID__
     if (pr_nullrender < 2)
     {
         if (alignmask != CSTAT_SPRITE_ALIGNMENT_FACING)
@@ -4824,6 +4860,7 @@ void                polymer_updatesprite(int32_t snum)
             s->plane.vbo = 0;
         }
     }
+#endif
 
 #ifdef __ANDROID__
     if (alignmask != CSTAT_SPRITE_ALIGNMENT_FACING)
@@ -4972,13 +5009,17 @@ static inline void polymer_drawartskyquad(int32_t p1, int32_t p2, GLfloat top, G
     polymost_bufferVert({ artskydata[(p1 * 2) + 1], bottom, artskydata[p1 * 2] }, { u0, 1.f });
     polymost_bufferVert({ artskydata[(p2 * 2) + 1], bottom, artskydata[p2 * 2] }, { u1, 1.f });
     polymost_bufferVert({ artskydata[(p2 * 2) + 1], top, artskydata[p2 * 2] }, { u1, 0.f });
+#ifdef __ANDROID__
+    polymost_finishBufferedDrawing(GL_TRIANGLE_FAN);
+#else
     polymost_finishBufferedDrawing(GL_QUADS);
+#endif
 }
 
 static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shade)
 {
     pthtyp*         pth;
-    //GLuint          glpics[PSKYOFF_MAX];
+    int16_t         skyTiles[PSKYOFF_MAX];
     GLfloat         glcolors[PSKYOFF_MAX][3];
     int32_t         i, j;
     constexpr GLfloat baseHalfHeight = 2.45f / 2.0f;
@@ -5001,14 +5042,13 @@ static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shad
     {
         int16_t picnum = tilenum + dapskyoff[i];
         // Prevent oob by bad user input:
-        if (picnum >= MAXTILES)
-            picnum = MAXTILES-1;
+        picnum = clamp<int16_t>(picnum, 0, MAXTILES - 1);
 
         tileUpdatePicnum(&picnum, 0);
         if (!waloff[picnum])
             tileLoad(picnum);
         pth = texcache_fetch(picnum, palnum, 0, DAMETH_NOMASK);
-        //glpics[i] = pth ? pth->glpic : 0;
+        skyTiles[i] = picnum;
 
         glcolors[i][0] = glcolors[i][1] = glcolors[i][2] = getshadefactor(shade);
 
@@ -5055,9 +5095,8 @@ static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shad
         constexpr float u0 = 0.0f, u1 = 1.0f;
 #endif
 
-        polymer_inb4rotatesprite(tilenum+dapskyoff[tileofs], palnum, shade, DAMETH_CLAMPED);
+        polymer_inb4rotatesprite(skyTiles[tileofs], palnum, shade, DAMETH_CLAMPED);
         glColor4f(glcolors[tileofs][0], glcolors[tileofs][1], glcolors[tileofs][2], 1.0f);
-        //buildgl_bindTexture(GL_TEXTURE_2D, glpics[tileofs]);
         polymer_drawartskyquad(i, (i + increment) & (PSKYOFF_MAX - 1), center + halfHeight, center - halfHeight, u0, u1);
         polymer_postrotatesprite();
 

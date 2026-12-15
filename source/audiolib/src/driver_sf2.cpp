@@ -78,6 +78,16 @@ static int sf2_stream_skip(void *handle, unsigned int size)            { return 
 
 static int SF2_LoadBank(char const *const filename)
 {
+#ifdef __ANDROID__
+    if (filename[0] == '/')
+        if (tsf *bank = tsf_load_filename(filename))
+        {
+            tsf_close(sf2_synth);
+            sf2_synth = bank;
+            VLOG_F(LOG_ASS, "Loaded Android SoundFont from an absolute path");
+            return SF2_Ok;
+        }
+#endif
     buildvfs_kfd sf2_kfd    = kopen4loadfrommod(filename, 0);
 #ifdef __ANDROID__
     // A mod's working folder need not contain the application's bundled MIDI bank.

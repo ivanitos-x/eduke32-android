@@ -28,7 +28,7 @@
 # include "glbuild.h"
 # include "glsurface.h"
 # if defined(__ANDROID__) && defined(EDUKE32_GLES)
-#  include "gl4esinit.h"
+#  include "android_gl4es.h"
 # endif
 #endif
 
@@ -38,6 +38,7 @@
 
 #ifdef __ANDROID__
 # include <android/log.h>
+# include "android_touch_input.h"
 # include <jni.h>
 #elif defined __APPLE__
 # include "osxbits.h"
@@ -95,17 +96,6 @@ static int sdl_minimized;
 static SDL_Window *sdl_window;
 static SDL_GLContext sdl_context;
 static int vsync_unsupported;
-#endif
-#if defined(__ANDROID__) && defined(USE_OPENGL) && defined(EDUKE32_GLES)
-static int android_gl4es_initialized;
-static void *android_gl4es_getproc(const char *name) { return SDL_GL_GetProcAddress(name); }
-static void android_gl4es_getmainfbsize(int *width, int *height)
-{
-    if (sdl_window)
-        SDL_GL_GetDrawableSize(sdl_window, width, height);
-    else
-        *width = *height = 0;
-}
 #endif
 
 static int32_t vsync_renderlayer;
@@ -387,6 +377,7 @@ extern "C"
 #endif
 void G_Shutdown(void);
 void AndroidPauseGame(int paused);
+void AndroidUpdateMobileHalt(int *halted, Uint32 eventType);
 #ifdef __cplusplus
 }
 #endif
@@ -408,7 +399,7 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
 #endif
             return 0;
         case SDL_APP_WILLENTERBACKGROUND:
-            mobile_halted = 1;
+            AndroidUpdateMobileHalt(&mobile_halted, event->type);
             AndroidPauseGame(1);
             LOG_F(INFO, "Android app entering background; game paused.");
             return 0;
@@ -422,7 +413,7 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
             // restore video?
             return 0;
         case SDL_APP_DIDENTERFOREGROUND:
-            mobile_halted = 0;
+            AndroidUpdateMobileHalt(&mobile_halted, event->type);
             sdl_minimized = 0;
             AndroidPauseGame(!appactive);
             mobile_video_reset_pending = 1;
@@ -2034,14 +2025,11 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
         }
 
 #if defined(__ANDROID__) && defined(EDUKE32_GLES)
-        set_getprocaddress(android_gl4es_getproc);
-        set_getmainfbsize(android_gl4es_getmainfbsize);
-        if (!android_gl4es_initialized)
+        if (!AndroidLoadGL4ES(gladLoadGLLoader))
         {
-            initialize_gl4es();
-            android_gl4es_initialized = 1;
+            SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "Could not load GL4ES OpenGL functions");
+            nogl = 1;
         }
-        gladLoadGLLoader(gl4es_GetProcAddress);
 #elif defined(EDUKE32_GLES)
         gladLoadGLES2Loader(SDL_GL_GetProcAddress);
 #else
@@ -2592,9 +2580,8 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
 
             // some of these get reordered to match winlayer
 #ifdef __ANDROID__
-            g_mouseAbs = { ev->button.x, ev->button.y };
-            if (ev->button.button == SDL_BUTTON_LEFT && ev->button.state == SDL_PRESSED)
-                g_androidMouseDownAbs = g_mouseAbs;
+            AndroidTrackMenuPointer(g_mouseAbs, g_androidMouseDownAbs, vec2_t{ ev->button.x, ev->button.y },
+                ev->button.button == SDL_BUTTON_LEFT && ev->button.state == SDL_PRESSED);
 #endif
             switch (ev->button.button)
             {

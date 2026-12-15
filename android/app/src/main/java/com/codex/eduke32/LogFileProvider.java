@@ -18,7 +18,7 @@ public final class LogFileProvider extends ContentProvider {
     }
 
     private boolean isLogUri(Uri uri) {
-        return uri != null && "com.codex.eduke32.logprovider".equals(uri.getAuthority())
+        return uri != null && (getContext().getPackageName() + ".logprovider").equals(uri.getAuthority())
                 && "/eduke32-runtime.txt".equals(uri.getPath());
     }
 

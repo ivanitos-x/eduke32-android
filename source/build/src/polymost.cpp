@@ -3260,31 +3260,8 @@ bool polymost_prepareHudClientArrays(void)
 void polymost_finishBufferedDrawing(int mode)
 {
 #ifdef __ANDROID__
-    if (!persistentStreamBuffer && videoGetRenderMode() == REND_POLYMOST)
-    {
-        // GL4ES consumes client arrays at draw time. Avoid updating the shared VBO per polygon.
-        buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
-        glClientActiveTexture(GL_TEXTURE0);
-        glVertexPointer(3, GL_FLOAT, 5*sizeof(float), drawpolyVerts);
-        glTexCoordPointer(2, GL_FLOAT, 5*sizeof(float), drawpolyVerts+3);
-#ifdef USE_GLEXT
-        if (r_detailmapping)
-        {
-            glClientActiveTexture(GL_TEXTURE3);
-            glTexCoordPointer(2, GL_FLOAT, 5*sizeof(float), drawpolyVerts+3);
-        }
-        if (r_glowmapping)
-        {
-            glClientActiveTexture(GL_TEXTURE4);
-            glTexCoordPointer(2, GL_FLOAT, 5*sizeof(float), drawpolyVerts+3);
-        }
-        glClientActiveTexture(GL_TEXTURE0);
-#endif
-        glDrawArrays(mode, 0, drawpolyVertsCnt);
-        drawpolyVertsCnt = 0;
-        polymost_resetVertexPointers();
-        return;
-    }
+    constexpr bool androidPolymerUseClientArrays = false; // Duke batches Polymer HUD draws below.
+#include "android_polymost_draw.inc"
 #endif
 #if defined(__ANDROID__) && defined(POLYMER)
     if (pr_hudstream && androidHudSpriteDepth && !persistentStreamBuffer && videoGetRenderMode() == REND_POLYMER)

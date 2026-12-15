@@ -382,7 +382,20 @@ public final class GameActivity extends SDLActivity {
         }
     }
 
+    @Override protected String getMainSharedObject() {
+        if (GamePreset.fromId(getIntent().getStringExtra("game_preset")) == GamePreset.NBLOOD)
+            return getApplicationInfo().nativeLibraryDir + "/libeduke_menu.so";
+        return super.getMainSharedObject();
+    }
+
+    @Override protected String getMainFunction() {
+        return GamePreset.fromId(getIntent().getStringExtra("game_preset")) == GamePreset.NBLOOD
+                ? "AndroidRunRegisteredBlood" : super.getMainFunction();
+    }
+
     @Override protected String[] getArguments() {
+        if (GamePreset.fromId(getIntent().getStringExtra("game_preset")) == GamePreset.NBLOOD)
+            return new String[] {getIntent().getStringExtra("nblood_data_dir"), getIntent().getStringExtra("nblood_profile_dir")};
         java.util.ArrayList<String> args=new java.util.ArrayList<>();
         if(getIntent().getBooleanExtra("emergency_start",false))args.add("-androidsafe");
         String[] gameArgs=getIntent().getStringArrayExtra("game_arguments");
@@ -393,7 +406,8 @@ public final class GameActivity extends SDLActivity {
     @Override
     protected String[] getLibraries() {
         GamePreset selected = GamePreset.fromId(getIntent().getStringExtra("game_preset"));
-        String library = selected == GamePreset.REDNECK ? "redneck" :
+        String library = selected == GamePreset.NBLOOD ? "nblood" :
+                selected == GamePreset.REDNECK ? "redneck" :
                 selected == GamePreset.EXHUMED ? "exhumed" : "main";
         return new String[] { "SDL2", "eduke_menu", library };
     }
@@ -405,7 +419,8 @@ public final class GameActivity extends SDLActivity {
         private java.util.ArrayList<CustomTouchButtons.Button> customButtons = new java.util.ArrayList<>();
         private String[] gameFunctions;
         private final android.graphics.Paint customPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private static final int TOUCH_GAME = 5, TOUCH_AUTOMAP = 6, TOUCH_CONSOLE = 7, TOUCH_USERMAP = 8;
+        private static final int TOUCH_GAME = TouchScreenMode.GAME, TOUCH_AUTOMAP = TouchScreenMode.AUTOMAP,
+                TOUCH_CONSOLE = TouchScreenMode.CONSOLE, TOUCH_USERMAP = TouchScreenMode.USER_MAP;
         private static final int TOUCH_DEATH_PROMPT = 9, TOUCH_DEATH_CAMERA = 10;
         private float deathTouchX, deathTouchY;
         private boolean deathTap;
@@ -578,10 +593,13 @@ public final class GameActivity extends SDLActivity {
             mapPanPointer = -1;
             mapRotationActive = false;
             keyPointers.clear();
-            for(int i=0;i<pointers.size();i++) {
-                int role=pointers.valueAt(i).role; if(role>=0) { if(role==ACTION_FIRE) activity.setFireSource(false,false); else nativeAction(role,false); }
+            while (pointers.size() != 0) {
+                int index = pointers.size() - 1;
+                int role = pointers.valueAt(index).role;
+                pointers.removeAt(index);
+                if (role >= 0 && !held(role)) setButton(role, false);
             }
-            pointers.clear(); moveAxisX=moveAxisY=lookAxisX=lookAxisY=0;
+            moveAxisX=moveAxisY=lookAxisX=lookAxisY=0;
             activity.releaseFireSources();
             nativeMove(0,0); nativeLookJoystick(0,0); nativeReset(); invalidate();
         }
@@ -657,7 +675,7 @@ public final class GameActivity extends SDLActivity {
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            if (gameInputMode || inputMode == TOUCH_AUTOMAP || inputMode == TOUCH_USERMAP) drawKeys(canvas);
+            if (TouchScreenMode.showsShortcutKeys(inputMode)) drawKeys(canvas);
             if (!gameInputMode) return;
             if(held(MOVE)) artwork.stick(canvas,moveX,moveY,moveRadius,moveAxisX,moveAxisY,true);
             // Only an active touch displays the floating camera stick.
@@ -752,7 +770,7 @@ public final class GameActivity extends SDLActivity {
 
         @Override public boolean onTouchEvent(MotionEvent event) {
             updateInputMode();
-            if (event.getActionMasked() == MotionEvent.ACTION_CANCEL && gameInputMode) {
+            if (event.getActionMasked() == MotionEvent.ACTION_CANCEL && TouchScreenMode.routesShortcutKeys(inputMode)) {
                 cancelPointers();
                 return true;
             }
@@ -766,7 +784,7 @@ public final class GameActivity extends SDLActivity {
                 return true;
             }
             if (inputMode == TOUCH_CONSOLE) return true;
-            if ((gameInputMode || inputMode == TOUCH_USERMAP) && handleKeys(event))
+            if (TouchScreenMode.routesShortcutKeys(inputMode) && handleKeys(event))
                 return true;
             if (!gameInputMode) { return mSurface!=null && mSurface.dispatchTouchEvent(event);
             }

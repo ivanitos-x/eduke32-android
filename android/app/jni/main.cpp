@@ -4,6 +4,7 @@
 #include <atomic>
 #include <jni.h>
 #include "android_performance_hint.h"
+#include "android_atomic_file.h"
 
 static std::atomic<float> androidDisplayRefreshRate{0.f};
 extern "C" double AndroidGetDisplayRefreshRate(void)
@@ -16,31 +17,10 @@ extern "C" double AndroidGetDisplayRefreshRate(void)
 #include <unistd.h>
 #include <sys/stat.h>
 
-#include <android/asset_manager.h>
-#include <android/asset_manager_jni.h>
 #include <SDL.h>
 #include <SDL_system.h>
 
-extern "C" void AndroidOpenControlLayout(void)
-{
-    auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
-    if (!env) return;
-    auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
-    if (!activity) return;
-    jclass cls = env->GetObjectClass(activity);
-    if (cls)
-    {
-        jmethodID method = env->GetMethodID(cls, "openControlLayout", "()V");
-        if (method) env->CallVoidMethod(activity, method);
-        env->DeleteLocalRef(cls);
-    }
-    env->DeleteLocalRef(activity);
-    if (env->ExceptionCheck())
-    {
-        env->ExceptionClear();
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Cannot open the touch layout editor");
-    }
-}
+#include "android_host.h"
 #include "compat.h"
 #include "in_android.h"
 #ifdef POLYMER
@@ -279,9 +259,8 @@ static int AndroidRunEngine(int argc, char const **argv)
     return result;
 }
 
-extern "C" int SDL_main(int argc, char **argv)
+static int LaunchDuke(int argc, char **argv)
 {
-    SDL_Log("SDL_main entered; starting Android bootstrap");
     setenv("EDUKE32_DEMAND_IO","1",1);
     std::vector<char *> filtered;
     for(int i=0;i<argc;++i) {
@@ -295,53 +274,26 @@ extern "C" int SDL_main(int argc, char **argv)
         SDL_setenv("SDL_AUDIODRIVER","dummy",1);
         SDL_Log("Emergency mode: Classic, disposable config, audio off, autoload off");
     }
-    // Touch controls provide camera input; do not treat the phone accelerometer as a joystick.
-    SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
-    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
-    // SDL otherwise allows portrait when its window is resizable, overriding the manifest.
-    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight" );
     if (char const *home = SDL_AndroidGetInternalStoragePath())
     {
-        setenv("HOME", home, 1);
-        std::string configRoot = std::string(home) + "/.config";
-        std::string configDir = configRoot + "/eduke32";
-        mkdir(configRoot.c_str(), 0700);
-        mkdir(configDir.c_str(), 0700);
-        setenv("EDUKE32_TOUCH_SETTINGS", (configDir + "/android-touch.cfg").c_str(), 1);
+        std::string const configDir = AndroidGameConfigDirectory();
         // Keep the bundled GeneralUser bank in app-private storage so the MIDI
         // driver can open it through the normal VFS and app upgrades preserve it.
         std::string soundFontPath = configDir + "/GeneralUser GS SoftSynth v1.44.sf2";
-        struct stat soundFontStat;
-        if (stat(soundFontPath.c_str(), &soundFontStat) != 0)
-        {
-            JNIEnv *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
-            jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
-            jclass activityClass = env ? env->GetObjectClass(activity) : nullptr;
-            jmethodID getAssets = activityClass ? env->GetMethodID(activityClass, "getAssets", "()Landroid/content/res/AssetManager;") : nullptr;
-            jobject javaAssets = getAssets ? env->CallObjectMethod(activity, getAssets) : nullptr;
-            AAssetManager *assets = javaAssets ? AAssetManager_fromJava(env, javaAssets) : nullptr;
-            AAsset *soundFont = assets ? AAssetManager_open(assets, "GeneralUser GS SoftSynth v1.44.sf2", AASSET_MODE_STREAMING) : nullptr;
-            if (soundFont)
-            {
-                std::ofstream output(soundFontPath.c_str(), std::ios::binary);
-                char buffer[65536];
-                int bytesRead;
-                while (output.good() && (bytesRead = AAsset_read(soundFont, buffer, sizeof(buffer))) > 0)
-                    output.write(buffer, bytesRead);
-                AAsset_close(soundFont);
-            }
-            if (javaAssets) env->DeleteLocalRef(javaAssets);
-            if (activityClass) env->DeleteLocalRef(activityClass);
-        }
+        bool const soundFontReady = AndroidInstallBundledSoundFont(soundFontPath.c_str());
+        if (!soundFontReady) SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "Could not install the bundled SoundFont");
 
         // Upgrade older installs once: saved cvars may still select AdLib,
         // overriding the new Android GeneralUser GS default.
         std::string gsMigrationMarker = configDir + "/android-generaluser-migrated.txt";
         std::ifstream gsMigrationCheck(gsMigrationMarker.c_str());
-        if (!gsMigrationCheck.good())
+        if (!gsMigrationCheck.good() && soundFontReady)
         {
             std::string settingsPath = configDir + "/settings.cfg";
+            struct stat settingsStat;
+            bool const settingsMissing = stat(settingsPath.c_str(), &settingsStat) != 0 && errno == ENOENT;
             std::ifstream settingsInput(settingsPath.c_str());
+            bool const settingsOpened = settingsInput.is_open();
             std::vector<std::string> lines;
             std::string line;
             bool sawMusicDevice = false;
@@ -365,14 +317,17 @@ extern "C" int SDL_main(int argc, char **argv)
             }
             if (!sawMusicDevice) lines.push_back("mus_device 4");
             if (!sawSoundFont) lines.push_back("mus_sf2_bank \"GeneralUser GS SoftSynth v1.44.sf2\"");
-            std::ofstream settingsOutput(settingsPath.c_str(), std::ios::trunc);
-            if (settingsOutput.good())
-            {
-                for (auto const &entry : lines) settingsOutput << entry << "\n";
-                settingsOutput.close();
-                std::ofstream migrated(gsMigrationMarker.c_str());
-                migrated << "done\n";
-            }
+            bool const readComplete = (settingsOpened && settingsInput.eof() && !settingsInput.bad()) || settingsMissing;
+            if (readComplete && AndroidWriteFileAtomically(settingsPath.c_str(), [&](FILE *output) {
+                for (auto const &entry : lines)
+                    if (fwrite(entry.data(), 1, entry.size(), output) != entry.size() || fputc('\n', output) == EOF)
+                        return false;
+                return true;
+            }) && AndroidWriteFileAtomically(gsMigrationMarker.c_str(), [](FILE *output) {
+                return fputs("done\n", output) >= 0;
+            }))
+                SDL_Log("GeneralUser MIDI settings migrated");
+            else SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "GeneralUser MIDI migration could not be completed");
         }
 
         // BloodCM is an EDuke32 total conversion with its CON sources supplied
@@ -554,6 +509,11 @@ extern "C" int SDL_main(int argc, char **argv)
         }
     }
     return AndroidRunEngine(argc, const_cast<char const **>(argv));
+}
+
+extern "C" int SDL_main(int argc, char **argv)
+{
+    return AndroidRunGameSession("duke", LaunchDuke, argc, argv);
 }
 
 void AndroidShowKeyboard(int enabled)

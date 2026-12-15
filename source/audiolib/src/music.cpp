@@ -100,6 +100,9 @@ failed:
     }
 
     MIDI_SetMidiFuncs(&MUSIC_MidiFunctions);
+#ifdef __ANDROID__
+    LOG_F(INFO, "Android MIDI synthesizer: %s", SoundDriver_GetName(SoundCard));
+#endif
 
     return MUSIC_Ok;
 }

@@ -1,6 +1,7 @@
 plugins { id "com.android.application" }
 
 def appVersion = new Properties()
+def nbloodSource = providers.gradleProperty("nbloodSourceDir").orNull
 rootProject.file("version.properties").withInputStream { appVersion.load(it) }
 
 def signingFile = rootProject.file("signing.properties")
@@ -15,6 +16,7 @@ if (signingFile.isFile()) {
 }
 
 android {
+    buildFeatures { resValues true }
     namespace "org.libsdl.app"
     compileSdk 37
     ndkVersion "28.2.13676358"
@@ -24,10 +26,13 @@ android {
         targetSdk 35
         versionCode appVersion.getProperty("VERSION_CODE").toInteger()
         versionName appVersion.getProperty("VERSION_NAME")
+        resValue "bool", "nblood_enabled", (nbloodSource != null).toString()
         externalNativeBuild {
             cmake {
                 abiFilters "arm64-v8a"
                 arguments "-DANDROID_STL=c++_shared"
+                if (nbloodSource != null) arguments "-DNBLOOD_SOURCE_DIR=" + rootProject.file(nbloodSource).absolutePath.replace('\\', '/')
+                if (nbloodSource != null) arguments "-DNBLOOD_POLYMER_PROBE=ON"
             }
         }
     }
@@ -50,6 +55,10 @@ android {
     buildTypes {
         debug {
             minifyEnabled false
+            if (nbloodSource != null) {
+                applicationIdSuffix ".nbloodtest"
+                versionNameSuffix "-nblood-test.24"
+            }
             signingConfig signingFile.isFile() ? signingConfigs.sharedKey : signingConfigs.debug
         }
         release {

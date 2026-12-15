@@ -12546,31 +12546,7 @@ fix16_t __fastcall gethiq16angle(int32_t xvect, int32_t yvect)
     return rv;
 }
 
-#ifdef __ANDROID__
-// Worker-safe equivalent: the original scale() writes shared libdivide caches.
-// qradarang is immutable after engine initialization.
-fix16_t __fastcall gethiq16angle_threadsafe(int32_t xvect, int32_t yvect)
-{
-    fix16_t rv;
-
-    if ((xvect | yvect) == 0)
-        rv = 0;
-    else if (xvect == 0)
-        rv = F16(512) + fix16_from_int(((yvect < 0) << 10));
-    else if (yvect == 0)
-        rv = fix16_from_int(((xvect < 0) << 10));
-    else if (xvect == yvect)
-        rv = F16(256) + fix16_from_int(((xvect < 0) << 10));
-    else if (xvect == -yvect)
-        rv = F16(768) + fix16_from_int(((xvect > 0) << 10));
-    else if (klabs(xvect) > klabs(yvect))
-        rv = ((qradarang[5120 + int32_t((int64_t(1280) * yvect) / xvect)] >> 6) + fix16_from_int(((xvect < 0) << 10))) & 0x7FFFFFF;
-    else rv = ((qradarang[5120 - int32_t((int64_t(1280) * xvect) / yvect)] >> 6) + F16(512) + fix16_from_int(((yvect < 0) << 10))) & 0x7FFFFFF;
-
-    return rv;
-}
-
-#endif
+#include "android_angle_threadsafe.inc"
 
 fix16_t __fastcall getq16angledelta(fix16_t first, fix16_t second)
 {
@@ -15119,49 +15095,7 @@ int32_t videoSetRenderMode(int32_t renderer)
     return 0;
 }
 
-#if defined(__ANDROID__) && defined(POLYMER)
-bool videoSetAndroidRenderer(int32_t renderer)
-{
-    if (nogl)
-        return false;
-
-    int const previous = videoGetRenderMode();
-    if (previous == renderer)
-        return true;
-    if (previous != REND_CLASSIC && renderer != REND_CLASSIC)
-        return videoSetRenderMode(renderer) == 0 && videoGetRenderMode() == renderer;
-
-    static int hardwareDepth = 32;
-    int const previousDepth = bpp;
-    if (previousDepth > 8)
-        hardwareDepth = previousDepth;
-
-    int const width = xres, height = yres;
-    int const scale = upscalefactor;
-    int const full = fullscreen;
-    int const viewRange = viewingrange, aspect = yxaspect;
-
-    // Release Polymer lights while the old renderer and its context are still active.
-    if (previous == REND_POLYMER)
-        videoSetRenderMode(REND_POLYMOST);
-
-    glrendmode = REND_POLYMOST;
-    int const nextDepth = renderer == REND_CLASSIC ? 8 : hardwareDepth;
-    if (videoSetGameMode(full, width, height, nextDepth, scale) == 0
-        && (renderer != REND_POLYMER || videoSetRenderMode(renderer) == 0))
-    {
-        renderSetAspect(viewRange, aspect);
-        return true;
-    }
-
-    LOG_F(ERROR, "Android renderer switch failed. Restoring the previous mode.");
-    glrendmode = previous == REND_POLYMER ? REND_POLYMER : REND_POLYMOST;
-    videoResetMode();
-    if (videoSetGameMode(full, width, height, previousDepth, scale) == 0)
-        renderSetAspect(viewRange, aspect);
-    return false;
-}
-#endif
+#include "android_video_mode.inc"
 
 //
 // setrollangle

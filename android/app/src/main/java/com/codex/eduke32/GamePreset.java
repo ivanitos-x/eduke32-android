@@ -4,6 +4,7 @@ package com.codex.eduke32;
 enum GamePreset {
     DUKE3D("duke3d", "Duke Nukem 3D", "android-game-dir.txt", "eduke32.cfg", "enable_polymer"),
     BLOODCM("bloodcm", "BloodCM", "android-bloodcm-dir.txt", "bloodcm-android.cfg", "enable_polymer_bloodcm"),
+    NBLOOD("nblood", "Blood (NBlood)", "android-nblood-dir.txt", "nblood.cfg", "enable_polymer_nblood"),
     REDNECK("redneck", "Redneck Rampage", "android-redneck-dir.txt", "rednukem.cfg", "enable_polymer_redneck"),
     EXHUMED("exhumed", "Exhumed / PowerSlave", "android-exhumed-dir.txt", "pcexhumed.cfg", "enable_polymer_exhumed");
 

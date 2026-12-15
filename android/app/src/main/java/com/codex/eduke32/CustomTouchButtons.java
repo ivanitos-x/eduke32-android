@@ -68,9 +68,21 @@ final class CustomTouchButtons {
         String label() { return binding == null ? LABELS[action] : binding.replace('_', ' '); }
         int resolve(String[] functions) {
             if (binding == null) return action;
-            if (functions != null)
+            if (functions != null) {
                 for (int i = 0; i < functions.length; i++)
                     if (binding.equalsIgnoreCase(functions[i])) return 256 + i;
+                String alias = "";
+                switch (binding.toLowerCase(java.util.Locale.ROOT)) {
+                    case "weapon_fire": alias = "Fire"; break;
+                    case "weapon_special_fire": alias = "Alt_Fire"; break;
+                    case "inventory_use": alias = "Inventory"; break;
+                    case "map_toggle": alias = "Map"; break;
+                    default: break;
+                }
+                if (!alias.isEmpty())
+                    for (int i = 0; i < functions.length; i++)
+                        if (alias.equalsIgnoreCase(functions[i])) return 256 + i;
+            }
             return -1;
         }
     }

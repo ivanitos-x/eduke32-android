@@ -74,12 +74,11 @@ droidinput_t droidinput;
 static std::atomic<uint64_t> androidHeldButtons { 0 };
 static std::atomic<uint64_t> androidStickyButtons { 0 };
 static std::atomic<int> androidPublishedTouchMode { TOUCH_SCREEN_BLANK_TAP };
-static std::atomic<double> lookYawJoystickTarget { 0.0 }, lookPitchJoystickTarget { 0.0 };
-static std::atomic<double> androidPendingYaw { 0.0 }, androidPendingPitch { 0.0 };
+#include "android_touch_input.h"
+static AndroidLookAxis touchYaw, touchPitch;
 static std::atomic<double> androidPendingMapZoom { 0.0 };
 static std::atomic<double> androidPendingMapX { 0.0 }, androidPendingMapY { 0.0 };
 static std::atomic<double> androidPendingMapRotation { 0.0 };
-static std::atomic<bool> androidLookResetPending { false };
 static std::atomic<uint32_t> androidMoveAxes { 0 };
 
 void AndroidMove(float strafe, float forward)
@@ -178,15 +177,12 @@ void AndroidResetButtons(void)
     androidMoveAxes.store(0, std::memory_order_relaxed);
     androidHeldButtons.store(0);
     androidStickyButtons.store(0);
-    lookYawJoystickTarget.store(0.0, std::memory_order_relaxed);
-    lookPitchJoystickTarget.store(0.0, std::memory_order_relaxed);
-    androidPendingYaw.store(0.0, std::memory_order_relaxed);
-    androidPendingPitch.store(0.0, std::memory_order_relaxed);
+    touchYaw.Reset();
+    touchPitch.Reset();
     androidPendingMapZoom.store(0.0, std::memory_order_relaxed);
     androidPendingMapX.store(0.0, std::memory_order_relaxed);
     androidPendingMapY.store(0.0, std::memory_order_relaxed);
     androidPendingMapRotation.store(0.0, std::memory_order_relaxed);
-    androidLookResetPending.store(true, std::memory_order_relaxed);
 }
 
 void AndroidTimer(int tics) { G_InitTimer(tics);  }
@@ -323,32 +319,28 @@ void AndroidAction(int state, int action)
     }
 }
 
-float const deadRegion = 0.15f;
+
 
 
 float analogCalibrate(float v)
 {
-    float const magnitude = fabsf(v);
-    if (magnitude <= deadRegion)
-        return 0.f;
-    float const calibrated = (magnitude - deadRegion) / (1.f - deadRegion);
-    return copysignf(calibrated, v);
+    return AndroidCalibrateLookAxis(v);
 }
 
 //Need these NAN check as not cumulative.
 void AndroidLook(float yaw, float pitch)
 {
-    AndroidAccumulateLook(androidPendingPitch, pitch);
-    AndroidAccumulateLook(androidPendingYaw, yaw);
+    touchPitch.AddRelative(pitch);
+    touchYaw.AddRelative(yaw);
 }
 
 void AndroidLookJoystick(float yaw, float pitch)
 {
     if (!isnan(pitch))
-        lookPitchJoystickTarget.store(analogCalibrate(pitch), std::memory_order_relaxed);
+        touchPitch.SetStick(pitch);
 
     if (!isnan(yaw))
-        lookYawJoystickTarget.store(analogCalibrate(yaw), std::memory_order_relaxed);
+        touchYaw.SetStick(yaw);
 }
 
 static int android_pause_owned = 0;
@@ -486,19 +478,9 @@ void CONTROL_Android_PollDevices(ControlInfo *info)
     //LOGI("CONTROL_Android_PollDevices %f %f",droidinput.pitch,droidinput.yaw);
 
     info->dz = info->dx = 0;
-    if (androidLookResetPending.exchange(false, std::memory_order_relaxed))
-        droidinput.pitch_joystick = droidinput.yaw_joystick = 0.0;
-    droidinput.pitch = androidPendingPitch.exchange(0.0, std::memory_order_relaxed);
-    droidinput.yaw = androidPendingYaw.exchange(0.0, std::memory_order_relaxed);
-    // Smooth touch sampling jitter while keeping the stick responsive.
-    droidinput.pitch_joystick += (lookPitchJoystickTarget.load(std::memory_order_relaxed) * droidinput.pitch_sens / 5.f - droidinput.pitch_joystick) * 0.45;
-    droidinput.yaw_joystick += (lookYawJoystickTarget.load(std::memory_order_relaxed) * droidinput.yaw_sens / 5.f - droidinput.yaw_joystick) * 0.45;
-    info->dpitch =
-    (int32_t)nearbyintf(droidinput.pitch * ANDROIDLOOKFACTOR + droidinput.pitch_joystick * ANDROIDPITCHFACTORJOYSTICK * 4.f);
-    info->dyaw =
-    (int32_t)nearbyintf(-droidinput.yaw * ANDROIDLOOKFACTOR - droidinput.yaw_joystick * ANDROIDYAWFACTORJOYSTICK * 2.5f);
+    info->dpitch = touchPitch.Read(droidinput.pitch_sens, AndroidLookAxis::PitchScale);
+    info->dyaw = -touchYaw.Read(droidinput.yaw_sens, AndroidLookAxis::YawScale);
 
-    droidinput.pitch = droidinput.yaw = 0.f;
     droidinput.functionHeld = androidHeldButtons.load();
     droidinput.functionSticky = androidStickyButtons.exchange(0);
     CONTROL_ButtonState = droidinput.functionSticky | droidinput.functionHeld;

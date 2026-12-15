@@ -27,6 +27,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "savegame.h"
 
 #include "vfs.h"
+#if defined(__ANDROID__) && !defined(USE_PHYSFS)
+# include "android_atomic_file.h"
+#endif
 
 static OutputFileCounter savecounter;
 
@@ -851,7 +854,12 @@ int32_t G_SavePlayer(savebrief_t & sv, bool isAutoSave)
     char fn[BMAX_PATH];
 
     errno = 0;
+#if defined(__ANDROID__) && !defined(USE_PHYSFS)
+    bool const newSlot = !sv.isValid();
+    int slotPathOffset = 0;
+#else
     buildvfs_FILE fil;
+#endif
 
     if (sv.isValid())
     {
@@ -860,7 +868,9 @@ int32_t G_SavePlayer(savebrief_t & sv, bool isAutoSave)
             LOG_F(ERROR, "Unable to save %s: unknown fatal error.", sv.path);
             goto saveproblem;
         }
+#if !defined(__ANDROID__) || defined(USE_PHYSFS)
         fil = buildvfs_fopen_write(fn);
+#endif
     }
     else
     {
@@ -872,18 +882,37 @@ int32_t G_SavePlayer(savebrief_t & sv, bool isAutoSave)
             goto saveproblem;
         }
         char * zeros = fn + (len-8);
+#if defined(__ANDROID__) && !defined(USE_PHYSFS)
+        slotPathOffset = len - (ARRAY_SIZE(SaveName) - 1);
+        while (savecounter.count <= 9999)
+        {
+            char digits[5];
+            Bsnprintf(digits, sizeof(digits), "%04u", unsigned(savecounter.count));
+            Bmemcpy(zeros, digits, 4);
+            if (!buildvfs_exists(fn)) break;
+            ++savecounter.count;
+        }
+        if (savecounter.count > 9999)
+        {
+            LOG_F(ERROR, "No free save slot filename.");
+            goto saveproblem;
+        }
+#else
         fil = savecounter.opennextfile(fn, zeros);
         savecounter.count++;
         // don't copy the mod dir into sv.path
         Bstrcpy(sv.path, fn + (len-(ARRAY_SIZE(SaveName)-1)));
+#endif
     }
 
+#if !defined(__ANDROID__) || defined(USE_PHYSFS)
     if (!fil)
     {
         LOG_F(ERROR, "Unable to open %s for writing: %s.",
                    fn, strerror(errno));
         goto saveproblem;
     }
+#endif
 
     sv.isExt = 0;
 
@@ -897,12 +926,27 @@ int32_t G_SavePlayer(savebrief_t & sv, bool isAutoSave)
 
     VM_OnEvent(EVENT_SAVEGAME, g_player[myconnectindex].ps->i, myconnectindex);
 
+#if defined(__ANDROID__) && !defined(USE_PHYSFS)
+    if (!AndroidWriteFileAtomically(fn, [&](FILE *file)
+        { return sv_saveandmakesnapshot(file, sv.name, 0, 0, 0, 0, isAutoSave) == 0; }))
+    {
+        LOG_F(ERROR, "Unable to complete save %s.", fn);
+        goto saveproblem;
+    }
+    if (newSlot)
+    {
+        Bstrcpy(sv.path, fn + slotPathOffset);
+        ++savecounter.count;
+    }
+    portableBackupSave(sv.path, sv.name, ud.last_stateless_volume, ud.last_stateless_level);
+#else
     portableBackupSave(sv.path, sv.name, ud.last_stateless_volume, ud.last_stateless_level);
 
     // SAVE!
     sv_saveandmakesnapshot(fil, sv.name, 0, 0, 0, 0, isAutoSave);
 
     buildvfs_fclose(fil);
+#endif
 
     if (!g_netServer && ud.multimode < 2)
     {
@@ -1788,9 +1832,15 @@ int32_t sv_saveandmakesnapshot(buildvfs_FILE fil, char const *name, int8_t spot,
 
         // write the current file offset right after the header
         ofs = buildvfs_ftell(fil);
+#if defined(__ANDROID__) && !defined(USE_PHYSFS)
+        if (ofs < 0 || buildvfs_fseek_abs(fil, sizeof(savehead_t)) != 0
+            || buildvfs_fwrite(&ofs, 4, 1, fil) != 1 || buildvfs_fseek_abs(fil, ofs) != 0)
+            return 1;
+#else
         buildvfs_fseek_abs(fil, sizeof(savehead_t));
         buildvfs_fwrite(&ofs, 4, 1, fil);
         buildvfs_fseek_abs(fil, ofs);
+#endif
     }
 
 #ifdef DEBUGGINGAIDS
