@@ -28,3 +28,15 @@ The port reads assets from that folder and writes its config, saves and log in
 its `nblood-android` subfolder. Start a new game in **The Way of All Flesh** to
 test E1M1 in Classic. Check movement, look, fire, use, the pause menu, and
 save/load before relying on the build for progress.
+
+## Redneck Rampage and Exhumed libraries
+
+A clean checkout needs ARM64 `libredneck.so` and `libexhumed.so` in
+`app/src/main/jniLibs/arm64-v8a`. Supply them using
+`rebuild-rednukem-menus.ps1` and `rebuild-exhumed-menu.ps1`, or extract the
+two `lib/arm64-v8a/` entries from the verified Android 0.9.8 APK for this
+integration baseline. Packaging checks the final APK for all enabled engines
+and the shared SDL, menu, and C++ libraries.
+
+Pass `-PnbloodTestPackage=true` to build the release variant under
+`com.codex.eduke32.nbloodtest` for side-by-side testing.

@@ -63,6 +63,9 @@ android {
         }
         release {
             minifyEnabled false
+            if (providers.gradleProperty("nbloodTestPackage").orNull == "true") {
+                applicationIdSuffix ".nbloodtest"
+            }
             if (signingFile.isFile()) signingConfig signingConfigs.sharedKey
         }
     }
@@ -77,4 +80,34 @@ android {
     }
     androidResources { noCompress "sf2" }
     packaging { jniLibs { useLegacyPackaging = true } }
+}
+
+
+// Keep in sync with GameActivity.getLibraries() and the native C++ runtime.
+def requiredEngineLibraries = ["SDL2", "eduke_menu", "main", "redneck", "exhumed", "c++_shared"]
+if (nbloodSource != null) requiredEngineLibraries += "nblood"
+["Debug", "Release"].each { variant ->
+    def outputDir = layout.buildDirectory.dir("outputs/apk/${variant.toLowerCase(java.util.Locale.ROOT)}")
+    def verifyApk = tasks.register("verify${variant}EngineLibraries") {
+        inputs.dir(outputDir)
+        inputs.property("requiredEngineLibraries", requiredEngineLibraries)
+        doLast {
+            def root = outputDir.get().asFile
+            def metadata = new groovy.json.JsonSlurper().parse(new File(root, "output-metadata.json"))
+            if (!metadata.elements) throw new GradleException("No APK outputs in ${root}")
+            metadata.elements.each { element ->
+                def apk = new File(root, element.outputFile)
+                new java.util.zip.ZipFile(apk).withCloseable { zip ->
+                    def missing = requiredEngineLibraries.findAll { library ->
+                        def entry = zip.getEntry("lib/arm64-v8a/lib${library}.so")
+                        entry == null || entry.size <= 0
+                    }
+                    if (missing) throw new GradleException("${apk.name} is missing arm64 engines or dependencies: ${missing.join(', ')}")
+                }
+            }
+        }
+    }
+    tasks.matching { it.name == "package${variant}" }.configureEach {
+        finalizedBy(verifyApk)
+    }
 }
