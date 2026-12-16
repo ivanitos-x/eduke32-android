@@ -50,6 +50,9 @@ public final class LauncherActivity extends Activity {
         return preset == GamePreset.BLOODCM
                 ? new File(baseConfigDir(), "presets/bloodcm") : baseConfigDir();
     }
+    private boolean available(GamePreset game) {
+        return game != GamePreset.NBLOOD || getResources().getBoolean(org.libsdl.app.R.bool.nblood_enabled);
+    }
     private void choosePreset() {
         final android.app.Dialog dialog = new android.app.Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -77,7 +80,7 @@ public final class LauncherActivity extends Activity {
         org.json.JSONObject presets = customPresets();
         String activeId = activeCustomPreset(presets);
         for (GamePreset option : GamePreset.values()) {
-            if (option == GamePreset.NBLOOD && !getResources().getBoolean(org.libsdl.app.R.bool.nblood_enabled)) continue;
+            if (!available(option)) continue;
             boolean selected = option == preset && activeId.isEmpty();
             String detail = option == GamePreset.NBLOOD ? "Original Blood 1.21" :
                     option == GamePreset.BLOODCM ? "Blood Crossmatching" :
@@ -96,7 +99,7 @@ public final class LauncherActivity extends Activity {
         for (java.util.Iterator<String> ids = presets.keys(); ids.hasNext();) {
             String id = ids.next();
             org.json.JSONObject entry = presets.optJSONObject(id);
-            if (entry == null) continue;
+            if (entry == null || !available(GamePreset.fromId(entry.optString("game")))) continue;
             boolean selected = id.equals(activeId);
             String detail = entry.optString("batch");
             if (selected) detail = detail.isEmpty() ? "Selected" : "Selected · " + detail;
@@ -483,6 +486,7 @@ public final class LauncherActivity extends Activity {
     private void showLauncher() {
         preset = GamePreset.fromId(getSharedPreferences("launcher_settings", MODE_PRIVATE)
                 .getString("game_preset", "duke3d"));
+        if (!available(preset)) preset = GamePreset.DUKE3D;
         gameDirMarker = new File(baseConfigDir(), preset.directoryMarker);
         String folder = readGameDir();
         final int background = 0xFF101216;
@@ -695,8 +699,8 @@ public final class LauncherActivity extends Activity {
             return false;
         }
         if (preset == GamePreset.BLOODCM) {
-            config = setConfigValue(config, "Setup", "ForceSetup", "0");
-            if(DirectGameStorage.selected(this,preset)==null)config = setConfigValue(config, "Setup", "NoAutoLoad", "1");
+            config = RendererConfig.setConfigValue(config, "Setup", "ForceSetup", "0");
+            if(DirectGameStorage.selected(this,preset)==null)config = RendererConfig.setConfigValue(config, "Setup", "NoAutoLoad", "1");
             File bindings = new File(configDir, "bloodcm-android_settings.cfg");
             if (bindings.isFile() && bindings.length() < 1024*1024) {
                 try {
@@ -716,8 +720,8 @@ public final class LauncherActivity extends Activity {
             }
         }
 
-        config = setConfigValue(config, "Screen Setup", "Polymer", renderer.polymer ? "1" : "0");
-        config = setConfigValue(config, "Screen Setup", "ScreenBPP", Integer.toString(renderer.colorDepth));
+        config = RendererConfig.setConfigValue(config, "Screen Setup", "Polymer", renderer.polymer ? "1" : "0");
+        config = RendererConfig.setConfigValue(config, "Screen Setup", "ScreenBPP", Integer.toString(renderer.colorDepth));
 
         File stagedConfig=new File(configDir,preset.configName+".tmp");
         try (FileOutputStream output = new FileOutputStream(stagedConfig)) {
@@ -729,35 +733,6 @@ public final class LauncherActivity extends Activity {
         return stagedConfig.renameTo(configFile);
     }
 
-    private String setConfigValue(String config, String section, String key, String value) {
-        String[] lines = config.split("\\r?\\n", -1);
-        StringBuilder result = new StringBuilder();
-        boolean foundSection = false;
-        boolean inSection = false;
-        boolean foundKey = false;
-        for (String line : lines) {
-            String trimmed = line.trim();
-            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-                if (inSection && !foundKey) {
-                    result.append(key).append(" = ").append(value).append('\n');
-                    foundKey = true;
-                }
-                inSection = trimmed.substring(1, trimmed.length() - 1).equalsIgnoreCase(section);
-                foundSection |= inSection;
-            }
-            if (inSection && trimmed.regionMatches(true, 0, key, 0, key.length())
-                    && trimmed.length() > key.length()
-                    && (trimmed.charAt(key.length()) == '=' || Character.isWhitespace(trimmed.charAt(key.length())))) {
-                result.append(key).append(" = ").append(value).append('\n');
-                foundKey = true;
-            } else {
-                result.append(line).append('\n');
-            }
-        }
-        if (!foundSection) result.append("\n[").append(section).append("]\n");
-        if (!foundKey) result.append(key).append(" = ").append(value).append('\n');
-        return result.toString();
-    }
     private static String missingStandaloneData(GamePreset preset, String folder) {
         String[] required;
         if (preset == GamePreset.REDNECK) required = new String[] {"REDNECK.GRP"};
@@ -777,7 +752,7 @@ public final class LauncherActivity extends Activity {
         }
         java.util.List<String> missing = new java.util.ArrayList<>();
         for (String name : required) if (!available.contains(name)) missing.add(name);
-        return missing.isEmpty() ? null : String.join(", ", missing);
+        return missing.isEmpty() ? null : android.text.TextUtils.join(", ", missing);
     }
 
     private static final java.util.concurrent.ExecutorService grpVersionWorker =
@@ -985,10 +960,9 @@ public final class LauncherActivity extends Activity {
                 .setPositiveButton("Reset", (dialog, which) -> {
 
                     File configDir = presetConfigDir();
-                    boolean removed = new File(configDir, preset.configName).delete();
-                    removed |= new File(configDir, "settings.cfg").delete();
-                    removed |= new File(configDir, "eduke32_settings.cfg").delete();
-                    if (preset == GamePreset.BLOODCM) removed |= new File(configDir, "bloodcm-android_settings.cfg").delete();
+                    boolean removed = false;
+                    for (String name : preset.resetFiles())
+                        removed |= new File(configDir, name).delete();
                     Toast.makeText(this, removed ? "Game config reset" : "No saved game config found",
                             Toast.LENGTH_LONG).show();
                 })

@@ -16,6 +16,14 @@ enum GamePreset {
         this.configName = configName;
         this.rendererKey = rendererKey;
     }
+    String[] resetFiles() {
+        switch (this) {
+            case NBLOOD: return new String[] {configName, "nblood_cvars.cfg"};
+            case BLOODCM: return new String[] {configName, "bloodcm-android_settings.cfg"};
+            case DUKE3D: return new String[] {configName, "settings.cfg", "eduke32_settings.cfg"};
+            default: return new String[] {configName, "settings.cfg"};
+        }
+    }
     static GamePreset fromId(String id) {
         for (GamePreset preset : values()) if (preset.id.equals(id)) return preset;
         return DUKE3D;
