@@ -279,6 +279,8 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     }
 
     // Load the .so
+    protected boolean cancelSDLLaunch() { return false; }
+
     public void loadLibraries() {
        for (String lib : getLibraries()) {
           SDL.loadLibrary(lib, this);
@@ -323,6 +325,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         Log.v(TAG, "Model: " + Build.MODEL);
         Log.v(TAG, "onCreate()");
         super.onCreate(savedInstanceState);
+        if (cancelSDLLaunch()) { mBrokenLibraries = true; return; }
 
         // Apply immersive edge-to-edge before SDL creates and lays out its SurfaceView.
         // Hiding the bars only after the first layout leaves the SurfaceView's EGL
@@ -431,11 +434,12 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         } catch(Exception ignored) {
         }
 
+        if (managesSystemBars()) applyFullscreenLayout();
         setContentView(mLayout);
 
         setWindowStyle(false);
 
-        if (Build.VERSION.SDK_INT >= 30) {
+        if (!managesSystemBars() && Build.VERSION.SDK_INT >= 30) {
             getWindow().getDecorView().post(rehideSystemUi);
         }
 
@@ -493,7 +497,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         Log.v(TAG, "onResume()");
         super.onResume();
 
-        if (Build.VERSION.SDK_INT >= 30) {
+        if (!managesSystemBars() && Build.VERSION.SDK_INT >= 30) {
             // MIUI can restore the navigation-bar inset after returning from
             // Recents even when the Activity still has immersive flags. Reapply
             // edge-to-edge after the decor resumes, then once more after its
@@ -575,7 +579,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
            SDLActivity.handleNativeState();
            nativeFocusChanged(true);
-           if (mFullscreenModeActive) {
+           if (!managesSystemBars() && mFullscreenModeActive) {
                getWindow().getDecorView().post(rehideSystemUi);
            }
 
@@ -983,6 +987,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
      * This method is called by SDL using JNI.
      */
     public static void setWindowStyle(boolean fullscreen) {
+        if (mSingleton != null && mSingleton.managesSystemBars()) return;
         // Called from SDLMain() thread and can't directly affect the view
         mSingleton.sendCommand(COMMAND_CHANGE_WINDOW_STYLE, fullscreen ? 1 : 0);
     }
@@ -1660,6 +1665,30 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         dialog.show();
     }
 
+    // An immersive host can own the whole policy, including on focus changes.
+    protected boolean managesSystemBars() { return false; }
+
+    // A host that manages immersive mode still needs the SDL child layout
+    // policy. Apply it synchronously before the first SurfaceView layout.
+    protected final void applyFullscreenLayout() {
+        Window window = getWindow();
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        int flags = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+        window.getDecorView().setSystemUiVisibility(flags);
+        if (mLayout != null) {
+            mLayout.setSystemUiVisibility(flags);
+            mLayout.setFitsSystemWindows(false);
+            mLayout.setClipToPadding(false);
+        }
+        if (mSurface != null) {
+            mSurface.setSystemUiVisibility(flags);
+            mSurface.setFitsSystemWindows(false);
+        }
+    }
+
     private final Runnable rehideSystemUi = new Runnable() {
         @Override
         public void run() {
@@ -1708,7 +1737,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     };
 
     public void onSystemUiVisibilityChange(int visibility) {
-        if (SDLActivity.mFullscreenModeActive && ((visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0 || (visibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0)) {
+        if (!managesSystemBars() && SDLActivity.mFullscreenModeActive && ((visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0 || (visibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0)) {
 
             Handler handler = getWindow().getDecorView().getHandler();
             if (handler != null) {
@@ -2118,7 +2147,7 @@ class SDLInputConnection extends BaseInputConnection {
             }
             matchLength += Character.charCount(codePoint);
         }
-        /* FIXME: This doesn't handle graphemes, like '🌬️' */
+        /* FIXME: This doesn't handle graphemes, like 'СЂСџРЉВ¬РїС‘РЏ' */
         for (offset = matchLength; offset < mCommittedText.length(); ) {
             int codePoint = mCommittedText.codePointAt(offset);
             nativeGenerateScancodeForUnichar('\b');

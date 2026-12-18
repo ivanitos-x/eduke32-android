@@ -1,0 +1,123 @@
+--- a/source/exhumed/src/cd.cpp
++++ b/source/exhumed/src/cd.cpp
+@@ -59,47 +59,53 @@
+         return false;
+     }
+ 
+-    pTrack = (char*)Xaligned_alloc(16, nFileLen);
+-    if (pTrack == NULL)
++    char *candidate = (char*)Xaligned_alloc(16, nFileLen);
++    if (candidate == NULL)
+     {
+         OSD_Printf("Error allocating music track data memory for %s\n", filename);
+         kclose(hFile);
+         return false;
+     }
+ 
+-    int nRead = kread(hFile, pTrack, nFileLen);
++    int nRead = kread(hFile, candidate, nFileLen);
+     if (nRead != nFileLen)
+     {
+         OSD_Printf("Error reading music track data for %s\n", filename);
+-        Xaligned_free(pTrack);
+-        pTrack = NULL;
++        Xaligned_free(candidate);
++        candidate = NULL;
+         kclose(hFile);
+         return false;
+     }
+ 
+     kclose(hFile);
+ 
+-    trackhandle = FX_Play(pTrack, nRead, bLoop ? 0 : -1, 0, 0, MusicVolume, MusicVolume, MusicVolume, FX_MUSIC_PRIORITY, fix16_one, MUSIC_ID);
+-    if (trackhandle <= FX_Ok)
++    int const nextHandle = FX_Play(candidate, nRead, bLoop ? 0 : -1, 0, 0, MusicVolume, MusicVolume, MusicVolume, FX_MUSIC_PRIORITY, fix16_one, MUSIC_ID);
++    if (nextHandle <= FX_Ok)
+     {
+         OSD_Printf("Error playing music track %s\n", filename);
+-        if (pTrack)
++        if (candidate)
+         {
+-            Xaligned_free(pTrack);
+-            pTrack = NULL;
++            Xaligned_free(candidate);
++            candidate = NULL;
+         }
+         return false;
+     }
+ 
++    StopCD();
++    pTrack = candidate;
++    trackhandle = nextHandle;
++    androidPlayingMusicReplacement = false;
+     return true;
+ }
+ 
+-bool playCDtrack(int nTrack, bool bLoop)
++static int currentTrack, currentMap = -1;
++static bool currentLoop;
++
++static bool ResolveCDTrack(int nTrack, bool bLoop, bool replacementsOnly)
+ {
+     if (nTrack < 2)
+         return false;
+ 
+-    StopCD();
+     static char const *const trackFormats[] = { "Track%02d", "exhumed%02d", "track%02d" };
+     char filename[BMAX_PATH];
+ #ifdef __ANDROID__
+@@ -111,6 +117,7 @@
+             return true;
+     }
+ #endif
++    if (replacementsOnly) return false;
+     for (auto fmt : trackFormats)
+     {
+         Bsnprintf(filename, sizeof(filename), fmt, nTrack);
+@@ -123,16 +130,43 @@
+     return false;
+ }
+ 
++bool playCDtrack(int nTrack, bool bLoop)
++{
++    if (nTrack < 2) return false;
++    StopCD();
++    currentTrack = nTrack;
++    currentLoop = bLoop;
++    currentMap = -1;
++    return ResolveCDTrack(nTrack, bLoop, false);
++}
++
+ #ifdef __ANDROID__
+-bool playCDtrackForMap(int level, int fallbackTrack)
++static bool ResolveMapTrack(int level, int fallbackTrack, bool replacementsOnly)
+ {
+     char map[32];
+     Bsnprintf(map, sizeof(map), "lev%d", level);
+-    StopCD();
+     if (AndroidTryMusicMP3(map, [](char const *path, buildvfs_kfd file)
+         { return PlayCDTrackFile(path, file, true); }))
+         return true;
+-    return playCDtrack(fallbackTrack, true);
++    return ResolveCDTrack(fallbackTrack, true, replacementsOnly);
++}
++
++bool playCDtrackForMap(int level, int fallbackTrack)
++{
++    StopCD();
++    currentMap = level;
++    currentTrack = fallbackTrack;
++    currentLoop = true;
++    return ResolveMapTrack(level, fallbackTrack, false);
++}
++
++void AndroidRefreshMusic()
++{
++    bool const enable = AndroidMusicMp3Enabled();
++    if (!CDplaying() || enable == androidPlayingMusicReplacement) return;
++    // Keep the playing voice until a replacement or original opens successfully.
++    if (currentMap >= 0) ResolveMapTrack(currentMap, currentTrack, enable);
++    else ResolveCDTrack(currentTrack, currentLoop, enable);
+ }
+ #endif
+ 

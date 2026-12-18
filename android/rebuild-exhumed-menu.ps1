@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/use-current-polymer.ps1"
 $migration = (Resolve-Path -LiteralPath $MigrationDirectory).Path.Replace('\', '/')
 $commands = (Resolve-Path -LiteralPath $CompileCommands).Path
 $exhumedSource = "$migration/Rednukem-reference/source/exhumed/src"
@@ -15,12 +16,12 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
     New-Item -ItemType Directory -Force $stageRelative | Out-Null
     $stage = (Resolve-Path $stageRelative).Path.Replace('\', '/')
-    $sources = 'menu.cpp', 'exhumed.cpp', 'cd.cpp'
+    $sources = 'player.cpp', 'menu.cpp', 'exhumed.cpp', 'cd.cpp'
     foreach ($source in $sources) {
         $contents = [IO.File]::ReadAllText("$exhumedSource/$source").Replace("`r`n", "`n")
         [IO.File]::WriteAllText("$stage/$source", $contents)
     }
-    foreach ($patch in 'exhumed-menu-runtime.patch', 'exhumed-polymer-reset-fps.patch', 'exhumed-mp3.patch') {
+    foreach ($patch in 'exhumed-menu-runtime.patch', 'exhumed-polymer-reset-fps.patch', 'exhumed-mp3.patch', 'exhumed-android-options.patch', 'exhumed-demo-hud.patch', 'exhumed-fps-layout.patch', 'exhumed-live-video.patch', 'exhumed-runtime-settings.patch', 'exhumed-music-toggle.patch', 'exhumed-world-tap.patch') {
         git apply --ignore-space-change -p4 "--directory=$stageRelative" "android/$patch"
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
     }
@@ -37,6 +38,7 @@ try {
         Where-Object { $_ -notmatch '^-I.*[/\\]source[/\\]duke3d[/\\]src$' })
     # Use the same current Polymer object as the main Android and Rednukem builds.
     $link = Get-Content -LiteralPath "$migration/exhumed-combined.rsp" -Raw
+    $link = Use-CurrentPolymer -Link $link -Commands $commands
     $bootstrap = Join-Path (Split-Path $commands) 'CMakeFiles/main.dir/main.cpp.o'
     if (!(Test-Path -LiteralPath $bootstrap)) { throw 'Build the Android bootstrap first.' }
     $link = $link.Replace('"' + "$migration/combined-bootstrap.o" + '"',

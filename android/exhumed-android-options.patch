@@ -1,0 +1,205 @@
+--- a/source/exhumed/src/menu.cpp
++++ b/source/exhumed/src/menu.cpp
+@@ -98,7 +98,7 @@
+ int plasma_B[5] = {0};
+ int plasma_C[5] = {0};
+ 
+-short nMenuKeys[] = { sc_N, sc_L, sc_M, sc_V, sc_Q, sc_None }; // select a menu item using the keys. 'N' for New Gane, 'V' for voume etc. 'M' picks Training for some reason...
++short nMenuKeys[] = { sc_N, sc_L, sc_M, sc_V, sc_Q, sc_O, sc_None }; // select a menu item using the keys. 'N' for New Gane, 'V' for voume etc. 'M' picks Training for some reason...
+ 
+ int zoomsize = 0;
+ 
+@@ -110,6 +110,7 @@
+     kMenuTraining,
+     kMenuVolume,
+     kMenuQuitGame,
++    kMenuOptions,
+     kMenuMaxItems
+ };
+ 
+@@ -1802,7 +1803,7 @@
+ 
+ namespace {
+ constexpr int kPageTop = 76;
+-constexpr int kPageStep = 17;
++constexpr int PageStep(int count) { return count > 8 ? 13 : count == 8 ? 15 : 17; }
+ 
+ void DrawPageText(int y, char const *text, int shade)
+ {
+@@ -1810,14 +1811,14 @@
+     myprintext(x, y, text, shade);
+ }
+ 
+-int PageTap(int &x, bool hover = false)
++int PageTap(int &x, int count, bool hover = false)
+ {
+     int const tap = hover ? ExhumedReadMenuHover() : ExhumedReadMenuTap();
+     if (tap < 0 || ydim <= 0)
+         return -1;
+     x = 160 + scale((tap & 1023) - 160, xdim * 3, ydim * 4);
+     int const y = (tap >> 10) - kPageTop + 4;
+-    return x >= 40 && x <= 280 && y >= 0 ? y / kPageStep : -1;
++    return x >= 40 && x <= 280 && y >= 0 ? y / PageStep(count) : -1;
+ }
+ 
+ bool MenuKey(int key)
+@@ -1831,14 +1832,14 @@
+ {
+     ExhumedDrawMenuBackdrop();
+     int x;
+-    int const hover = PageTap(x, true);
++    int const hover = PageTap(x, count, true);
+     if (hover >= 0 && hover < count)
+         selected = hover;
+-    DrawPlasma(true, kPageTop + selected * kPageStep + 4);
++    DrawPlasma(true, kPageTop + selected * PageStep(count) + 4);
+     DrawPageText(58, title, -12);
+     for (int i = 0; i < count; ++i)
+     {
+-        int const y = kPageTop + i * kPageStep;
++        int const y = kPageTop + i * PageStep(count);
+         int const shade = i == selected ? -24 : 8;
+         if (values && values[i])
+         {
+@@ -1884,7 +1885,7 @@
+         if (MenuKey(sc_Escape))
+             return -1;
+         int x;
+-        int const tap = PageTap(x);
++        int const tap = PageTap(x, count);
+         if (tap >= 0 && tap < count)
+         {
+             selected = tap;
+@@ -1951,5 +1952,5 @@
+         auto ch = KB_GetCh();
+         int x;
+-        if (ch == asc_Enter || MenuKey(sc_Return) || PageTap(x) == 1)
++        if (ch == asc_Enter || MenuKey(sc_Return) || PageTap(x, 2) == 1)
+         {
+             if (length == 0)
+@@ -2031,7 +2032,7 @@
+         if (MenuKey(sc_DownArrow))
+             selected = (selected + 1) % 3;
+         int x;
+-        int const tap = PageTap(x);
++        int const tap = PageTap(x, ARRAY_SIZE(rows));
+         int direction = int(MenuKey(sc_RightArrow)) - int(MenuKey(sc_LeftArrow));
+         if (tap >= 0 && tap < 3)
+         {
+@@ -2137,7 +2138,7 @@
+         {
+             if (items[i] == AndroidMenuItem::PolymerSetup && videoGetRenderMode() != REND_POLYMER)
+                 continue;
+-            if (items[i] == AndroidMenuItem::YShearing && videoGetRenderMode() != REND_POLYMOST)
++            if (items[i] == AndroidMenuItem::YShearing && videoGetRenderMode() == REND_CLASSIC)
+                 continue;
+             visible[rows] = items[i];
+             values[rows] = nullptr;
+@@ -2217,7 +2218,11 @@
+                 break;
+             }
+             case AndroidMenuItem::YShearing:
+-                if (videoGetRenderMode() == REND_POLYMOST) r_yshearing = !r_yshearing;
++                if (videoGetRenderMode() != REND_CLASSIC)
++                {
++                    r_yshearing = !r_yshearing;
++                    CONFIG_WriteSetup(0);
++                }
+                 break;
+             case AndroidMenuItem::FPSCounter:
+                 r_showfps = !r_showfps;
+@@ -2231,7 +2236,7 @@
+     }
+ }
+ 
+-void RunOptionsPage()
++void RunOptionsPage(bool inLevel)
+ {
+     int count;
+     const auto items = AndroidMenuItems(AndroidMenuScreen::Options, &count);
+@@ -2285,11 +2290,16 @@
+             case AndroidMenuItem::Cheats:
+             {
+                 char const *const cheats[] = { "GOD MODE", "NO CLIPPING", "BACK" };
+-                if (!bInDemo && !nNetPlayerCount && nTotalPlayers <= 1)
++                if (inLevel && !bInDemo && !nNetPlayerCount && nTotalPlayers <= 1)
+                 {
+                     int const choice = ChoosePage("CHEATS", cheats, ARRAY_SIZE(cheats));
+                     if (choice == 0) OSD_Dispatch("god");
+                     else if (choice == 1) OSD_Dispatch("noclip");
++                }
++                else
++                {
++                    char const *const unavailable[] = { "START A SINGLE PLAYER GAME", "BACK" };
++                    ChoosePage("CHEATS", unavailable, ARRAY_SIZE(unavailable));
+                 }
+                 break;
+             }
+@@ -2384,7 +2394,7 @@
+                     }
+                     break;
+                 case Training: result = 3; break;
+-                case Options: RunOptionsPage(); break;
++                case Options: RunOptionsPage(inLevel); break;
+                 case Help:
+                 {
+                     char const *const help[] = { "TOUCH SETUP FOR CONTROLS", "TRAINING FOR PRACTICE", "BACK" };
+@@ -2441,7 +2451,7 @@
+ 
+     menu_ResetZoom();
+ 
+-    short ptr[5];
++    short ptr[kMenuMaxItems];
+     memset(ptr, 1, sizeof(ptr));
+ 
+     // disable new game and load game if in multiplayer?
+@@ -2463,7 +2473,7 @@
+         while (!ptr[nMenu])
+         {
+             nMenu++;
+-            if (nMenu == 5) {
++            if (nMenu == kMenuMaxItems) {
+                 nMenu = 0;
+             }
+         }
+@@ -2512,6 +2522,8 @@
+         // tilesizx is 51
+         // tilesizy is 33
+ 
++        // The classic menu has five ART labels. Draw a sixth with the game font.
++        DrawPageText(53 + 22 * kMenuOptions + 5, "OPTIONS", nMenu == kMenuOptions ? -24 : 0);
+         int markerY = (22 * nMenu) + 53;
+         overwritesprite(62,       markerY, kMenuCursorTile, 0, 2, kPalNormal);
+         overwritesprite(62 + 146, markerY, kMenuCursorTile, 0, 10, kPalNormal);
+@@ -2649,6 +2661,13 @@
+                     return 3;
+                 }
+ 
++                case kMenuOptions:
++                    RunOptionsPage(bInLevelMenus != 0);
++                    KB_ClearKeysDown();
++                    menu_ResetZoom();
++                    menu_ResetKeyTimer();
++                    break;
++
+                 case kMenuVolume:
+                 {
+                     menu_AdjustVolume();
+@@ -2677,7 +2696,7 @@
+         {
+             PlayLocalSound(StaticSound[kSoundSwitchWtr1], 0);
+             if (nMenu <= 0) {
+-                nMenu = 4;
++                nMenu = kMenuMaxItems - 1;
+             }
+             else {
+                 nMenu--;
+@@ -2690,7 +2709,7 @@
+         if (KB_KeyDown[sc_DownArrow]) // FIXME - is this down arrow? value is '5B' in disassembly
+         {
+             PlayLocalSound(StaticSound[kSoundSwitchWtr1], 0);
+-            if (nMenu >= 4) {
++            if (nMenu >= kMenuMaxItems - 1) {
+                 nMenu = 0;
+             }
+             else {

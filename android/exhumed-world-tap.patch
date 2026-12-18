@@ -1,0 +1,70 @@
+--- a/source/exhumed/src/player.cpp
++++ b/source/exhumed/src/player.cpp
+@@ -592,7 +592,9 @@
+     sPlayerSave[nPlayer].nAngle = nAngle;
+ }
+ 
+-void feebtag(int x, int y, int z, int nSector, int *nSprite, int nVal2, int nVal3)
++#include "android_world_tap.h"
++
++void feebtag(int x, int y, int z, int nSector, int *nSprite, int nVal2, int nVal3, int requested = -1)
+ {
+     *nSprite = -1;
+ 
+@@ -614,7 +616,7 @@
+                 short nNextSprite = nextspritesect[i];
+                 short nStat = sprite[i].statnum;
+ 
+-                if (nStat >= 900 && !(sprite[i].cstat & 0x8000))
++                if ((requested < 0 || requested == i) && nStat >= 900 && !(sprite[i].cstat & 0x8000))
+                 {
+                     uint32_t xDiff = klabs(sprite[i].x - x);
+                     uint32_t yDiff = klabs(sprite[i].y - y);
+@@ -2595,6 +2597,34 @@
+                 feebtag(sprite[nPlayerSprite].x, sprite[nPlayerSprite].y, sprite[nPlayerSprite].z, sprite[nPlayerSprite].sectnum,
+                     &nPickupSprite, var_30, 768);
+ 
++                AndroidWorldTap tap;
++                auto const &body = sprite[nPlayerSprite];
++                bool tapOpen = false;
++                if (nPlayer == nLocalPlayer && nTotalPlayers == 1 && !(buttons & kButtonOpen) &&
++                    tap.take(nPlayerSprite, {body.x, body.y, body.z + eyelevel[nPlayer]}, body.ang,
++                             fix16_to_int(PlayerList[nPlayer].q16horiz), 1024,
++                             [](int i) { return sprite[i].statnum >= 900; }))
++                {
++                    if (tap.hit.sprite >= 0 && sprite[tap.hit.sprite].statnum >= 900)
++                    {
++                        int selected;
++                        feebtag(body.x, body.y, body.z, body.sectnum, &selected, var_30, 768, tap.hit.sprite);
++                        if (selected >= 0) nPickupSprite = selected;
++                    }
++                    else if (tap.hit.wall >= 0)
++                    {
++                        neartag(body.x, body.y, body.z, body.sectnum,
++                                getangle(tap.hit.x - body.x, tap.hit.y - body.y),
++                                &nearTagSector, &nearTagWall, &nearTagSprite, &nearHitDist, 1024, 2, NULL);
++                        int const next = wall[tap.hit.wall].nextsector;
++                        if (nearTagWall == tap.hit.wall || (next >= 0 && nearTagSector == next))
++                        {
++                            if (nearTagWall != tap.hit.wall) nearTagWall = -1;
++                            if (nearTagSector != next) nearTagSector = -1;
++                            tapOpen = true;
++                        }
++                    }
++                }
+                 PlayerCheckItemPickup(nPlayer, nPickupSprite, var_30);
+ 
+                 // CORRECT ? // loc_1BAF9:
+@@ -2621,9 +2651,9 @@
+ 
+                 if (!PlayerList[nPlayer].bIsMummified)
+                 {
+-                    if (buttons & kButtonOpen)
+-                    {
+-                        ClearSpaceBar(nPlayer);
++                    if (tapOpen || (buttons & kButtonOpen))
++                    {
++                        if (!tapOpen) ClearSpaceBar(nPlayer);
+ 
+                         if (nearTagWall >= 0 && wall[nearTagWall].lotag > 0)
+                         {

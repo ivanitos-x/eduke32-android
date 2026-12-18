@@ -1,3 +1,4 @@
+#include "android_probe.h"
 // blah
 
 #if defined USE_OPENGL && defined POLYMER
@@ -12,6 +13,7 @@
 #include "texcache.h"
 #ifdef __ANDROID__
 #include "polymer_android_visibility.h"
+#include "polymer_android_shear.h"
 #include <algorithm>
 #endif
 
@@ -93,7 +95,7 @@ GLenum modelvbousage = GL_STATIC_DRAW;
 // BUILD DATA
 _prsector *prsectors[MAXSECTORS];
 _prwall *  prwalls[MAXWALLS];
-_prsprite *prsprites[MAXSPRITES];
+_prsprite *prsprites[MAXSPRITES+MAXUNIQHUDID];
 
 
 _prmaterial     mdspritematerial;
@@ -336,6 +338,11 @@ int32_t         lightcount;
 int32_t         curlight;
 #pragma pack(pop)
 
+#if defined(__ANDROID__) && DIAGNOSTICS
+#include "polymer_android_lighttrace.h"
+#endif
+
+
 #ifdef __ANDROID__
 // Build priority order once per view, then share it between all sprite/model
 // light tests. The original loops repeatedly walk sparse light slots for each
@@ -374,6 +381,9 @@ static const GLfloat  shadowBias[] =
 };
 
 // MATERIALS
+#ifdef NBLOOD_ANDROID_RENDER
+static _prmaterial const *bloodSpriteMaterial;
+#endif
 static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
     {
         //1 << PR_BIT_HEADER,
@@ -487,6 +497,13 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
         "  float shadeLookup = length(horizDistance) * (1.0 / 1.024) * visibility + shadeOffset;\n"
 #ifdef __ANDROID__
         "  float artIndex = floor(texture2D(artMap, commonTexCoord.st).r * 255.0 + 0.5);\n"
+#ifdef NBLOOD_ANDROID_RENDER
+        // Light passes skip the base alpha write. Reject transparent ART
+        // before palette lookup on every sprite pass, including lights.
+        "#ifdef PR_SPRITE_MASK\n"
+        "  if (artIndex == 255.0) discard;\n"
+        "#endif\n"
+#endif
         "  float colorIndex = artIndex + 0.5;\n"
         "  vec3 texelNear; vec3 texelFar;\n"
         "#ifdef PR_PACKED_PALETTE\n"
@@ -533,6 +550,11 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
         "\n",
         // frag_prog
         "  diffuseTexel = texture2D(diffuseMap, commonTexCoord.st);\n"
+#ifdef NBLOOD_ANDROID_RENDER
+        "#ifdef PR_SPRITE_MASK\n"
+        "  if (diffuseTexel.a <= 0.0) discard;\n"
+        "#endif\n"
+#endif
         "\n",
     },
     {
@@ -850,6 +872,11 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
         "", "", "#define PR_PACKED_PALETTE\n", "",
     },
     {
+#ifdef NBLOOD_ANDROID_RENDER
+        "", "", "#define PR_SPRITE_MASK\n", "",
+    },
+    {
+#endif
         //1 << PR_BIT_FOOTER,
         // vert_def
         "void main(void)\n"
@@ -952,12 +979,12 @@ int32_t         culledface;
 // EXTERNAL FUNCTIONS
 int32_t             polymer_init(void)
 {
-    int32_t         i, j, t = timerGetTicks();
+    int32_t         i, j, t = AndroidProbeEnabled() ? timerGetTicks() : 0;
 
     if (pr_verbosity >= 1) VLOG_F(LOG_PR, "Initializing Polymer subsystem...");
 
 #ifdef __ANDROID__
-    LOG_F(INFO, "Polymer capabilities: NPOT=%d depth-texture=%d shadows=%d FBO=%d rectangle-texture=%d multitexture=%d occlusion-query=%d GLSL=%d.",
+    if (AndroidProbeEnabled()) LOG_F(INFO, "Polymer capabilities: NPOT=%d depth-texture=%d shadows=%d FBO=%d rectangle-texture=%d multitexture=%d occlusion-query=%d GLSL=%d.",
           glinfo.texnpot, glinfo.depthtex, glinfo.shadow, glinfo.fbos, glinfo.rect,
           glinfo.multitex, glinfo.occlusionqueries, glinfo.glsl);
 #endif
@@ -968,7 +995,7 @@ int32_t             polymer_init(void)
     androidShadowTargets = 0;
     pr_highpalookups = 0;
     pr_buckets = 0; // persistent buffer storage is unavailable in GLES2
-    LOG_F(INFO, "Polymer Android: normalized 2D palette/mirror textures, CPU portal visibility, 3D LUTs disabled.");
+    if (AndroidProbeEnabled()) LOG_F(INFO, "Polymer Android: normalized 2D palette/mirror textures, CPU portal visibility, 3D LUTs disabled.");
     if (!glinfo.texnpot || !glinfo.depthtex || !glinfo.fbos || !glinfo.multitex || !glinfo.glsl)
 #else
     if (!glinfo.texnpot ||
@@ -1030,7 +1057,7 @@ int32_t             polymer_init(void)
 
 #ifdef __ANDROID__
     polymer_initrendertargets(clamp(pr_shadowcount, 0, 2) + 1);
-    LOG_F(INFO, "Polymer Android: %d shadow maps available (enabled=%d).", androidShadowTargets, pr_shadows);
+    if (AndroidProbeEnabled()) LOG_F(INFO, "Polymer Android: %d shadow maps available (enabled=%d).", androidShadowTargets, pr_shadows);
 #else
     polymer_initrendertargets((pr_shadows ? pr_shadowcount : 0) + 1);
 #endif
@@ -1100,7 +1127,7 @@ int32_t             polymer_init(void)
     polymer_compileprogram(artProgram | (1 << PR_BIT_MIRROR_MAP));
 #endif
 
-    if (pr_verbosity >= 1) VLOG_F(LOG_PR, "Initialization complete in %d ms.", timerGetTicks()-t);
+    if (AndroidProbeEnabled() && pr_verbosity >= 1) VLOG_F(LOG_PR, "Initialization complete in %d ms.", timerGetTicks()-t);
 
     return 1;
 }
@@ -1290,6 +1317,9 @@ void                polymer_resetlights(void)
 void                polymer_loadboard(void)
 {
 #ifdef __ANDROID__
+#if defined(__ANDROID__) && DIAGNOSTICS
+    if (AndroidProbeEnabled()) androidLightTrace.newBoard();
+#endif
     androidSkyShadeSet = false;
     androidHasCeilingSky = false;
 #endif
@@ -1388,6 +1418,14 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
     pos[2] = -(float)daposx;
 
     polymer_updatelights();
+#if defined(__ANDROID__) && DIAGNOSTICS
+    if (AndroidProbeEnabled()) androidLightTrace.begin(timerGetTicks());
+    else if (androidLightTrace.havePrevious || androidLightTrace.collecting)
+    {
+        androidLightTrace.havePrevious = androidLightTrace.collecting = false;
+        for (auto &count : androidLightTrace.rejects) count = 0;
+    }
+#endif
 #ifdef __ANDROID__
     androidLightOrderDirty = true;
 #endif
@@ -1414,6 +1452,26 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
         }
         else if (!androidHasCeilingSky && (skySector.floorstat & 1))
             polymer_getsky(skySector.floorpicnum, skySector.floorpal, skySector.floorshade);
+    }
+#endif
+
+#ifdef __ANDROID__
+    // polymer_glinit resets the perspective for every drawrooms call.
+    // Apply after shadow maps, before sky, world, portals and masked geometry.
+    static int lastShear = -1;
+    if (AndroidProbeEnabled() && lastShear != !!r_yshearing)
+    {
+        lastShear = !!r_yshearing;
+        LOG_F(INFO, "Android Polymer Y-shearing=%d", lastShear);
+    }
+    if (r_yshearing)
+    {
+        GLfloat shear[16];
+        androidPolymerShear(fix16_to_float(dahoriz), tiltang * (fPI / 180.f), shear);
+        glMatrixMode(GL_PROJECTION);
+        glMultMatrixf(shear);
+        glMatrixMode(GL_MODELVIEW);
+        horizang = 0.f;
     }
 #endif
 
@@ -1832,7 +1890,7 @@ void                polymer_drawsprite(int32_t snum)
         return;
 
     int const spritenum = tspr->owner;
-    Bassert(spritenum < MAXSPRITES+MAXUNIQHUDID);
+    if ((unsigned)spritenum >= MAXSPRITES+MAXUNIQHUDID || (unsigned)tspr->sectnum >= (unsigned)numsectors) return;
 
     tileUpdatePicnum(&tspr->picnum, (unsigned)spritenum < MAXSPRITES ? spritenum+32768 : 0);
 
@@ -1855,9 +1913,9 @@ void                polymer_drawsprite(int32_t snum)
         !(spriteext[spritenum].flags & SPREXT_NOTMD) &&
         models[tile2model[pTile].modelid]->mdnum != 1)
     {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && DIAGNOSTICS
         static uint8_t reportedModels[bitmap_size(MAXTILES)];
-        if ((unsigned)tspr->picnum < MAXTILES && !bitmap_test(reportedModels, tspr->picnum))
+        if (AndroidProbeEnabled() && (unsigned)tspr->picnum < MAXTILES && !bitmap_test(reportedModels, tspr->picnum))
         {
             bitmap_set(reportedModels, tspr->picnum);
             LOG_F(INFO, "Android model dispatch: Polymer tile=%d palette=%d model=%d",
@@ -1891,7 +1949,7 @@ void                polymer_drawsprite(int32_t snum)
 
     polymer_updatesprite(snum);
 
-    Bassert(spritenum < MAXSPRITES);
+    Bassert(spritenum < MAXSPRITES+MAXUNIQHUDID);
     s = prsprites[spritenum];
 
     if (s == NULL)
@@ -1918,7 +1976,18 @@ void                polymer_drawsprite(int32_t snum)
     case CSTAT_SPRITE_ALIGNMENT_SLOPE:
         prsectors[tspr->sectnum]->floorsproffset += 0.5f;
         if (!depth || mirrors[depth-1].plane)
+#ifdef __ANDROID__
+            // Avoid a slope-dependent pull through distant ceilings. Keep a
+            // one-unit offset for decals on the sector's actual planes.
+            {
+                int const z = tspr->z;
+                bool const onPlane = z == getceilzofslope(tspr->sectnum,tspr->x,tspr->y) ||
+                                     z == getflorzofslope(tspr->sectnum,tspr->x,tspr->y);
+                glPolygonOffset(0.f, onPlane ? -1.f : 0.f);
+            }
+#else
             glPolygonOffset(-(1.f/min(2048, sepdist(globalposx-tspr->x, globalposy-tspr->y, globalposz-tspr->z)>>5)), -64);
+#endif
         break;
     }
 
@@ -1980,7 +2049,13 @@ void                polymer_drawsprite(int32_t snum)
     if ((!depth || mirrors[depth-1].plane) && !pr_ati_nodepthoffset)
         buildgl_setEnabled(GL_POLYGON_OFFSET_FILL);
 
+#ifdef NBLOOD_ANDROID_RENDER
+    bloodSpriteMaterial = &s->plane.material;
+#endif
     polymer_drawplane(&s->plane);
+#ifdef NBLOOD_ANDROID_RENDER
+    bloodSpriteMaterial = nullptr;
+#endif
 
     if ((!depth || mirrors[depth-1].plane) && !pr_ati_nodepthoffset)
         buildgl_setDisabled(GL_POLYGON_OFFSET_FILL);
@@ -2008,17 +2083,33 @@ int16_t             polymer_addlight(_prlight* light)
     int32_t         lighti;
 
     if (lightcount >= PR_MAXLIGHTS || light->priority > pr_maxlightpriority || !pr_lighting)
+    {
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (AndroidProbeEnabled()) androidLightTrace.reject(!pr_lighting ? PolymerLightTrace::Off :
+            lightcount >= PR_MAXLIGHTS ? PolymerLightTrace::Capacity : PolymerLightTrace::Priority);
+#endif
         return -1;
+    }
 
     if ((light->sector == -1) || (light->sector >= numsectors))
+    {
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (AndroidProbeEnabled()) androidLightTrace.reject(PolymerLightTrace::Sector);
+#endif
         return -1;
+    }
 
     lighti = 0;
     while ((lighti < PR_MAXLIGHTS) && (prlights[lighti].flags.active))
         lighti++;
 
     if (lighti == PR_MAXLIGHTS)
+    {
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (AndroidProbeEnabled()) androidLightTrace.reject(PolymerLightTrace::NoSlot);
+#endif
         return -1;
+    }
 #if 0
     // Spot lights disabled on ATI cards because they cause crashes with
     // Catalyst 12.8 drivers.
@@ -2103,14 +2194,20 @@ void                polymer_invalidatelights(void)
 #ifdef __ANDROID__
 void polymer_resetMenuDefaults(void)
 {
-    bool const resizeShadows = clamp(pr_shadowcount, 0, 2) != clamp(PR_DEFAULT_SHADOW_COUNT, 0, 2)
-        || clamp(pr_shadowdetail, 0, 2) != clamp(PR_DEFAULT_SHADOW_DETAIL, 0, 2);
+    polymer_applyMenuSettings(PR_DEFAULT_LIGHTING, PR_DEFAULT_MAX_LIGHT_PASSES,
+                              PR_DEFAULT_SHADOWS, PR_DEFAULT_SHADOW_COUNT, PR_DEFAULT_SHADOW_DETAIL);
+}
 
-    pr_lighting = PR_DEFAULT_LIGHTING;
-    r_pr_maxlightpasses = pr_maxlightpasses = PR_DEFAULT_MAX_LIGHT_PASSES;
-    pr_shadows = PR_DEFAULT_SHADOWS;
-    pr_shadowcount = PR_DEFAULT_SHADOW_COUNT;
-    pr_shadowdetail = PR_DEFAULT_SHADOW_DETAIL;
+void polymer_applyMenuSettings(int lighting, int passes, int shadows, int count, int detail)
+{
+    bool const resizeShadows = clamp(pr_shadowcount, 0, 2) != clamp(count, 0, 2)
+        || clamp(pr_shadowdetail, 0, 2) != clamp(detail, 0, 2);
+
+    pr_lighting = lighting;
+    r_pr_maxlightpasses = pr_maxlightpasses = passes;
+    pr_shadows = shadows;
+    pr_shadowcount = count;
+    pr_shadowdetail = detail;
 
     if (resizeShadows && prrts)
     {
@@ -2128,7 +2225,7 @@ void                polymer_texinvalidate(void)
 
     i = 0;
 
-    while (i < MAXSPRITES) {
+    while (i < MAXSPRITES+MAXUNIQHUDID) {
         polymer_invalidatesprite(i);
         i++;
     }
@@ -2238,8 +2335,11 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 {
 #ifdef __ANDROID__
     AndroidPolymerMaterialBatch materialBatch;
-#ifdef POLYMER_FRAME_PROFILE
-    uint64_t const profileStart = timerGetNanoTicks();
+#if DIAGNOSTICS
+    bool const measureView = AndroidProbeEnabled();
+#endif
+#if defined(POLYMER_FRAME_PROFILE) && DIAGNOSTICS
+    uint64_t const profileStart = measureView ? timerGetNanoTicks() : 0;
     uint64_t profilePortalDraw = 0;
 #endif
     uint64_t portalAngles[MAXSECTORS]{};
@@ -2331,8 +2431,8 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     prdidsky = false;
 #endif
 
-#ifdef __ANDROID__
-    uint64_t const passStart = timerGetNanoTicks();
+#if defined(__ANDROID__) && DIAGNOSTICS
+    uint64_t const passStart = measureView ? timerGetNanoTicks() : 0;
     uint64_t sectorUpdateTicks = 0, sectorDrawTicks = 0, wallDrawTicks = 0;
     int wallDrawCount = 0;
 #endif
@@ -2340,17 +2440,17 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     {
         sec = (usectorptr_t)&sector[sectorqueue[front]];
 
-#ifdef __ANDROID__
-        uint64_t const sectorStart = timerGetNanoTicks();
+#if defined(__ANDROID__) && DIAGNOSTICS
+        uint64_t const sectorStart = measureView ? timerGetNanoTicks() : 0;
 #endif
         polymer_pokesector(sectorqueue[front]);
-#ifdef __ANDROID__
-        uint64_t const sectorUpdated = timerGetNanoTicks();
-        sectorUpdateTicks += sectorUpdated - sectorStart;
+#if defined(__ANDROID__) && DIAGNOSTICS
+        uint64_t const sectorUpdated = measureView ? timerGetNanoTicks() : 0;
+        if (measureView) sectorUpdateTicks += sectorUpdated - sectorStart;
 #endif
         polymer_drawsector(sectorqueue[front], FALSE);
-#ifdef __ANDROID__
-        sectorDrawTicks += timerGetNanoTicks() - sectorUpdated;
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (measureView) sectorDrawTicks += timerGetNanoTicks() - sectorUpdated;
 #endif
         polymer_scansprites(sectorqueue[front], localtsprite, &localspritesortcnt);
 
@@ -2471,13 +2571,13 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         {
             if (wallFacesView(sec->wallptr + i))
             {
-#ifdef __ANDROID__
-                uint64_t const wallStart = timerGetNanoTicks();
+#if defined(__ANDROID__) && DIAGNOSTICS
+                uint64_t const wallStart = measureView ? timerGetNanoTicks() : 0;
 #endif
                 polymer_drawwall(sectorqueue[front], sec->wallptr + i);
-#ifdef __ANDROID__
-                wallDrawTicks += timerGetNanoTicks() - wallStart;
-                ++wallDrawCount;
+#if defined(__ANDROID__) && DIAGNOSTICS
+                if (measureView) wallDrawTicks += timerGetNanoTicks() - wallStart;
+                if (measureView) ++wallDrawCount;
 #endif
             }
         }
@@ -2549,17 +2649,20 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         front++;
     }
 
-#ifdef __ANDROID__
-    uint64_t const passEnd = timerGetNanoTicks();
-    uint64_t const tickRate = timerGetNanoTickRate();
-    static uint64_t lastPassLog;
-    if (depth == 0 && passEnd - passStart >= tickRate / 10 && passEnd - lastPassLog >= tickRate)
+#if defined(__ANDROID__) && DIAGNOSTICS
+    if (measureView)
     {
-        lastPassLog = passEnd;
-        auto const ms = [tickRate](uint64_t ticks) { return 1000.0 * ticks / tickRate; };
-        uint64_t const other = passEnd - passStart - sectorUpdateTicks - sectorDrawTicks - wallDrawTicks;
-        LOG_F(INFO, "Polymer slow traversal: sectors=%d walls=%d update=%.1fms sectorDraw=%.1fms wallDraw=%.1fms other=%.1fms",
-              front, wallDrawCount, ms(sectorUpdateTicks), ms(sectorDrawTicks), ms(wallDrawTicks), ms(other));
+        uint64_t const passEnd = timerGetNanoTicks();
+        uint64_t const tickRate = timerGetNanoTickRate();
+        static uint64_t lastPassLog;
+        if (depth == 0 && passEnd - passStart >= tickRate / 10 && passEnd - lastPassLog >= tickRate)
+        {
+            lastPassLog = passEnd;
+            auto const ms = [tickRate](uint64_t ticks) { return 1000.0 * ticks / tickRate; };
+            uint64_t const other = passEnd - passStart - sectorUpdateTicks - sectorDrawTicks - wallDrawTicks;
+            LOG_F(INFO, "Polymer slow traversal: sectors=%d walls=%d update=%.1fms sectorDraw=%.1fms wallDraw=%.1fms other=%.1fms",
+                  front, wallDrawCount, ms(sectorUpdateTicks), ms(sectorDrawTicks), ms(wallDrawTicks), ms(other));
+        }
     }
 #endif
     polymer_emptybuckets();
@@ -2590,14 +2693,14 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         }
     }
 
-#ifdef POLYMER_FRAME_PROFILE
-    uint64_t const profilePortalsBegin = timerGetNanoTicks();
+#if defined(POLYMER_FRAME_PROFILE) && DIAGNOSTICS
+    uint64_t const profilePortalsBegin = measureView ? timerGetNanoTicks() : 0;
 #endif
     i = mirrorcount-1;
     while (i >= 0)
     {
-#ifdef POLYMER_FRAME_PROFILE
-        uint64_t const profilePortalViewBegin = timerGetNanoTicks();
+#if defined(POLYMER_FRAME_PROFILE) && DIAGNOSTICS
+        uint64_t const profilePortalViewBegin = measureView ? timerGetNanoTicks() : 0;
 #endif
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, prrts[0].fbo);
         glPushAttrib(GL_VIEWPORT_BIT);
@@ -2654,8 +2757,8 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 
         mirrors[depth++] = mirrorlist[i];
         polymer_displayrooms(mirrorlist[i].sectnum);
-#ifdef POLYMER_FRAME_PROFILE
-        profilePortalDraw += timerGetNanoTicks() - profilePortalViewBegin;
+#if defined(POLYMER_FRAME_PROFILE) && DIAGNOSTICS
+        if (measureView) profilePortalDraw += timerGetNanoTicks() - profilePortalViewBegin;
 #endif
         depth--;
 
@@ -2679,8 +2782,8 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         i--;
     }
 
-#ifdef POLYMER_FRAME_PROFILE
-    if (depth == 0)
+#if defined(POLYMER_FRAME_PROFILE) && DIAGNOSTICS
+    if (measureView && depth == 0)
     {
         static uint64_t mainTicks, portalTicks, portalDrawTicks, surfacesTicks;
         static unsigned frames, portals;
@@ -3101,11 +3204,10 @@ static void         polymer_freeboard(void)
     }
 
     i = 0;
-    while (i < MAXSPRITES)
+    while (i < MAXSPRITES+MAXUNIQHUDID)
     {
         if (prsprites[i])
         {
-            Xfree(prsprites[i]->plane.buffer);
             if (prsprites[i]->plane.vbo) glDeleteBuffers(1, &prsprites[i]->plane.vbo);
             DO_FREE_AND_NULL(prsprites[i]);
         }
@@ -4590,13 +4692,14 @@ void                polymer_updatesprite(int32_t snum)
 
     if (tspr->owner < 0 || curpicnum < 0) return;
 
+    if ((unsigned)tspr->owner >= MAXSPRITES+MAXUNIQHUDID) return;
     s = prsprites[tspr->owner];
 
     if (s == NULL)
     {
         s = prsprites[tspr->owner] = (_prsprite *)Xcalloc(1, sizeof(_prsprite));
 
-        s->plane.buffer = (_prvert *)Xcalloc(4, sizeof(_prvert));  // XXX
+        s->plane.buffer = s->quad;
         s->plane.vertcount = 4;
         s->plane.mapvbo_vertoffset = -1;
         s->hash = 0xDEADBEEF;
@@ -4802,7 +4905,15 @@ void                polymer_updatesprite(int32_t snum)
         ang = (float)((tspr->ang + 1024) & 2047) * (360.f/2048.f);
 
 #ifdef __ANDROID__
-        spriteTransform(ang, sang, -xoff, 1.f, yoff, xsize, 1.f, ysize);
+        float inset = 1.f;
+#ifdef NBLOOD_ANDROID_RENDER
+        // Build Z grows down. The normal floor inset would bury a ceiling
+        // decal or leave a decal 16 Z units below it coplanar.
+        int const gap = tspr->z - getceilzofslope(tspr->sectnum, tspr->x, tspr->y);
+        if (!heinum && gap >= 0 && gap <= 16)
+            inset = -1.f;
+#endif
+        spriteTransform(ang, sang, -xoff, inset, yoff, xsize, 1.f, ysize);
 #else
         glTranslatef(spos[0], spos[1], spos[2]);
         glRotatef(-ang, 0.0f, 1.0f, 0.0f);
@@ -4821,7 +4932,8 @@ void                polymer_updatesprite(int32_t snum)
     glPopMatrix();
 #endif
 
-    Bmemcpy(s->plane.buffer, inbuffer, sizeof(_prvert) * 4);
+    s->plane.buffer = s->quad;
+    Bmemcpy(s->quad, inbuffer, sizeof(s->quad));
 
     if (flipu || flipv)
     {
@@ -6046,6 +6158,10 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
     programbits &= overridematerial;
 
     programbits |= (1 << PR_BIT_HEADER);
+#ifdef NBLOOD_ANDROID_RENDER
+    if (material == bloodSpriteMaterial)
+        programbits |= (1 << PR_BIT_SPRITE_MASK);
+#endif
     programbits |= (1 << PR_BIT_FOOTER);
 
     // --------- program compiling
@@ -6370,6 +6486,9 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
     // PR_BIT_POINT_LIGHT
     if (programbits & (1 << PR_BIT_POINT_LIGHT))
     {
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (androidLightTrace.collecting) androidLightTrace.bind(lights[curlight], curlight);
+#endif
         float inpos[4]={0,0,0,1}, pos[4]={0,0,0,1};
         float range[2];
         float color[4]={0,0,0,1};
@@ -6599,8 +6718,6 @@ static _prprograminfo *polymer_compileprogram(int32_t programbits)
 
     glGetProgramiv(program, GL_LINK_STATUS, &linkstatus);
 
-    glGetProgramInfoLog(program, PR_INFO_LOG_BUFFER_SIZE, NULL, infobuffer);
-
     auto &prprogram = *(_prprograminfo *)Xcalloc(1, sizeof(_prprograminfo));
 
     prprogram.handle = program;
@@ -6615,8 +6732,10 @@ static _prprograminfo *polymer_compileprogram(int32_t programbits)
         glGetProgramInfoLog(program, PR_INFO_LOG_BUFFER_SIZE, NULL, infobuffer);
         LOG_F(ERROR, "Polymer program link failed (bits %o, status %d): %s", (unsigned)programbits, linkstatus, infobuffer);
     }
-    else if (pr_verbosity >= 1)
+#if DIAGNOSTICS
+    else if (AndroidProbeEnabled() && pr_verbosity >= 1)
         LOG_F(INFO, "Polymer shader program linked (bits %o).", (unsigned)programbits);
+#endif
 #endif
 
 #ifdef DEBUGGINGAIDS
@@ -6624,7 +6743,7 @@ static _prprograminfo *polymer_compileprogram(int32_t programbits)
 #else
     if (pr_verbosity >= 2)
 #endif
-        VLOG_F(LOG_PR, "Compiling program with bits (octal) %o", (unsigned)programbits);
+        if (AndroidProbeEnabled()) VLOG_F(LOG_PR, "Compiling program with bits (octal) %o", (unsigned)programbits);
     if (!linkstatus) {
         VLOG_F(LOG_PR, "Failed to compile program with bits (octal) %o!", (unsigned)programbits);
         if (pr_verbosity >= 1)
@@ -7195,6 +7314,9 @@ static void         polymer_prepareshadows(void)
             // to force sprite drawing
             mirrors[depth++].plane = NULL;
             polymer_displayrooms(prlights[i].sector);
+#if defined(__ANDROID__) && DIAGNOSTICS
+            if (androidLightTrace.collecting) ++androidLightTrace.sample.drawn;
+#endif
             depth--;
 
             overridematerial = oldoverridematerial;

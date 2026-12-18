@@ -1,0 +1,62 @@
+--- a/source/exhumed/src/menu.cpp
++++ b/source/exhumed/src/menu.cpp
+@@ -1786,6 +1786,25 @@
+     return y / mainRowHeight;
+ }
+
++void ExhumedProcessVideoChange()
++{
++    int const mode = AndroidMenuTakeRenderer();
++    if (mode >= 0)
++    {
++        int const renderer = mode == 0 ? REND_CLASSIC : mode == 3 ? REND_POLYMER : REND_POLYMOST;
++        if (videoSetAndroidRenderer(renderer))
++        {
++            gSetup.bpp = bpp;
++            onvideomodechange(bpp > 8);
++            UpdateScreenSize();
++            CONFIG_WriteSetup(0);
++            AndroidMenuReportRenderer(mode == 2 && bpp == 16 ? 1 : mode);
++        }
++        else
++            AndroidMenuReportRenderer(-1);
++    }
++}
++
+ void ExhumedDrawDemoMenu()
+ {
+     auto const &rows = GetMainRows(false);
+@@ -1866,21 +1885,7 @@
+     while (true)
+     {
+         HandleAsync();
+-        int const mode = AndroidMenuTakeRenderer();
+-        if (mode >= 0)
+-        {
+-            int const renderer = mode == 0 ? REND_CLASSIC : mode == 3 ? REND_POLYMER : REND_POLYMOST;
+-            if (videoSetAndroidRenderer(renderer))
+-            {
+-                gSetup.bpp = bpp;
+-                onvideomodechange(bpp > 8);
+-                UpdateScreenSize();
+-                CONFIG_WriteSetup(0);
+-                AndroidMenuReportRenderer(mode == 2 && bpp == 16 ? 1 : mode);
+-            }
+-            else
+-                AndroidMenuReportRenderer(-1);
+-        }
++        ExhumedProcessVideoChange();
+         DrawPage(title, rows, count, selected, values);
+         if (MenuKey(sc_Escape))
+             return -1;
+--- a/source/exhumed/src/exhumed.cpp
++++ b/source/exhumed/src/exhumed.cpp
+@@ -1720,6 +1720,8 @@
+
+ static void GameDisplay(void)
+ {
++    extern void ExhumedProcessVideoChange();
++    ExhumedProcessVideoChange();
+     // End Section B
+
+     SetView1();

@@ -1161,39 +1161,46 @@ void G_DisplayRest(int32_t smoothratio)
         }
     }
 
-    if (pp->invdisptime > 0) G_DrawInventory(pp);
+    bool hideDemoHud = false;
+#ifdef __ANDROID__
+    hideDemoHud = ud.recstat == 2 && !g_firstDemoFile[0] && (g_player[myconnectindex].ps->gm & MODE_MENU);
+#endif
+    if (!hideDemoHud)
+    {
+        if (pp->invdisptime > 0) G_DrawInventory(pp);
 
-    if (VM_OnEvent(EVENT_DISPLAYSBAR, g_player[screenpeek].ps->i, screenpeek) == 0)
-        G_DrawStatusBar(screenpeek);
+        if (VM_OnEvent(EVENT_DISPLAYSBAR, g_player[screenpeek].ps->i, screenpeek) == 0)
+            G_DrawStatusBar(screenpeek);
 
 #ifdef SPLITSCREEN_MOD_HACKS
-    // HACK
-    if (g_fakeMultiMode==2)
-    {
-        G_DrawStatusBar(1);
-        G_PrintGameQuotes(1);
-    }
+        // HACK
+        if (g_fakeMultiMode==2)
+        {
+            G_DrawStatusBar(1);
+            G_PrintGameQuotes(1);
+        }
 #endif
 
-    G_PrintGameQuotes(screenpeek);
+        G_PrintGameQuotes(screenpeek);
 
-    if (ud.show_level_text && hud_showmapname && g_levelTextTime > 1)
-    {
-        int32_t o = g_textstat;
-
-        if (g_levelTextTime < 3)
-            o |= 1|32;
-        else if (g_levelTextTime < 5)
-            o |= 1;
-
-        if (g_mapInfo[(ud.volume_number*MAXLEVELS) + ud.level_number].name != NULL)
+        if (ud.show_level_text && hud_showmapname && g_levelTextTime > 1)
         {
-            char const * const fn = currentboardfilename[0] != 0 &&
-                ud.volume_number == 0 && ud.level_number == 7
-                    ? currentboardfilename
-                    : g_mapInfo[(ud.volume_number*MAXLEVELS) + ud.level_number].name;
+            int32_t o = g_textstat;
 
-            menutext_(160<<16, (90+16+8)<<16, -g_levelTextTime+22/*quotepulseshade*/, fn, o, TEXT_XCENTER);
+            if (g_levelTextTime < 3)
+                o |= 1|32;
+            else if (g_levelTextTime < 5)
+                o |= 1;
+
+            if (g_mapInfo[(ud.volume_number*MAXLEVELS) + ud.level_number].name != NULL)
+            {
+                char const * const fn = currentboardfilename[0] != 0 &&
+                    ud.volume_number == 0 && ud.level_number == 7
+                        ? currentboardfilename
+                        : g_mapInfo[(ud.volume_number*MAXLEVELS) + ud.level_number].name;
+
+                menutext_(160<<16, (90+16+8)<<16, -g_levelTextTime+22/*quotepulseshade*/, fn, o, TEXT_XCENTER);
+            }
         }
     }
 
@@ -1227,7 +1234,7 @@ void G_DisplayRest(int32_t smoothratio)
         }
     }
 
-    if (g_player[myconnectindex].ps->newowner == -1 && ud.overhead_on == 0 && ud.crosshair && ud.camerasprite == -1)
+    if (g_player[myconnectindex].ps->newowner == -1 && ud.overhead_on == 0 && !hideDemoHud && ud.crosshair && ud.camerasprite == -1)
     {
         ud.returnvar[0] = (160<<16) - (g_player[myconnectindex].ps->look_ang<<15);
         ud.returnvar[1] = 100<<16;
@@ -1324,14 +1331,14 @@ void G_DisplayRest(int32_t smoothratio)
     mdpause = (ud.pause_on || (ud.recstat==2 && (g_demo_paused && g_demo_goalCnt==0)) || (g_player[myconnectindex].ps->gm&MODE_MENU && numplayers < 2));
 #endif
 
-    G_PrintFPS();
+    if (!hideDemoHud) G_PrintFPS();
 #ifdef __ANDROID__
-    if (ud.showfps == 1)
+    if (!hideDemoHud && ud.showfps == 1)
         AndroidDrawHudFPS(g_frameRate);
 #endif
 
     // JBF 20040124: display level stats in screen corner
-    if (ud.overhead_on != 2 && ud.levelstats && VM_OnEvent(EVENT_DISPLAYLEVELSTATS, g_player[screenpeek].ps->i, screenpeek) == 0)
+    if (!hideDemoHud && ud.overhead_on != 2 && ud.levelstats && VM_OnEvent(EVENT_DISPLAYLEVELSTATS, g_player[screenpeek].ps->i, screenpeek) == 0)
     {
         auto const myps = g_player[myconnectindex].ps;
 

@@ -258,9 +258,12 @@ public final class LauncherActivity extends Activity {
             android.app.Dialog confirmation = showPresetDialog(confirm);
             presetAction(confirm, "×", "Delete", "Game files stay on the phone", () -> {
                 org.json.JSONObject entries = customPresets();
+                if (id.equals(getSharedPreferences("launcher_settings",MODE_PRIVATE).getString("active_custom_preset",""))
+                        && !selectBuiltInPreset(preset)) return;
                 entries.remove(id);
                 saveCustomPresets(entries);
                 confirmation.dismiss();
+                showLauncher();
                 choosePreset();
             });
             presetAction(confirm, "‹", "Cancel", "", () -> { confirmation.dismiss(); choosePreset(); });
@@ -289,7 +292,11 @@ public final class LauncherActivity extends Activity {
     private boolean selectCustomPreset(String id, org.json.JSONObject entry) {
         try {
             GamePreset base = GamePreset.fromId(entry.getString("game"));
+            if (!base.id.equals(entry.getString("game")) || !available(base))
+                throw new java.io.IOException("This game is unavailable");
             File folder = new File(entry.getString("folder"));
+            if (!folder.isAbsolute() || !folder.isDirectory())
+                throw new java.io.IOException("The saved game folder is missing");
             String batch = entry.optString("batch");
             if (!batch.isEmpty() && (!batch.equals(new File(batch).getName()) || !new File(folder, batch).isFile()))
                 throw new java.io.IOException("The saved launch script is missing");
@@ -351,8 +358,6 @@ public final class LauncherActivity extends Activity {
         if(root==null)throw new java.io.IOException("Batch launch requires a direct working folder");
         if(name.contains("/")||name.contains("\\"))throw new java.io.IOException("Invalid batch filename");
         File file=new File(root,name);
-        File[] available = listBatchScripts(root);
-        if (available != null && available.length == 0) return new String[0];
         if(!file.isFile()||file.length()>65536)throw new java.io.IOException("Selected batch is missing or too large; select its file again");
         return BatchLaunch.parse(StorageText.read(file));
     }
@@ -395,78 +400,169 @@ public final class LauncherActivity extends Activity {
     }
     private void launchPreset(RendererMode renderer) { launchPreset(renderer,false); }
 
+    private boolean switching;
+    private boolean resumed;
+    private LaunchPlan dispatched;
+    @Override protected void onResume() {
+        super.onResume();
+        resumed=true;
+        // A singleInstance task can still be alive during a PID visibility race.
+        // Only retry a handoff acknowledged by that task for our exact request.
+        if (dispatched != null) {
+            LaunchPlan plan = dispatched;
+            dispatched = null;
+            switching = false;
+            if (GameSession.consumeRetry(this, plan.request)) {
+                switching = true;
+                waitForExit(plan, GameSession.pid(this), android.os.SystemClock.elapsedRealtime()+10000);
+            }
+        }
+    }
+    @Override protected void onPause() { resumed=false; super.onPause(); }
+    private void launchError(String message) { Toast.makeText(this,message,Toast.LENGTH_LONG).show(); }
+
+    private final class LaunchPlan {
+        final String request = java.util.UUID.randomUUID().toString();
+        final GamePreset game = preset;
+        final String folder = readGameDir();
+        final File profile = game == GamePreset.NBLOOD && folder != null
+                ? new File(folder,"nblood-android") : folder!=null ? new File(folder) : presetConfigDir();
+        final String[] args;
+        final RendererMode renderer;
+        final boolean emergency;
+        final String signature;
+        LaunchPlan(RendererMode renderer,boolean emergency) throws java.io.IOException {
+            this.renderer=renderer;
+            this.emergency=emergency;
+            android.content.SharedPreferences prefs=getSharedPreferences("launcher_settings",MODE_PRIVATE);
+            String custom=prefs.getString("active_custom_preset","");
+            if (!available(game) || !game.id.equals(prefs.getString("game_preset","duke3d"))
+                    || (!custom.isEmpty() && !custom.equals(activeCustomPreset(customPresets()))))
+                throw new java.io.IOException("Preset changed or deleted. Select a game again.");
+            if ((folder != null && !new File(folder).isDirectory()) || missingStandaloneData(game,folder)!=null
+                    || (game==GamePreset.BLOODCM && (folder==null || !isBloodCmFolder(new File(folder))))
+                    || (game==GamePreset.DUKE3D && folder==null && !gameData.isFile()))
+                throw new java.io.IOException("Game data missing. Check the selected folder.");
+            if (folder!=null) DirectGameStorage.checkWritable(new File(folder));
+            if (game==GamePreset.NBLOOD && profile.exists()) DirectGameStorage.checkWritable(profile);
+            args=emergency || game==GamePreset.NBLOOD ? new String[0] : selectedBatchArguments();
+            org.json.JSONArray key=new org.json.JSONArray().put(game.id).put(custom).put(folder)
+                    .put(profile.getAbsolutePath()).put(emergency);
+            for(String arg:args) key.put(arg);
+            // Renderer is mutable within this session. A change must never hit requestStop.
+            signature=key.toString();
+        }
+        void validate() throws java.io.IOException {
+            if (renderer!=selectedRenderer() || progressImportRunning || !resumed || isFinishing() || isDestroyed()
+                    || !signature.equals(new LaunchPlan(selectedRenderer(),emergency).signature))
+                throw new java.io.IOException("Selection changed. Launch again.");
+        }
+    }
+
     private void launchPreset(RendererMode renderer, boolean emergency) {
-        if(progressImportRunning) {Toast.makeText(this,"Wait for progress import to finish",Toast.LENGTH_LONG).show();return;}
-        if (preset == GamePreset.NBLOOD && missingStandaloneData(preset, readGameDir()) != null) {
-            Toast.makeText(this, "Choose a complete Blood 1.21 data folder", Toast.LENGTH_LONG).show();
+        if (switching) return;
+        final LaunchPlan plan;
+        try { plan=new LaunchPlan(renderer,emergency); plan.validate(); }
+        catch(Exception e) { launchError(e.getMessage()); return; }
+        int pid=GameSession.pid(this);
+        GameSession.Live live=GameSession.read(this,pid);
+        boolean match=live!=null && plan.game.id.equals(live.preset) && plan.signature.equals(live.signature);
+        DiagnosticApp.stage("Launch requested: preset="+plan.game.id+" renderer="+renderer.id+" gamePid="+pid+" matchingSession="+match);
+        if (pid==0) { startFresh(plan); return; }
+        if (live==null) {
+            // The process can outlive SDL teardown. Wait for evidence of exit.
+            if (pid<0) { launchError("Cannot verify the running session."); return; }
+            switching=true;
+            awaitRegistration(plan,pid,android.os.SystemClock.elapsedRealtime()+3000);
             return;
         }
-        final String[] batchArguments;
-        try {batchArguments=emergency || preset == GamePreset.NBLOOD ? new String[0] : selectedBatchArguments();}
-        catch(Exception error) {Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();return;}
-        DiagnosticApp.stage("Launch requested: preset="+preset.id+" renderer="+renderer.id+" emergency="+emergency);
-        android.content.SharedPreferences settings = getSharedPreferences("launcher_settings", MODE_PRIVATE);
-        String signature = preset.id + ":" + renderer.id + ":" + readGameDir() + ":safe=" + emergency
-                + ":batch=" + java.util.Arrays.toString(batchArguments)
-                + ":direct=" + (DirectGameStorage.selected(this,preset)!=null);
-        android.app.ActivityManager manager = (android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
-        int runningPid = 0;
-        java.util.List<android.app.ActivityManager.RunningAppProcessInfo> processes = manager.getRunningAppProcesses();
-        if (processes != null) for (android.app.ActivityManager.RunningAppProcessInfo process : processes)
-            if ((getPackageName() + ":game").equals(process.processName)) runningPid = process.pid;
-        final int gamePid = runningPid;
-        Runnable start = () -> {
-            // A resumed process owns its config. Prepare files only when
-            // there is no existing game process.
-            if (gamePid == 0) {
-                try {
-                    File base=baseConfigDir();
-                    if(!base.isDirectory()&&!base.mkdirs())throw new java.io.IOException("Cannot create config folder");
-                    File direct=DirectGameStorage.selected(this,preset);
-                    if (direct == null && readGameDir() != null) {
-                        direct = new File(readGameDir());
-                        DirectGameStorage.checkWritable(direct);
-                        DirectGameStorage.bind(this, preset, direct);
-                    } else if (direct != null) DirectGameStorage.checkWritable(direct);
-                    if (preset == GamePreset.NBLOOD) {
-                        File profile = presetConfigDir();
-                        if (!profile.isDirectory() && !profile.mkdirs())
-                            throw new java.io.IOException("Could not create the NBlood profile");
-                        DirectGameStorage.checkWritable(profile);
-                    }
-                    if(!emergency && !writeRendererConfig(renderer))
-                        throw new java.io.IOException("Could not save renderer settings");
-                    try(FileOutputStream output=new FileOutputStream(new File(base,"android-game-preset.txt"))) {
-                        output.write(preset.id.getBytes(StandardCharsets.UTF_8));
-                    }
-                } catch(Exception error) {
-                    Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();return;
-                }
+        routeLive(plan,live);
+    }
+    private void routeLive(LaunchPlan plan, GameSession.Live live) {
+        switching=false;
+        boolean match=plan.game.id.equals(live.preset) && plan.signature.equals(live.signature);
+        if (match) {
+            if (!live.bringBack(this)) {
+                switching=true;
+                waitForExit(plan,live.pid,android.os.SystemClock.elapsedRealtime()+3000);
             }
-            settings.edit().putString("running_game_signature", signature).apply();
-            Intent intent = new Intent(this, GameActivity.class);
-            intent.putExtra("game_preset", preset.id);
-            intent.putExtra("emergency_start",emergency);
-            intent.putExtra("game_arguments",batchArguments);
-            if (preset == GamePreset.NBLOOD) {
-                intent.putExtra("nblood_data_dir", readGameDir());
-                intent.putExtra("nblood_profile_dir", presetConfigDir().getAbsolutePath());
+            else if (!plan.emergency && !plan.renderer.id.equals(live.renderer))
+                live.requestRenderer(this, plan.renderer);
+            return;
+        }
+        if (!live.current(this)) { launchError("Game session changed. Launch again."); return; }
+        switching=true;
+        live.requestStop(this);
+        waitForExit(plan,live.pid,android.os.SystemClock.elapsedRealtime()+10000);
+    }
+    private void awaitRegistration(LaunchPlan plan,int oldPid,long deadline) {
+        if (!resumed || isFinishing() || isDestroyed()) { switching=false; return; }
+        int pid=GameSession.pid(this);
+        if (pid==0) { switching=false; startFresh(plan); return; }
+        if (pid!=oldPid || android.os.SystemClock.elapsedRealtime()>=deadline) {
+            switching=false;
+            launchError("Game still starting or unavailable. Check Recents or Share Log.");
+            return;
+        }
+        GameSession.Live live=GameSession.read(this,pid);
+        if (live!=null) {
+            try { plan.validate(); }
+            catch (Exception e) { switching=false; launchError(e.getMessage()); return; }
+            routeLive(plan,live);
+            return;
+        }
+        getWindow().getDecorView().postDelayed(()->awaitRegistration(plan,oldPid,deadline),120);
+    }
+    private void waitForExit(LaunchPlan plan,int oldPid,long deadline) {
+        if (!resumed || isFinishing() || isDestroyed()) { switching=false; return; }
+        int pid=GameSession.pid(this);
+        if (pid==0) { switching=false; startFresh(plan); return; }
+        if ((pid>0 && pid!=oldPid) || android.os.SystemClock.elapsedRealtime()>=deadline) {
+            switching=false;
+            launchError("Game did not exit or session changed. Check Recents before retrying.");
+            return;
+        }
+        getWindow().getDecorView().postDelayed(()->waitForExit(plan,oldPid,deadline),120);
+    }
+    private void startFresh(LaunchPlan plan) {
+        try {
+            plan.validate();
+            if (GameSession.pid(this)!=0) throw new java.io.IOException("A game is already starting.");
+            File base=baseConfigDir();
+            if(!base.isDirectory()&&!base.mkdirs())throw new java.io.IOException("Cannot create config folder");
+            File direct=DirectGameStorage.selected(this,plan.game);
+            if (direct == null && plan.folder != null) {
+                direct = new File(plan.folder);
+                DirectGameStorage.checkWritable(direct);
+                DirectGameStorage.bind(this, plan.game, direct);
+            } else if (direct != null) DirectGameStorage.checkWritable(direct);
+            if (plan.game == GamePreset.NBLOOD) {
+                File profile = plan.profile;
+                if (!profile.isDirectory() && !profile.mkdirs())
+                    throw new java.io.IOException("Could not create the NBlood profile");
+                DirectGameStorage.checkWritable(profile);
             }
+            if(!plan.emergency && !writeRendererConfig(plan.renderer))
+                throw new java.io.IOException("Could not save renderer settings");
+            Intent intent=new Intent(this,GameActivity.class);
+            intent.putExtra("game_preset",plan.game.id);
+            intent.putExtra("session_renderer",plan.renderer.id);
+            intent.putExtra(GameSession.SIGNATURE,plan.signature);
+            intent.putExtra(GameSession.REQUEST,plan.request);
+            intent.putExtra("session_folder",plan.folder == null ? "" : plan.folder);
+            intent.putExtra("emergency_start",plan.emergency);
+            intent.putExtra("game_arguments",plan.args.clone());
+            if (plan.game==GamePreset.NBLOOD) {
+                intent.putExtra("nblood_data_dir",plan.folder);
+                intent.putExtra("nblood_profile_dir",plan.profile.getAbsolutePath());
+            }
+            if (GameSession.pid(this)!=0) throw new java.io.IOException("Game session changed.");
+            GameSession.recordRequest(this,intent);
+            dispatched=plan;
+            switching=true;
             startActivity(intent);
-        };
-        if (gamePid != 0 && !signature.equals(settings.getString("running_game_signature", ""))) {
-            AlertDialog.Builder restart = new AlertDialog.Builder(this).setTitle("Game already running")
-                    .setMessage("Return to the game, save your progress and choose Quit. Then launch the selected preset.")
-                    .setNegativeButton("Close", null);
-            android.content.ComponentName game = new android.content.ComponentName(this, GameActivity.class);
-            for (android.app.ActivityManager.AppTask task : manager.getAppTasks()) {
-                if (game.equals(task.getTaskInfo().baseIntent.getComponent())) {
-                    restart.setPositiveButton("Return to game", (dialog, which) -> task.moveToFront());
-                    break;
-                }
-            }
-            restart.show();
-        } else start.run();
+
+        } catch(Exception e) { dispatched=null; switching=false; launchError(e.getMessage()); }
     }
 
     @Override
@@ -969,15 +1065,29 @@ public final class LauncherActivity extends Activity {
                 .show();
     }
 
+    private boolean exportingLog;
     private void shareLog() {
-        String logName = preset == GamePreset.REDNECK ? "rednukem.log"
-                : preset == GamePreset.EXHUMED ? "pcexhumed.log"
-                : preset == GamePreset.NBLOOD ? "nblood.log" : "eduke32.log";
-        File configLog = new File(presetConfigDir(), logName);
-        String gamePath = readGameDir();
-        File gameLog = gamePath == null ? null : new File(gamePath, logName);
+        if (exportingLog) return;
+        exportingLog = true;
+        new Thread(() -> {
+            try {
+                DiagnosticApp.export(getApplicationContext());
+                runOnUiThread(() -> {
+                    exportingLog = false;
+                    if (!isFinishing() && !isDestroyed()) shareExportedLog();
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    exportingLog = false;
+                    if (!isFinishing() && !isDestroyed())
+                        Toast.makeText(this, "Could not read log: " + error.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }, "share-game-log").start();
+    }
+
+    private void shareExportedLog() {
         try {
-            DiagnosticApp.export(this, configLog, configLog.equals(gameLog) ? null : gameLog);
             Uri attachment = Uri.parse("content://" + getPackageName() + ".logprovider/eduke32-runtime.txt");
 
             Intent send = new Intent(Intent.ACTION_SEND);

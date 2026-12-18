@@ -262,8 +262,16 @@ static int AndroidRunEngine(int argc, char const **argv)
 static int LaunchDuke(int argc, char **argv)
 {
     setenv("EDUKE32_DEMAND_IO","1",1);
-    std::vector<char *> filtered;
-    for(int i=0;i<argc;++i) {
+    // The Activity owns this launch. Never re-read mutable launcher selections.
+    if (argc < 4 || strcmp(argv[1], "-android-session") != 0)
+        return 1;
+    const std::string preset(argv[2]), folder(argv[3]);
+    if ((preset != "duke3d" && preset != "bloodcm" && preset != "redneck" && preset != "exhumed")
+        || (!folder.empty() && folder.front() != '/'))
+        return 1;
+    SDL_Log("Android native session preset=%s direct=%d", preset.c_str(), int(!folder.empty()));
+    std::vector<char *> filtered{argv[0]};
+    for(int i=4;i<argc;++i) {
         if(i>0 && !strcmp(argv[i],"-androidsafe")) androidEmergencyStart=true;
         else if(i>0 && !strcmp(argv[i],"-androidprecache")) setenv("EDUKE32_DEMAND_IO","0",1);
         else filtered.push_back(argv[i]);
@@ -332,9 +340,6 @@ static int LaunchDuke(int argc, char **argv)
 
         // BloodCM is an EDuke32 total conversion with its CON sources supplied
         // in the selected mod folder. Keep all generated files in its profile.
-        std::ifstream presetInput((configDir + "/android-game-preset.txt").c_str());
-        std::string preset;
-        std::getline(presetInput, preset);
         std::string bloodcmWeaponModule;
         if (preset == "bloodcm")
         {
@@ -354,14 +359,8 @@ static int LaunchDuke(int argc, char **argv)
                 SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not load the BloodCM weapon variants module");
         }
 
-        char const *presetDirectMarker = preset == "bloodcm" ? "android-bloodcm-dir.txt.direct" :
-                             preset == "redneck" ? "android-redneck-dir.txt.direct" :
-                             preset == "exhumed" ? "android-exhumed-dir.txt.direct" : "android-game-dir.txt.direct";
-        std::string directMarker = configDir + "/" + presetDirectMarker;
-        std::ifstream directInput(directMarker);
-        if (directInput.is_open() && !androidEmergencyStart)
+        if (!folder.empty() && !androidEmergencyStart)
         {
-            std::string folder; std::getline(directInput,folder);
             if (folder.empty() || chdir(folder.c_str()) != 0) {
                 SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"Game folder","Cannot access the selected working folder. Check storage permission in the launcher.",nullptr);
                 return 1;
@@ -479,36 +478,14 @@ static int LaunchDuke(int argc, char **argv)
             migrationDone << "done\n";
         }
 
-        std::string marker = gameMarker;
-        std::ifstream input(marker.c_str());
-        std::string gameDir;
-        if (std::getline(input, gameDir) && !gameDir.empty())
-        {
-            unsetenv("DUKE3DGRP");
-            std::string homePrefix = std::string(home) + "/";
-            std::string relativeGameDir = gameDir;
-            if (gameDir.compare(0, homePrefix.size(), homePrefix) == 0)
-                relativeGameDir = "../../" + gameDir.substr(homePrefix.size());
-
-            if (chdir(configDir.c_str()) == 0)
-            {
-                std::vector<char const *> launchArgs;
-                launchArgs.reserve(argc + 2);
-                if (argc > 0)
-                    launchArgs.push_back(argv[0]);
-                launchArgs.push_back("-game_dir");
-                launchArgs.push_back(relativeGameDir.c_str());
-                for (int i = 1; i < argc; ++i)
-                    launchArgs.push_back(argv[i]);
-                return AndroidRunEngine((int)launchArgs.size(), launchArgs.data());
-            }
-        }
+        // An empty folder explicitly means the built-in profile. The old
+        // game marker is migration input only, never a fallback mod.
         if (chdir(configDir.c_str()) == 0)
         {
             return AndroidRunEngine(argc, const_cast<char const **>(argv));
         }
     }
-    return AndroidRunEngine(argc, const_cast<char const **>(argv));
+    return 1;
 }
 
 extern "C" int SDL_main(int argc, char **argv)

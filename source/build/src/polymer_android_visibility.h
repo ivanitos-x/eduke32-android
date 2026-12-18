@@ -41,7 +41,7 @@ public:
                         done.notify_one();
                     }
                 });
-                LOG_F(INFO, "Polymer: CPU visibility worker started");
+                if (AndroidProbeEnabled()) LOG_F(INFO, "Polymer: CPU visibility worker started");
             }
             catch (std::exception const &error)
             {
@@ -84,14 +84,25 @@ struct AndroidVisibilityState
     uint8_t visited[MAXWALLS];
     int32_t x, y;
     bool inUse = false;
+#if DIAGNOSTICS
+    bool measure = false;
     uint64_t computeTicks = 0;
-    struct Batch { AndroidVisibilityState *state; size_t begin, end; uint64_t ticks=0; };
+#endif
+    struct Batch {
+        AndroidVisibilityState *state;
+        size_t begin, end;
+#if DIAGNOSTICS
+        uint64_t ticks = 0;
+#endif
+    };
     Batch batches[2];
     static void compute(void *context)
     {
         auto &batch = *static_cast<Batch *>(context);
         auto &s = *batch.state;
-        uint64_t const start = timerGetNanoTicks();
+#if DIAGNOSTICS
+        uint64_t const start = s.measure ? timerGetNanoTicks() : 0;
+#endif
         for (size_t index=batch.begin; index<batch.end; ++index)
         {
             auto const &job=s.jobs[index];
@@ -99,7 +110,9 @@ struct AndroidVisibilityState
             int32_t const a2 = gethiq16angle_threadsafe(job.x2 - s.x, job.y2 - s.y);
             s.result[job.wall] = (((a2 + (F16(2048) - a1)) & 0x7FFFFFF) <= F16(1024));
         }
-        batch.ticks = timerGetNanoTicks() - start;
+#if DIAGNOSTICS
+        if (s.measure) batch.ticks = timerGetNanoTicks() - start;
+#endif
     }
 };
 
@@ -112,10 +125,12 @@ class AndroidVisibilityFrame
     bool background[2] = {false,false};
     unsigned batches=1;
     int mode;
+#if DIAGNOSTICS
     uint64_t start, waitTicks = 0;
     unsigned lookups = 0;
+#endif
 public:
-    explicit AndroidVisibilityFrame(bool rootView) : root(rootView && !androidVisibilityState.inUse), mode(pr_workers), start(timerGetNanoTicks())
+    explicit AndroidVisibilityFrame(bool rootView) : root(rootView && !androidVisibilityState.inUse), mode(pr_workers)
     {
         if (!root) return;
         auto &s = androidVisibilityState;
@@ -124,7 +139,11 @@ public:
         Bmemset(s.visited, 0, numwalls * sizeof(s.visited[0]));
         s.x = globalposx;
         s.y = globalposy;
-        s.computeTicks = 0;
+#if DIAGNOSTICS
+        // Immutable until both batches are joined. Worker threads never call JNI.
+        s.measure = AndroidProbeEnabled();
+        if (s.measure) { start = timerGetNanoTicks(); s.computeTicks = 0; }
+#endif
         s.jobs.clear();
         s.requested.clear();
         // The previous pass supplies candidates only. Coordinates and viewpoint
@@ -140,7 +159,7 @@ public:
         // and render threads still need CPU time; never spawn a thread per core.
         batches=(mode >= 2 && s.jobs.size() >= 1024 && std::thread::hardware_concurrency() >= 4) ? 2 : 1;
         for (unsigned i=0; i<batches; ++i) {
-            s.batches[i]={&s, s.jobs.size()*i/batches, s.jobs.size()*(i+1)/batches, 0};
+            s.batches[i]={&s, s.jobs.size()*i/batches, s.jobs.size()*(i+1)/batches};
             if (mode && s.jobs.size() >= 128)
                 background[i]=androidVisibilityWorkers[i].submit(&AndroidVisibilityState::compute, &s.batches[i]);
             // Complete serial work now, overlapping sky submission only with
@@ -151,19 +170,27 @@ public:
     void finish()
     {
         if (!root || finished) return;
-        uint64_t const before = timerGetNanoTicks();
+#if DIAGNOSTICS
+        uint64_t const before = androidVisibilityState.measure ? timerGetNanoTicks() : 0;
+#endif
         for(unsigned i=0; i<batches; ++i) {
             if(background[i]) androidVisibilityWorkers[i].wait();
-            androidVisibilityState.computeTicks += androidVisibilityState.batches[i].ticks;
+#if DIAGNOSTICS
+            if (androidVisibilityState.measure) androidVisibilityState.computeTicks += androidVisibilityState.batches[i].ticks;
+#endif
         }
-        waitTicks = timerGetNanoTicks() - before;
+#if DIAGNOSTICS
+        if (androidVisibilityState.measure) waitTicks = timerGetNanoTicks() - before;
+#endif
         finished = true;
     }
     int visible(int id)
     {
         if (!root) return wallvisible(globalposx, globalposy, id);
         auto &s = androidVisibilityState;
-        ++lookups;
+#if DIAGNOSTICS
+        if (s.measure) ++lookups;
+#endif
         if (!s.visited[id])
         {
             s.visited[id] = 1;
@@ -177,26 +204,32 @@ public:
         if (!root) return;
         finish();
         auto &s = androidVisibilityState;
+#if DIAGNOSTICS
         struct Stats { unsigned frames=0; uint64_t pass=0, compute=0, wait=0, jobs=0, walls=0, calls=0, workerFrames=0, pairFrames=0; int mode=-1; };
         static Stats stats;
-        if (stats.mode != mode) { stats = {}; stats.mode = mode; }
-        ++stats.frames;
-        stats.pass += timerGetNanoTicks() - start;
-        stats.compute += s.computeTicks;
-        stats.wait += waitTicks;
-        stats.jobs += s.jobs.size();
-        stats.walls += s.requested.size();
-        stats.calls += lookups;
-        stats.workerFrames += background[0];
-        stats.pairFrames += background[1];
-        if (stats.frames == 300)
+        if (!s.measure) stats = {};
+        else if (stats.mode != mode) { stats = {}; stats.mode = mode; }
+        if (s.measure)
         {
-            double const us = 1000000.0 / double(timerGetNanoTickRate()) / stats.frames;
-            LOG_F(INFO, "Polymer CPU visibility: mode=%d worker=%u/300 pair=%u/300 pass=%.1fus batch=%.1fus wait=%.1fus jobs=%.1f walls=%.1f calls=%.1f",
-                  mode, stats.workerFrames, stats.pairFrames, stats.pass*us, stats.compute*us, stats.wait*us,
-                  double(stats.jobs)/stats.frames, double(stats.walls)/stats.frames, double(stats.calls)/stats.frames);
-            stats = {}; stats.mode = mode;
+            ++stats.frames;
+            stats.pass += timerGetNanoTicks() - start;
+            stats.compute += s.computeTicks;
+            stats.wait += waitTicks;
+            stats.jobs += s.jobs.size();
+            stats.walls += s.requested.size();
+            stats.calls += lookups;
+            stats.workerFrames += background[0];
+            stats.pairFrames += background[1];
+            if (stats.frames == 300)
+            {
+                double const us = 1000000.0 / double(timerGetNanoTickRate()) / stats.frames;
+                LOG_F(INFO, "Polymer CPU visibility: mode=%d worker=%u/300 pair=%u/300 pass=%.1fus batch=%.1fus wait=%.1fus jobs=%.1f walls=%.1f calls=%.1f",
+                      mode, stats.workerFrames, stats.pairFrames, stats.pass*us, stats.compute*us, stats.wait*us,
+                      double(stats.jobs)/stats.frames, double(stats.walls)/stats.frames, double(stats.calls)/stats.frames);
+                stats = {}; stats.mode = mode;
+            }
         }
+#endif
         s.previous.swap(s.requested);
         s.inUse = false;
     }

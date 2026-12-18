@@ -8,9 +8,10 @@
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
     <application android:name="com.codex.eduke32.DiagnosticApp" android:allowBackup="false" android:requestLegacyExternalStorage="true" android:enableOnBackInvokedCallback="true" android:icon="@mipmap/eduke32_icon" android:label="@string/eduke_name"
         android:theme="@style/AppTheme" android:hardwareAccelerated="true">
-        <activity android:name="com.codex.eduke32.LauncherActivity" android:exported="true">
+        <activity android:name="com.codex.eduke32.LauncherActivity" android:launchMode="singleTop" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

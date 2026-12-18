@@ -1,0 +1,178 @@
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+
+#include "SDL.h"
+#include "config.h"
+#include "control.h"
+
+namespace {
+std::atomic<uint64_t> held{0}, tapped{0};
+std::atomic<float> sideAxis{0}, forwardAxis{0};
+std::atomic<float> yawStick{0}, pitchStick{0};
+std::atomic<int> yawDelta{0}, pitchDelta{0}, touchMode{1};
+std::atomic<bool> paused{false}, quitRequested{false};
+std::atomic<int> menuTap{-1}, menuHover{-1};
+constexpr float touchLookGain = 2.f;
+
+int SDLCALL WatchMenuTap(void *, SDL_Event *event)
+{
+    if (touchMode.load() == 3 && (event->type == SDL_FINGERUP ||
+        event->type == SDL_FINGERDOWN || event->type == SDL_FINGERMOTION))
+    {
+        auto const &finger = event->tfinger;
+        int const position = finger.x >= 0.f && finger.x <= 1.f &&
+            finger.y >= 0.f && finger.y <= 1.f
+            ? int(finger.x * 320.f) | (int(finger.y * 200.f) << 10) : -1;
+        if (event->type == SDL_FINGERUP)
+        {
+            menuTap.store(position);
+            menuHover.store(-1);
+        }
+        else
+            menuHover.store(position);
+    }
+    return 0;
+}
+
+int TranslateDukeAction(int action)
+{
+    switch (action)
+    {
+    case 0: return gamefunc_Move_Forward;
+    case 1: return gamefunc_Move_Backward;
+    case 5: return gamefunc_Fire;
+    case 6: return gamefunc_Open;
+    case 7: return gamefunc_Run;
+    case 9: return gamefunc_Jump;
+    case 10: return gamefunc_Crouch;
+    case 15: return gamefunc_Strafe_Left;
+    case 16: return gamefunc_Strafe_Right;
+    case 29: return gamefunc_Inventory;
+    case 30: return gamefunc_Inventory_Left;
+    case 31: return gamefunc_Inventory_Right;
+    case 38: return gamefunc_Map;
+    case 50: return gamefunc_Next_Weapon;
+    case 51: return gamefunc_Previous_Weapon;
+    default: return -1;
+    }
+}
+}
+
+extern "C" int32_t g_bloodCMCompat = 0;
+
+extern "C" int AndroidKeyEvent(int down, int key, int)
+{
+    SDL_Event event{};
+    event.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+    event.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+    event.key.keysym.scancode = static_cast<SDL_Scancode>(key);
+    event.key.keysym.sym = SDL_GetKeyFromScancode(event.key.keysym.scancode);
+    return SDL_PushEvent(&event);
+}
+
+extern "C" void AndroidAction(int down, int action)
+{
+    constexpr SDL_Scancode keys[] = { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT,
+        SDL_SCANCODE_RIGHT, SDL_SCANCODE_RETURN, SDL_SCANCODE_ESCAPE };
+    if (action >= 0x200 && action < 0x206)
+    {
+        AndroidKeyEvent(down, keys[action - 0x200], 0);
+        return;
+    }
+    int const mapped = TranslateDukeAction(action);
+    if (mapped < 0) return;
+    uint64_t const bit = uint64_t{1} << mapped;
+    if (down)
+    {
+        held.fetch_or(bit);
+        tapped.fetch_or(bit);
+    }
+    else held.fetch_and(~bit);
+}
+
+extern "C" void AndroidMove(float side, float forward)
+{
+    if (!std::isfinite(side) || !std::isfinite(forward)) return;
+    sideAxis.store(side);
+    forwardAxis.store(forward);
+}
+extern "C" void AndroidLook(float yaw, float pitch)
+{
+    if (!std::isfinite(yaw) || !std::isfinite(pitch)) return;
+    yawDelta.fetch_add(lrintf(-yaw * 3200.f * touchLookGain));
+    pitchDelta.fetch_add(lrintf(pitch * 3200.f * touchLookGain));
+}
+extern "C" void AndroidLookJoystick(float yaw, float pitch)
+{
+    if (!std::isfinite(yaw) || !std::isfinite(pitch)) return;
+    yawStick.store(yaw);
+    pitchStick.store(pitch);
+}
+extern "C" void AndroidResetButtons()
+{
+    held.store(0);
+    tapped.store(0);
+    AndroidMove(0, 0);
+    AndroidLookJoystick(0, 0);
+    yawDelta.store(0);
+    pitchDelta.store(0);
+}
+
+extern "C" int AndroidPublishedTouchMode() { return touchMode.load(); }
+int ExhumedBeginInterstitial()
+{
+    AndroidResetButtons();
+    return touchMode.exchange(1);
+}
+
+void ExhumedEndInterstitial(int mode)
+{
+    AndroidResetButtons();
+    touchMode.store(mode);
+}
+
+void ExhumedSetTouchMenu(bool menu)
+{
+    AndroidResetButtons();
+    menuTap.store(-1);
+    menuHover.store(-1);
+    touchMode.store(menu ? 3 : 5);
+    if (menu) SDL_AddEventWatch(WatchMenuTap, nullptr);
+    else SDL_DelEventWatch(WatchMenuTap, nullptr);
+}
+int ExhumedReadMenuTap() { return menuTap.exchange(-1); }
+int ExhumedReadMenuHover() { return menuHover.load(); }
+extern "C" void AndroidPublishTouchMode() {}
+extern "C" void AndroidPauseGame(int value)
+{
+    paused.store(value != 0);
+    AndroidResetButtons();
+}
+extern "C" void G_Shutdown() { quitRequested.store(true); }
+bool ExhumedQuitRequested() { return quitRequested.load(); }
+void AndroidSetConsoleShown(int shown) { touchMode.store(shown ? 7 : 5); }
+extern "C" void AndroidMapZoom(float) {}
+extern "C" void AndroidMapPan(float, float) {}
+extern "C" void AndroidMapRotate(float) {}
+
+void CONTROL_Android_ClearButton(int button)
+{
+    if (unsigned(button) >= 64u) return;
+    uint64_t const mask = ~(uint64_t{1} << button);
+    held.fetch_and(mask);
+    tapped.fetch_and(mask);
+}
+void CONTROL_Android_PollDevices(ControlInfo *info)
+{
+    if (paused.load() || touchMode.load() != 5)
+    {
+        CONTROL_ButtonState = 0;
+        return;
+    }
+    info->dx += lrintf(sideAxis.load() * 32767.f);
+    info->dz -= lrintf(forwardAxis.load() * 32767.f);
+    info->dyaw += yawDelta.exchange(0) - lrintf(yawStick.load() * 5000.f * touchLookGain);
+    info->dpitch += pitchDelta.exchange(0) + lrintf(pitchStick.load() * 8000.f * touchLookGain);
+    CONTROL_ButtonState = held.load() | tapped.exchange(0);
+}

@@ -1,3 +1,4 @@
+#include "android_probe.h"
 //------------------------------------- MD2/MD3 LIBRARY BEGINS -------------------------------------
 
 #ifdef USE_OPENGL
@@ -695,7 +696,8 @@ int32_t mdloadskin(md2model_t *m, int32_t number, int32_t pal, int32_t surf)
     int32_t picfillen = kfilelength(filh);
     kclose(filh);	// FIXME: shouldn't have to do this. bug in cache1d.c
 
-    int32_t startticks = timerGetTicks();
+    bool const measureTile = AndroidProbeEnabled();
+    int32_t const startticks = measureTile ? timerGetTicks() : 0;
     extern int gloadtile_willprint;
 
     char hasalpha;
@@ -818,7 +820,7 @@ int32_t mdloadskin(md2model_t *m, int32_t number, int32_t pal, int32_t surf)
 ///            OSD_Printf("Caching \"%s\"\n",fn);
             texcache_writetex_fromdriver(texcacheid, &cachead);
 
-            if (gloadtile_willprint)
+            if (measureTile && gloadtile_willprint)
             {
                 int32_t etime = timerGetTicks()-startticks;
                 if (etime>=MIN_CACHETIME_PRINT)
@@ -826,11 +828,11 @@ int32_t mdloadskin(md2model_t *m, int32_t number, int32_t pal, int32_t surf)
                 gloadtile_willprint = 0;
             }
             else
-                OSD_Printf("Cached skin \"%s\"\n", fn);
+                if (measureTile) OSD_Printf("Cached skin \"%s\"\n", fn);
         }
 #endif
 
-    if (gloadtile_willprint)
+    if (measureTile && gloadtile_willprint)
     {
         int32_t etime = timerGetTicks()-startticks;
         if (etime>=MIN_CACHETIME_PRINT)
@@ -1994,7 +1996,8 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
 #else
     bool const useMappedBuffers = r_vertexarrays;
 #endif
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && DIAGNOSTICS
+    bool const measureSurfaces = AndroidProbeEnabled();
     int submittedSurfaces = 0;
 #endif
 
@@ -2507,8 +2510,8 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
         polymost_useDetailMapping(false);
         polymost_useGlowMapping(false);
 #endif
-#ifdef __ANDROID__
-        ++submittedSurfaces;
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (measureSurfaces) ++submittedSurfaces;
 #endif
     }
     //------------
@@ -2528,9 +2531,9 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
     polymost_resetVertexPointers();
 
     globalnoeffect=0;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && DIAGNOSTICS
     static uint8_t reportedSurfaces[bitmap_size(MAXTILES)];
-    if ((unsigned)tspr->picnum < MAXTILES && !bitmap_test(reportedSurfaces, tspr->picnum))
+    if (measureSurfaces && (unsigned)tspr->picnum < MAXTILES && !bitmap_test(reportedSurfaces, tspr->picnum))
     {
         bitmap_set(reportedSurfaces, tspr->picnum);
         LOG_F(INFO, "Android MD3 surfaces: tile=%d submitted=%d total=%d frame=%d next=%d",
@@ -2700,9 +2703,9 @@ int32_t polymost_mddraw(tspriteptr_t tspr)
     else if (vm->mdnum == 3)
     {
         int const drawn = polymost_md3draw((md3model_t *)vm, tspr);
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && DIAGNOSTICS
         static uint8_t reported[bitmap_size(MAXTILES)];
-        if ((unsigned)tspr->picnum < MAXTILES && !bitmap_test(reported, tspr->picnum))
+        if (AndroidProbeEnabled() && (unsigned)tspr->picnum < MAXTILES && !bitmap_test(reported, tspr->picnum))
         {
             bitmap_set(reported, tspr->picnum);
             LOG_F(INFO, "Android MD3 draw: Polymost tile=%d palette=%d result=%d",

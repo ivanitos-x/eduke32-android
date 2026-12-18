@@ -1,3 +1,4 @@
+#include "android_probe.h"
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2016 EDuke32 developers and contributors
@@ -104,9 +105,12 @@ void G_InitText()
 void G_PrecacheMenuFonts(void)
 {
     if (videoGetRenderMode() != REND_POLYMER) return;
-    uint32_t const start = timerGetTicks();
-    MenuFont_t const *fonts[] = { &MF_Redfont, &MF_Bluefont, &MF_Minifont };
+#if DIAGNOSTICS
+    bool const measure = AndroidProbeEnabled();
+    uint32_t const start = measure ? timerGetTicks() : 0;
     int count = 0;
+#endif
+    MenuFont_t const *fonts[] = { &MF_Redfont, &MF_Bluefont, &MF_Minifont };
     for (auto const font : fonts)
     {
         TileFontPtr_t const tilefont = tilefontFind(font->tilenum);
@@ -123,11 +127,15 @@ void G_PrecacheMenuFonts(void)
                     duplicate |= palettes[previous] == palettes[p];
                 if (duplicate) continue;
                 polymer_precacheuitile(tile, palettes[p]);
-                ++count;
+#if DIAGNOSTICS
+                if (measure) ++count;
+#endif
             }
         }
     }
-    LOG_F(INFO, "Android menu font precache: %d tile/palette requests in %u ms", count, timerGetTicks()-start);
+#if DIAGNOSTICS
+    if (measure) LOG_F(INFO, "Android menu font precache: %d tile/palette requests in %u ms", count, timerGetTicks()-start);
+#endif
 }
 #endif
 
@@ -489,6 +497,12 @@ static FORCE_INLINE int32_t text_ypos(void)
 // both are passed on to gametext
 void G_PrintGameQuotes(int32_t snum)
 {
+#ifdef __ANDROID__
+    // Demo playback also prints quotes after G_DisplayRest and the menu.
+    extern char g_firstDemoFile[];
+    if (ud.recstat == 2 && !g_firstDemoFile[0] && (g_player[myconnectindex].ps->gm & MODE_MENU))
+        return;
+#endif
     auto const ps = g_player[snum].ps;
     const int32_t reserved_quote = (ps->ftq >= QUOTE_RESERVED && ps->ftq <= QUOTE_RESERVED3);
     // NOTE: QUOTE_RESERVED4 is not included.

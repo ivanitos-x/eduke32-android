@@ -1,0 +1,65 @@
+--- a/source/exhumed/src/menu.cpp
++++ b/source/exhumed/src/menu.cpp
+@@ -1,3 +1,4 @@
++#include "android_runtime_options.h"
+ #include "android_menu_video_settings.h"
+ #include "osdcmds.h"
+ extern "C" void AndroidShowKeyboard(int);
+@@ -2028,23 +2029,25 @@
+         char music[32], effects[32];
+         Bsnprintf(music, sizeof(music), "MUSIC VOLUME  %d", MusicVolume * 100 / 255);
+         Bsnprintf(effects, sizeof(effects), "SOUND VOLUME  %d", FXVolume * 100 / 255);
+-        char const *const rows[] = { music, effects, "BACK" };
++        char const *const rows[] = { music, effects, AndroidMusicMp3Enabled() ? "ENABLE MP3  ON" : "ENABLE MP3  OFF", "BACK" };
+         DrawPage("SOUND SETUP", rows, ARRAY_SIZE(rows), selected);
+         if (MenuKey(sc_Escape))
+             return;
+         if (MenuKey(sc_UpArrow))
+-            selected = (selected + 2) % 3;
++            selected = (selected + 3) % 4;
+         if (MenuKey(sc_DownArrow))
+-            selected = (selected + 1) % 3;
++            selected = (selected + 1) % 4;
+         int x;
+         int const tap = PageTap(x, ARRAY_SIZE(rows));
+         int direction = int(MenuKey(sc_RightArrow)) - int(MenuKey(sc_LeftArrow));
+-        if (tap >= 0 && tap < 3)
++        if (tap >= 0 && tap < 4)
+         {
+             selected = tap;
+             direction = x >= 160 ? 1 : -1;
+         }
+-        if (selected == 2 && (tap == 2 || MenuKey(sc_Return)))
++        if (selected == 2 && (direction || MenuKey(sc_Return)))
++            AndroidApplyMusicMp3(!AndroidMusicMp3Enabled());
++        if (selected == 3 && (tap == 3 || MenuKey(sc_Return)))
+             return;
+         if (direction && selected == 0)
+         {
+@@ -2275,9 +2278,24 @@
+         {
+             case AndroidMenuItem::GameSetup:
+             {
+-                char const *const rows[] = { gShowCrosshair ? "CROSSHAIR  ON" : "CROSSHAIR  OFF", "BACK" };
+-                if (ChoosePage("GAME SETUP", rows, ARRAY_SIZE(rows)) == 0)
++                bool const active = AndroidInteractiveEnabled();
++                char const *rows[5] = { gShowCrosshair ? "CROSSHAIR  ON" : "CROSSHAIR  OFF",
++                    active ? "INTERACTIVE OBJECTS  ON" : "INTERACTIVE OBJECTS  OFF" };
++                int n = 2;
++                if (active) rows[n++] = AndroidShowUseEnabled() ? "  SHOW USE BUTTON  ON" : "  SHOW USE BUTTON  OFF";
++#if DIAGNOSTICS
++                int const debugRow = n;
++                rows[n++] = AndroidDiagnosticsEnabled() ? "DIAGNOSTICS  ON" : "DIAGNOSTICS  OFF";
++#endif
++                rows[n++] = "BACK";
++                int const choice = ChoosePage("GAME SETUP", rows, n);
++                if (choice == 0)
+                     gShowCrosshair = !gShowCrosshair;
++                else if (choice == 1) AndroidSetInteractive(!active);
++                else if (active && choice == 2) AndroidSetShowUse(!AndroidShowUseEnabled());
++#if DIAGNOSTICS
++                else if (choice == debugRow) AndroidSetDiagnostics(!AndroidDiagnosticsEnabled());
++#endif
+                 break;
+             }
+             case AndroidMenuItem::Display:

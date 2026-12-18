@@ -251,7 +251,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          if (MenuKey(sc_Home))
              selected = 0;
          if (MenuKey(sc_End))
-@@ -1983,30 +2053,235 @@ void RunSoundPage()
+@@ -1983,30 +2053,244 @@ void RunSoundPage()
      }
  }
  
@@ -328,13 +328,15 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +        int const aniso = AndroidVideoAnisotropyIndex(anisoCount);
 +        Bsnprintf(anisoLabel, sizeof(anisoLabel), "%s", AndroidMenuAnisotropyName(aniso));
 +        bool const classic = videoGetRenderMode() == REND_CLASSIC;
-+        AndroidMenuItem visible[7];
-+        char const *labels[8];
-+        char const *values[8];
++        AndroidMenuItem visible[8];
++        char const *labels[9];
++        char const *values[9];
 +        int rows = 0;
 +        for (int i = 0; i < count; ++i)
 +        {
 +            if (items[i] == AndroidMenuItem::PolymerSetup && videoGetRenderMode() != REND_POLYMER)
++                continue;
++            if (items[i] == AndroidMenuItem::YShearing && videoGetRenderMode() != REND_POLYMOST)
 +                continue;
 +            visible[rows] = items[i];
 +            values[rows] = nullptr;
@@ -356,6 +358,10 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +                case AndroidMenuItem::FrameLimit:
 +                    labels[rows] = "FPS LIMIT";
 +                    values[rows] = fpsLabel;
++                    break;
++                case AndroidMenuItem::YShearing:
++                    labels[rows] = "Y-SHEARING";
++                    values[rows] = r_yshearing ? "ON" : "OFF";
 +                    break;
 +                case AndroidMenuItem::FPSCounter:
 +                    labels[rows] = "FPS COUNTER";
@@ -409,6 +415,9 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +                CONFIG_WriteSetup(0);
 +                break;
 +            }
++            case AndroidMenuItem::YShearing:
++                if (videoGetRenderMode() == REND_POLYMOST) r_yshearing = !r_yshearing;
++                break;
 +            case AndroidMenuItem::FPSCounter:
 +                r_showfps = !r_showfps;
 +                CONFIG_WriteSetup(0);

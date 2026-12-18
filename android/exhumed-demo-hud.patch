@@ -1,0 +1,11 @@
+--- a/source/exhumed/src/exhumed.cpp
++++ b/source/exhumed/src/exhumed.cpp
+@@ -1743,7 +1743,7 @@
+         ExhumedDrawDemoMenu();
+     }
+
+-    G_PrintFPS();
++    if (!bInDemo) G_PrintFPS();
+
+     videoNextPage();
+ }

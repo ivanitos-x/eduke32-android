@@ -1,3 +1,4 @@
+#include "android_probe.h"
 // "Build Engine & Tools" Copyright (c) 1993-1997 Ken Silverman
 // Ken Silverman's official web site: "http://www.advsys.net/ken"
 // See the included license file "BUILDLIC.TXT" for license info.
@@ -10996,7 +10997,16 @@ static int32_t engineFinishLoadBoard(const vec3_t* dapos, int16_t* dacursectnum,
         if (videoGetRenderMode() == REND_POLYMER)
         {
             if ((myflags&4)==0)
+            {
+#if defined(__ANDROID__) && DIAGNOSTICS
+                bool const measureBoard = AndroidProbeEnabled();
+                auto const boardStart = measureBoard ? timerGetNanoTicks() : 0;
+#endif
                 polymer_loadboard();
+#if defined(__ANDROID__) && DIAGNOSTICS
+                if (measureBoard) LOG_F(INFO, "Android Polymer board build ms=%lld", (long long)((timerGetNanoTicks()-boardStart)*1000/timerGetNanoTickRate()));
+#endif
+            }
         }
 # endif
 #endif
@@ -11902,9 +11912,10 @@ static void ProcessOpenGLVoxels(void)
 
     g_haveVoxels = 2;
 
-    LOG_F(INFO, "Generating 3D meshes from voxel model data. This may take a while...");
+    if (AndroidProbeEnabled()) LOG_F(INFO, "Generating 3D meshes from voxel model data. This may take a while...");
     videoNextPage();
-    double time = timerGetFractionalTicks();
+    bool const measureVoxels = AndroidProbeEnabled();
+    double time = measureVoxels ? timerGetFractionalTicks() : 0;
     int cnt = 0;
     for (bssize_t i=0; i<MAXVOXELS; i++)
     {
@@ -11922,10 +11933,10 @@ static void ProcessOpenGLVoxels(void)
             voxvboalloc(voxmodels[i]);
 # endif
             DO_FREE_AND_NULL(voxfilenames[i]);
-            cnt++;
+            if (measureVoxels) cnt++;
         }
     }
-    LOG_F(INFO, "Generated 3D meshes for %d voxels in %.2f ms.", cnt, timerGetFractionalTicks() - time);
+    if (measureVoxels) LOG_F(INFO, "Generated 3D meshes for %d voxels in %.2f ms.", cnt, timerGetFractionalTicks() - time);
 }
 
 static void PolymostFreeVBOs(void)
@@ -11962,6 +11973,20 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
     daupscaledxdim = max(640, daupscaledxdim);
     daupscaledydim = max(400, daupscaledydim);
 
+#if defined(__ANDROID__) && defined(USE_OPENGL) && defined(RENDERTYPESDL)
+    // Only reuse an SDL-resolved mode on the same live EGL generation.
+    extern bool androidSameGLMode(int, int, int, int, bool);
+    if (dabpp > 8 && in3dmode() && !videomodereset && davidoption == fullscreen &&
+        r_displayindex == g_displayindex && bpp == dabpp && upscalefactor == daupscalefactor &&
+        rendmode == glrendmode && androidSameGLMode(daupscaledxdim, daupscaledydim, dabpp, davidoption, false))
+    {
+#if DIAGNOSTICS
+        if (AndroidProbeEnabled()) LOG_F(INFO, "Android reused GL mode requested=%dx%d effective=%dx%d renderer=%d bpp=%d", daupscaledxdim,daupscaledydim,xres,yres,int(rendmode),bpp);
+#endif
+        return 0;
+    }
+    if (dabpp <= 8)
+#endif
     if (in3dmode() && videomodereset == 0 && (davidoption == fullscreen) && (r_displayindex == g_displayindex)
         && (xres == daupscaledxdim) && (yres == daupscaledydim) && (bpp == dabpp) && (upscalefactor == daupscalefactor))
         return 0;
@@ -11977,14 +12002,31 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
 #ifdef USE_OPENGL
     PolymostFreeVBOs();
 #endif
+#if defined(__ANDROID__) && DIAGNOSTICS
+    bool const measureMode = AndroidProbeEnabled();
+    auto lastModeTick = measureMode ? timerGetNanoTicks() : 0;
+    auto traceMode = [&](const char *phase) {
+        if (!measureMode) return;
+        auto const now = timerGetNanoTicks();
+        LOG_F(INFO, "Android mode stage=%s ms=%lld renderer=%d bpp=%d", phase,
+              (long long)((now-lastModeTick)*1000/timerGetNanoTickRate()), int(videoGetRenderMode()), bpp);
+        lastModeTick = now;
+    };
+#endif
     if (videoSetMode(daupscaledxdim,daupscaledydim,dabpp,davidoption) < 0) return -1;
+#if defined(__ANDROID__) && DIAGNOSTICS
+    traceMode("sdl_mode");
+#endif
 
 #if defined(__ANDROID__) && defined(USE_OPENGL)
     // SDL can resolve a requested mode (e.g. 1280x720) to the native Android
     // surface. GL draws directly into that surface; it has no software scaler.
     if (dabpp > 8)
     {
-        LOG_F(INFO, "Android GL game mode: requested %dx%d, using surface %dx%d.",
+#ifdef RENDERTYPESDL
+        androidSameGLMode(daupscaledxdim, daupscaledydim, dabpp, davidoption, true);
+#endif
+        if (AndroidProbeEnabled()) LOG_F(INFO, "Android GL game mode: requested %dx%d, using surface %dx%d.",
               daupscaledxdim, daupscaledydim, xres, yres);
         daupscaledxdim = xres;
         daupscaledydim = yres;
@@ -12024,7 +12066,7 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
         int32_t const bufferHeight = max(400, int32_t(double(bufferWidth)*yres/xres + .5));
         daupscaledxdim = bufferWidth*scalefactor;
         daupscaledydim = bufferHeight*scalefactor;
-        LOG_F(INFO, "Android Classic square pixels: requested budget %.0f, surface %dx%d, buffer %dx%d (detail %d)",
+        if (AndroidProbeEnabled()) LOG_F(INFO, "Android Classic square pixels: requested budget %.0f, surface %dx%d, buffer %dx%d (detail %d)",
               pixels, xres, yres, bufferWidth, bufferHeight, scalefactor);
     }
 #endif
@@ -12060,10 +12102,18 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
 #ifdef USE_OPENGL
     if (videoGetRenderMode() >= REND_POLYMOST)
     {
+#if defined(__ANDROID__) && DIAGNOSTICS
+        traceMode("view_palette");
+#endif
         polymost_glreset();
         polymost_glinit();
-
+#if defined(__ANDROID__) && DIAGNOSTICS
+        traceMode("gl_reset_init");
+#endif
         ProcessOpenGLVoxels();
+#if defined(__ANDROID__) && DIAGNOSTICS
+        traceMode("voxel_processing");
+#endif
     }
 # ifdef POLYMER
     if (videoGetRenderMode() == REND_POLYMER && !polymer_init())
@@ -12084,6 +12134,9 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
     }
 #endif
 
+#if defined(__ANDROID__) && DIAGNOSTICS
+    if (videoGetRenderMode() == REND_POLYMER) traceMode("polymer_init");
+#endif
     qsetmode = 200;
     return 0;
 }
@@ -13798,7 +13851,7 @@ void videoSetCorrectedAspect()
                     int32_t const pixratio = divscale16(xd * y, yd * x);
                     yx = divscale16(yx, pixratio);
                     static int32_t lastBufferX, lastBufferY, lastOutputX, lastOutputY;
-                    if (lastBufferX != xd || lastBufferY != yd || lastOutputX != x || lastOutputY != y)
+                    if (AndroidProbeEnabled() && (lastBufferX != xd || lastBufferY != yd || lastOutputX != x || lastOutputY != y))
                     {
                         LOG_F(INFO, "Android classic aspect: buffer %dx%d, output %dx%d; projection corrected", xd, yd, x, y);
                         lastBufferX = xd; lastBufferY = yd;

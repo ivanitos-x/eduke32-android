@@ -1,0 +1,22 @@
+--- a/source/rr/src/premap.cpp
++++ b/source/rr/src/premap.cpp
+@@ -2570,7 +2570,9 @@
+         FX_StopAllSounds();
+         S_ClearSoundLocks();
+         FX_SetReverb(0);
++        rrLoad.mark("video_mode_begin");
+         videoSetGameMode(ud.setup.fullscreen, ud.setup.xdim, ud.setup.ydim, ud.setup.bpp, upscalefactor);
++        rrLoad.mark("video_mode_end");
+     }
+ 
+     if (Menu_HaveUserMap())
+@@ -2703,7 +2703,9 @@
+ 
+     //clearbufbyte(Actor,sizeof(Actor),0l); // JBF 20040531: yes? no?
+ 
++    rrLoad.mark("prelevel_begin");
+     prelevel(gameMode);
++    rrLoad.mark("prelevel_end");
+ 
+     G_InitRRRASkies();
+ 

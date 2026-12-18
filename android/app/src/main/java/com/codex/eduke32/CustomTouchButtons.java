@@ -65,7 +65,7 @@ final class CustomTouchButtons {
         String binding;
         float x = .5f, y = .5f, size = 1f;
         Button(int action) { this.action = action; }
-        String label() { return binding == null ? LABELS[action] : binding.replace('_', ' '); }
+        String label() { return binding == null ? (action>=0 && action<LABELS.length ? LABELS[action] : "Unknown") : binding.replace('_', ' '); }
         int resolve(String[] functions) {
             if (binding == null) return action;
             if (functions != null) {
@@ -111,10 +111,11 @@ final class CustomTouchButtons {
         try {
             JSONArray data = new JSONArray(new String(file(context).readFully(), StandardCharsets.UTF_8));
             for (int i = 0; i < data.length() && result.size() < LIMIT; i++) {
-                JSONObject item = data.getJSONObject(i);
+                JSONObject item = data.optJSONObject(i);
+                if(item==null) continue;
                 int action = item.optInt("action", -1);
                 String binding = item.optString("binding", "");
-                if (binding.isEmpty() && (action < 0 || action >= LABELS.length)) continue;
+                if (action < 0 || action >= LABELS.length) { if(binding.isEmpty()) continue; action=0; }
                 Button button = new Button(action);
                 button.binding = binding.isEmpty() ? null : binding;
                 button.x = clamp(item.optDouble("x", .5), 0f, 1f, .5f);

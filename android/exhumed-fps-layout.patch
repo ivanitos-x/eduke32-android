@@ -1,0 +1,30 @@
+--- a/source/exhumed/src/exhumed.cpp
++++ b/source/exhumed/src/exhumed.cpp
+@@ -1628,18 +1628,23 @@
+ #define FPS_COLOR(x) ((x) ? COLOR_RED : COLOR_WHITE)
+
+ #ifdef __ANDROID__
++#include "android_menu_runtime.h"
+ static void DrawAndroidHudFPS(int fps)
+ {
+     char digits[12];
+     int const count = Bsnprintf(digits, sizeof(digits), "%d", fps);
+-    int x = 14 << 16;
++    auto const pos = AndroidGetFpsPosition(xdim, ydim);
++    int const zoom = pos.zoom / 2;
++    int x = pos.x << 16;
++    for (int i = 0; i < count; ++i)
++        x -= (tilesiz[seq_GetSeqPicnum(kSeqStatus, 44, (digits[i] - '0') * 3)].x + 1) * zoom / 2;
+     for (int i = 0; i < count; ++i)
+     {
+         // Exhumed has a health gauge. Use its HUD ammo digit art for the number.
+         int const tile = seq_GetSeqPicnum(kSeqStatus, 44, (digits[i] - '0') * 3);
+-        rotatesprite(x, 11 << 16, 32768, 0, tile, -12, RemapPLU(kPalNormal),
+-                     RS_AUTO | RS_ALIGN_L | RS_TOPLEFT, 0, 0, xdim - 1, ydim - 1);
+-        x += (tilesiz[tile].x + 1) << 15;
++        rotatesprite(x, (pos.y << 16) - tilesiz[tile].y * zoom / 2, zoom, 0, tile, -12, RemapPLU(kPalNormal),
++                     RS_AUTO | RS_ALIGN_L | RS_NOCLIP | RS_TOPLEFT, 0, 0, xdim - 1, ydim - 1);
++        x += (tilesiz[tile].x + 1) * zoom;
+     }
+ }
+ #endif

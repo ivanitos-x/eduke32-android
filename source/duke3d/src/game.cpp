@@ -1,3 +1,4 @@
+#include "android_probe.h"
 //-------------------------------------------------------------------------
 /*
 Copyright (C) 2016 EDuke32 developers and contributors
@@ -961,7 +962,7 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 
                     if ((tang&1023) == 512)
                     {
-                        //Block off unscreen section of 90ø tilted screen
+                        //Block off unscreen section of 90Гё tilted screen
                         int const j = tiltcx-(60*tiltcs);
                         for (bssize_t i=(60*tiltcs)-1; i>=0; i--)
                         {
@@ -6501,12 +6502,17 @@ void drawframe_do(void)
     int const smoothratio = calc_smoothratio(totalclock, ototalclock);
 
 #ifdef __ANDROID__
-    uint64_t const roomsStart = timerGetNanoTicks();
+    extern void AndroidProcessVideoChange();
+    if (!g_saveRequested) AndroidProcessVideoChange();
+#if DIAGNOSTICS
+    bool const measureFrame = AndroidProbeEnabled();
+    uint64_t const roomsStart = measureFrame ? timerGetNanoTicks() : 0;
+#endif
 #endif
     G_DrawRooms(screenpeek, smoothratio);
-#ifdef __ANDROID__
-    uint64_t const roomsEnd = timerGetNanoTicks();
-    int const renderSprites = spritesortcnt;
+#if defined(__ANDROID__) && DIAGNOSTICS
+    uint64_t const roomsEnd = measureFrame ? timerGetNanoTicks() : 0;
+    int const renderSprites = measureFrame ? spritesortcnt : 0;
 #endif
 
     if (videoGetRenderMode() >= REND_POLYMOST)
@@ -6528,25 +6534,29 @@ void drawframe_do(void)
     } else AndroidClosePerformanceSession();
 #endif
     videoNextPage();
-#ifdef __ANDROID__
-    uint64_t const presentEnd = timerGetNanoTicks();
-    uint64_t const tickRate = timerGetNanoTickRate();
-    static uint64_t lastFrameDiagnostic;
+#if defined(__ANDROID__) && DIAGNOSTICS
     static uint64_t previousPresent;
-    uint64_t const frameInterval = previousPresent ? presentEnd - previousPresent : 0;
-    previousPresent = presentEnd;
-    if ((g_player[myconnectindex].ps->gm & (MODE_GAME | MODE_MENU)) == MODE_GAME
-        && (presentEnd - g_lastFrameStartTime >= tickRate / 10 || frameInterval >= tickRate / 10)
-        && presentEnd - lastFrameDiagnostic >= tickRate)
+    if (!measureFrame) previousPresent = 0;
+    if (measureFrame)
     {
-        lastFrameDiagnostic = presentEnd;
-        auto const milliseconds = [tickRate](uint64_t ticks) { return 1000.0 * ticks / tickRate; };
-        LOG_F(INFO, "Android slow frame: renderer=%d buffer=%dx%d bpp=%d map sectors=%d walls=%d sprites=%d playerSector=%d renderSprites=%d "
-                    "interval=%.1fms update=%.1fms input=%.1fms rooms=%.1fms rest=%.1fms present=%.1fms",
-              (int)videoGetRenderMode(), xdim, ydim, bpp, numsectors, numwalls, Numsprites,
-              g_player[screenpeek].ps->cursectnum, renderSprites, milliseconds(frameInterval), g_gameUpdateTime,
-              milliseconds(roomsStart - g_lastFrameStartTime), milliseconds(roomsEnd - roomsStart),
-              milliseconds(g_lastFrameEndTime - roomsEnd), milliseconds(presentEnd - g_lastFrameEndTime));
+        uint64_t const presentEnd = timerGetNanoTicks();
+        uint64_t const tickRate = timerGetNanoTickRate();
+        static uint64_t lastFrameDiagnostic;
+        uint64_t const frameInterval = previousPresent ? presentEnd - previousPresent : 0;
+        previousPresent = presentEnd;
+        if ((g_player[myconnectindex].ps->gm & (MODE_GAME | MODE_MENU)) == MODE_GAME
+            && (presentEnd - g_lastFrameStartTime >= tickRate / 10 || frameInterval >= tickRate / 10)
+            && presentEnd - lastFrameDiagnostic >= tickRate)
+        {
+            lastFrameDiagnostic = presentEnd;
+            auto const milliseconds = [tickRate](uint64_t ticks) { return 1000.0 * ticks / tickRate; };
+            LOG_F(INFO, "Android slow frame: renderer=%d buffer=%dx%d bpp=%d map sectors=%d walls=%d sprites=%d playerSector=%d renderSprites=%d "
+                        "interval=%.1fms update=%.1fms input=%.1fms rooms=%.1fms rest=%.1fms present=%.1fms",
+                  (int)videoGetRenderMode(), xdim, ydim, bpp, numsectors, numwalls, Numsprites,
+                  g_player[screenpeek].ps->cursectnum, renderSprites, milliseconds(frameInterval), g_gameUpdateTime,
+                  milliseconds(roomsStart - g_lastFrameStartTime), milliseconds(roomsEnd - roomsStart),
+                  milliseconds(g_lastFrameEndTime - roomsEnd), milliseconds(presentEnd - g_lastFrameEndTime));
+        }
     }
 #endif
     S_Update();
@@ -7142,12 +7152,23 @@ MAIN_LOOP_RESTART:
 
     do //main loop
     {
+#ifdef __ANDROID__
+        gameHandleEvents();
+        if (quitevent)
+        {
+            // Android Back already has a separate input event. SDL_QUIT is
+            // Activity teardown, including a switch to another preset.
+            g_quickExit = 1;
+            G_GameExit();
+        }
+#else
         if (gameHandleEvents() && quitevent)
         {
             KB_KeyDown[sc_Escape] = 1;
             quitevent = 0;
         }
 
+#endif
         //if (g_restartFrameRoutine)
         //{
         //    dukeCreateFrameRoutine();

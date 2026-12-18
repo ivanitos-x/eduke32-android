@@ -1,0 +1,202 @@
+--- a/source/rr/src/premap.cpp
++++ b/source/rr/src/premap.cpp
+@@ -576,6 +576,82 @@
+ #endif
+ 
+ #ifdef __ANDROID__
++#include <time.h>
++#include "android_probe.h"
++
++#if DIAGNOSTICS
++// Game thread only. A failed load disarms the pending gameplay frame.
++namespace {
++struct RRLoadTrace
++{
++    long long start = 0, last = 0, artStart = 0;
++    int episode = 0, level = 0;
++    bool loading = false, awaitingFrame = false;
++
++    static long long now()
++    {
++        timespec ts{};
++        clock_gettime(CLOCK_MONOTONIC, &ts);
++        return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
++    }
++    void mark(const char *stage)
++    {
++        if ((!loading && !awaitingFrame) || !AndroidProbeEnabled()) return;
++        auto const t = now();
++        LOG_F(INFO, "RRLoad E%dM%d renderer=%d stage=%s ms=%lld total_ms=%lld",
++              episode, level, int(videoGetRenderMode()), stage, t-last, t-start);
++        last = t;
++    }
++} rrLoad;
++
++struct RRLoadScope
++{
++    explicit RRLoadScope(int mode)
++    {
++        rrLoad = {};
++        if ((mode & MODE_DEMO) || !AndroidProbeEnabled()) return;
++        rrLoad.loading = true;
++        rrLoad.start = rrLoad.last = RRLoadTrace::now();
++        rrLoad.episode = ud.volume_number+1;
++        rrLoad.level = ud.level_number+1;
++        rrLoad.mark("begin");
++    }
++    ~RRLoadScope()
++    {
++        if (rrLoad.loading) rrLoad.mark("aborted");
++        rrLoad.loading = false;
++    }
++    void ready()
++    {
++        rrLoad.mark("level_ready");
++        rrLoad.awaitingFrame = rrLoad.loading;
++        rrLoad.loading = false;
++    }
++};
++}
++
++void RRTraceFrameSubmitted()
++{
++    if (!rrLoad.awaitingFrame) return;
++    rrLoad.mark("first_gameplay_submit");
++    rrLoad.awaitingFrame = false;
++    rrLoad.artStart = rrLoad.last;
++}
++
++#else
++struct RRLoadTrace {
++    long long start = 0, last = 0, artStart = 0;
++    int episode = 0, level = 0;
++    void mark(const char *) {}
++    static long long now() { return 0; }
++} rrLoad;
++struct RRLoadScope {
++    explicit RRLoadScope(int) {}
++    void ready() {}
++};
++void RRTraceFrameSubmitted() {}
++#endif
++
+ static int16_t deferredMapTiles[MAXTILES];
+ static int deferredMapTileCount, deferredMapTileNext;
+ 
+@@ -606,6 +666,13 @@
+ 
+     if (deferredMapTileNext == deferredMapTileCount)
+-        LOG_F(INFO, "Deferred map ART warmup complete (%d candidates)", deferredMapTileCount);
++        if (AndroidProbeEnabled()) LOG_F(INFO, "Deferred map ART warmup complete (%d candidates)", deferredMapTileCount);
++    if (deferredMapTileNext == deferredMapTileCount && rrLoad.artStart && AndroidProbeEnabled())
++    {
++        auto const t = RRLoadTrace::now();
++        LOG_F(INFO, "RRLoad E%dM%d renderer=%d stage=deferred_art_complete wall_ms=%lld total_ms=%lld",
++              rrLoad.episode, rrLoad.level, int(videoGetRenderMode()), t-rrLoad.artStart, t-rrLoad.start);
++        rrLoad.artStart = 0;
++    }
+ }
+ #endif
+ 
+@@ -623,12 +690,17 @@
+     if (ud.recstat == 2)
+         return;
+ 
++    rrLoad.mark("loading_music_begin");
+     S_TryPlaySpecialMusic(MUS_LOADING);
++    rrLoad.mark("loading_music_end");
+ 
+ 
+-    starttime = timerGetTicks();
++    starttime = AndroidProbeEnabled() ? timerGetTicks() : 0;
+ 
++    rrLoad.mark("sounds_begin");
+     S_PrecacheSounds();
++    rrLoad.mark("sounds_end");
++    rrLoad.mark("art_queue_begin");
+     G_PrecacheSprites();
+ 
+     for (i=0; i<numwalls; i++)
+@@ -746,6 +818,7 @@
+ 
+-    endtime = timerGetTicks();
++    endtime = AndroidProbeEnabled() ? timerGetTicks() : 0;
+ #ifdef __ANDROID__
++    rrLoad.mark("art_queue_end");
+-    LOG_F(INFO, "Map cache queued %d ART tiles in %u ms", deferredMapTileCount, endtime - starttime);
++    if (AndroidProbeEnabled()) LOG_F(INFO, "Map cache queued %d ART tiles in %u ms", deferredMapTileCount, endtime - starttime);
+ #else
+     LOG_F(INFO, "Map cache loaded %d tiles in %u ms", pc, endtime - starttime);
+@@ -2459,6 +2532,7 @@
+ int G_EnterLevel(int gameMode)
+ {
+ #ifdef __ANDROID__
++    RRLoadScope trace(gameMode);
+     AndroidLevelTransition transition;
+ #endif
+     int32_t i, mii;
+@@ -2573,6 +2647,9 @@
+     DukePlayer_t *const pPlayer = g_player[0].ps;
+     int16_t lbang;
+ 
++    rrLoad.episode = ud.volume_number+1;
++    rrLoad.level = ud.level_number+1;
++    rrLoad.mark("map_begin");
+     if (RR && g_lastLevel)
+     {
+         if (engineLoadBoard("endgame.map", 0, &pPlayer->pos, &lbang, &pPlayer->cursectnum) < 0)
+@@ -2609,6 +2686,7 @@
+         G_LoadMapHack(levelName, g_mapInfo[mii].filename);
+     }
+ 
++    rrLoad.mark("map_and_hacks_end");
+     if (RR && !RRRA && ud.volume_number == 1 && ud.level_number == 1)
+     {
+         for (bssize_t i = PISTOL_WEAPON; i < MAX_WEAPONS; i++)
+@@ -2646,6 +2724,7 @@
+ 
+     // G_FadeLoad(0,0,0, 252,0, -28, 4, -1);
+     G_CacheMapData();
++    rrLoad.mark("level_music_begin");
+     // G_FadeLoad(0,0,0, 0,252, 28, 4, -2);
+ 
+     if (ud.recstat != 2)
+@@ -2662,6 +2741,7 @@
+ 
+     if (RR && !(gameMode & MODE_DEMO))
+         S_PlayRRMusic();
++    rrLoad.mark("level_music_end");
+ 
+     if (gameMode & (MODE_GAME|MODE_EOL))
+     {
+@@ -2754,13 +2834,16 @@
+ 
+     G_UpdateScreenArea();
+     videoClearViewableArea(0L);
++    rrLoad.mark("initial_draw_begin");
+     G_DrawBackground();
+     G_DrawRooms(myconnectindex,65536);
++    rrLoad.mark("initial_draw_end");
+ 
+     if (REALITY)
+         RT_ResetBarScroll();
+ 
+     Net_WaitForEverybody();
++    trace.ready();
+     return 0;
+ }
+ 
+--- a/source/rr/src/game.cpp
++++ b/source/rr/src/game.cpp
+@@ -8835,7 +8835,11 @@
+ #ifdef __ANDROID__
+             extern void AndroidFinishLevelPresentation();
+             if (isFirstLevelFrame)
++            {
++                extern void RRTraceFrameSubmitted();
++                RRTraceFrameSubmitted();
+                 AndroidFinishLevelPresentation();
++            }
+ #endif
+ 
+             if (gameUpdate)

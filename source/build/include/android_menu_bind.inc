@@ -9,6 +9,9 @@ static MenuOption_t MEO_ANDROID_RENDERER = MAKE_MENUOPTION(&MF_Redfont, &MEOS_AN
 static MenuEntry_t ME_ANDROID_RENDERER =
     MAKE_MENUENTRY("Renderer:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_ANDROID_RENDERER, Option);
 
+static MenuOption_t MEO_ANDROID_Y_SHEAR = MAKE_MENUOPTION(&MF_Redfont, &MEOS_OffOn, &r_yshearing);
+static MenuEntry_t ME_ANDROID_Y_SHEAR =
+    MAKE_MENUENTRY("Y-Shearing:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_ANDROID_Y_SHEAR, Option);
 static int32_t androidFPSCounter;
 static MenuOption_t MEO_ANDROID_FPS_COUNTER = MAKE_MENUOPTION(&MF_Redfont, &MEOS_OffOn, &androidFPSCounter);
 static MenuEntry_t ME_ANDROID_FPS_COUNTER =
@@ -56,6 +59,11 @@ static MenuEntry_t *Menu_ResolveAndroidItem(AndroidMenuItem item)
         case AndroidMenuItem::AutoAim: return &ME_GAMESETUP_AIM_AUTO;
         case AndroidMenuItem::QuickSwitch: return &ME_GAMESETUP_QUICKSWITCH;
         case AndroidMenuItem::CrouchLock: return &ME_GAMESETUP_CROUCHLOCK;
+#if DIAGNOSTICS
+        case AndroidMenuItem::Diagnostics: return &ME_ANDROID_DIAG;
+#endif
+        case AndroidMenuItem::Interactive: return &ME_INTERACTIVE;
+        case AndroidMenuItem::ShowUse: return &ME_SHOW_USE;
         case AndroidMenuItem::SaveSetup: return &ME_GAMESETUP_SAVESETUP;
         case AndroidMenuItem::Cheats: return &ME_OPTIONS_CHEATS;
         case AndroidMenuItem::Sensitivity: return &ME_TOUCHSENS;
@@ -69,6 +77,7 @@ static MenuEntry_t *Menu_ResolveAndroidItem(AndroidMenuItem item)
         case AndroidMenuItem::Invert: return &ME_TOUCHSETUP_INVERT;
         case AndroidMenuItem::Renderer: return &ME_ANDROID_RENDERER;
         case AndroidMenuItem::FrameLimit: return &ME_VIDEOSETUP_FRAMELIMIT;
+        case AndroidMenuItem::YShearing: return &ME_ANDROID_Y_SHEAR;
         case AndroidMenuItem::FPSCounter: return &ME_ANDROID_FPS_COUNTER;
         case AndroidMenuItem::Apply: return &ME_VIDEOSETUP_APPLY;
         case AndroidMenuItem::TextureFilter: return &ME_ANDROID_TEXTURE_FILTER;
@@ -91,6 +100,13 @@ static void Menu_BindAndroidScreen(AndroidMenuScreen screen, MenuMenu_t &menu, M
 
 static void Menu_BindAndroidScreens()
 {
+    androidInteractive = AndroidInteractiveEnabled();
+    androidShowUse = AndroidShowUseEnabled();
+    AndroidUpdateUseRow();
+    androidMP3 = AndroidMusicMp3Enabled();
+#if DIAGNOSTICS
+    androidDebug = AndroidDiagnosticsEnabled();
+#endif
     Menu_BindAndroidScreen(AndroidMenuScreen::Main, M_MAIN, MEL_MAIN);
     Menu_BindAndroidScreen(AndroidMenuScreen::Pause, M_MAIN_INGAME, MEL_MAIN_INGAME);
     Menu_BindAndroidScreen(AndroidMenuScreen::Options, M_OPTIONS, MEL_OPTIONS);
@@ -110,7 +126,7 @@ static void Menu_BindAndroidScreens()
     textureOptions.numOptions = AndroidMenuTextureFilterCount;
 }
 
-static void Menu_UpdateAndroidVideoSetup()
+void AndroidProcessVideoChange()
 {
     int const mode = AndroidMenuTakeRenderer();
     if (mode >= 0)
@@ -139,6 +155,11 @@ static void Menu_UpdateAndroidVideoSetup()
             AndroidMenuReportRenderer(-1);
         }
     }
+}
+
+static void Menu_UpdateAndroidVideoSetup()
+{
+    AndroidProcessVideoChange();
     MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_APPLY, newAndroidRenderer == Menu_GetAndroidRenderer());
     int const renderer = videoGetRenderMode();
     int const anisotropyCount = AndroidVideoAnisotropyOptions();
@@ -147,6 +168,7 @@ static void Menu_UpdateAndroidVideoSetup()
     MenuEntry_DisableOnCondition(&ME_ANDROID_TEXTURE_FILTER, renderer == REND_CLASSIC);
     MenuEntry_DisableOnCondition(&ME_ANDROID_ANISOTROPY, renderer == REND_CLASSIC || anisotropyCount <= 1);
     MenuEntry_HideOnCondition(&ME_ANDROID_POLYMER_SETUP, renderer != REND_POLYMER);
+    MenuEntry_HideOnCondition(&ME_ANDROID_Y_SHEAR, renderer != REND_POLYMOST && renderer != REND_POLYMER);
 }
 
 static void Menu_OpenAndroidVideoSetup()

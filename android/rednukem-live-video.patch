@@ -1,0 +1,11 @@
+--- a/source/rr/src/game.cpp
++++ b/source/rr/src/game.cpp
+@@ -8822,6 +8822,8 @@
+         else */if (engineFPSLimit() || g_saveRequested)
+         {
+ #ifdef __ANDROID__
++            extern void AndroidProcessVideoChange();
++            if (!g_saveRequested) AndroidProcessVideoChange();
+             extern bool AndroidHasUnpresentedLevel();
+             bool const isFirstLevelFrame = AndroidHasUnpresentedLevel();
+             double const warmupFrameStart = timerGetFractionalTicks();

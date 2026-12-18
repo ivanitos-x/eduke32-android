@@ -1,0 +1,136 @@
+--- a/source/rr/src/screens.cpp
++++ b/source/rr/src/screens.cpp
+@@ -1165,46 +1165,53 @@
+         }
+     }
+
+-    if (!REALITY && pp->invdisptime > 0) G_DrawInventory(pp);
+-
+-    G_DrawStatusBar(screenpeek);
++    bool hideDemoHud = false;
++#ifdef __ANDROID__
++    hideDemoHud = ud.recstat == 2 && !g_firstDemoFile[0] && (g_player[myconnectindex].ps->gm & MODE_MENU);
++#endif
++    if (!hideDemoHud)
++    {
++        if (!REALITY && pp->invdisptime > 0) G_DrawInventory(pp);
++
++        G_DrawStatusBar(screenpeek);
+
+ #ifdef SPLITSCREEN_MOD_HACKS
+-    // HACK
+-    if (g_fakeMultiMode==2)
+-    {
+-        G_DrawStatusBar(1);
+-        G_PrintGameQuotes(1);
+-    }
+-#endif
+-
+-    G_PrintGameQuotes(screenpeek);
+-
+-    if (ud.show_level_text && hud_showmapname && g_levelTextTime > 1)
+-    {
+-        int32_t o = 10|16;
+-
+-        if (g_levelTextTime < 3)
+-            o |= 1|32;
+-        else if (g_levelTextTime < 5)
+-            o |= 1;
+-
+-        if (g_mapInfo[(ud.volume_number*MAXLEVELS) + ud.level_number].name != NULL)
+-        {
+-            char const * const fn = currentboardfilename[0] != 0 &&
+-                ud.volume_number == 0 && ud.level_number == 7
+-                    ? currentboardfilename
+-                    : g_mapInfo[(ud.volume_number*MAXLEVELS) + ud.level_number].name;
+-
+-            if (REALITY)
+-            {
+-                RT_DisablePolymost(0);
+-                RT_RotateSpriteSetColor(255, 128, 128, clamp(g_levelTextTime * 8, 0, 256));
+-                menutext_(160<<16, (90+16+8)<<16, 0, fn, 0, TEXT_XCENTER|TEXT_N64NOPAL);
+-                RT_EnablePolymost();
+-            }
+-            else
+-                menutext_(160<<16, (90+16+8)<<16, -g_levelTextTime+22/*quotepulseshade*/, fn, o, TEXT_XCENTER);
++        // HACK
++        if (g_fakeMultiMode==2)
++        {
++            G_DrawStatusBar(1);
++            G_PrintGameQuotes(1);
++        }
++#endif
++
++        G_PrintGameQuotes(screenpeek);
++
++        if (ud.show_level_text && hud_showmapname && g_levelTextTime > 1)
++        {
++            int32_t o = 10|16;
++
++            if (g_levelTextTime < 3)
++                o |= 1|32;
++            else if (g_levelTextTime < 5)
++                o |= 1;
++
++            if (g_mapInfo[(ud.volume_number*MAXLEVELS) + ud.level_number].name != NULL)
++            {
++                char const * const fn = currentboardfilename[0] != 0 &&
++                    ud.volume_number == 0 && ud.level_number == 7
++                        ? currentboardfilename
++                        : g_mapInfo[(ud.volume_number*MAXLEVELS) + ud.level_number].name;
++
++                if (REALITY)
++                {
++                    RT_DisablePolymost(0);
++                    RT_RotateSpriteSetColor(255, 128, 128, clamp(g_levelTextTime * 8, 0, 256));
++                    menutext_(160<<16, (90+16+8)<<16, 0, fn, 0, TEXT_XCENTER|TEXT_N64NOPAL);
++                    RT_EnablePolymost();
++                }
++                else
++                    menutext_(160<<16, (90+16+8)<<16, -g_levelTextTime+22/*quotepulseshade*/, fn, o, TEXT_XCENTER);
++            }
+         }
+     }
+
+@@ -1239,7 +1246,7 @@
+         }
+     }
+
+-    if (!DEER && g_player[myconnectindex].ps->newowner == -1 && ud.overhead_on == 0 && ud.crosshair && ud.camerasprite == -1)
++    if (!DEER && g_player[myconnectindex].ps->newowner == -1 && ud.overhead_on == 0 && !hideDemoHud && ud.crosshair && ud.camerasprite == -1)
+     {
+         int32_t a = CROSSHAIR;
+         if ((unsigned) a < MAXTILES)
+@@ -1303,14 +1310,14 @@
+     mdpause = (ud.pause_on || (ud.recstat==2 && (g_demo_paused && g_demo_goalCnt==0)) || (g_player[myconnectindex].ps->gm&MODE_MENU && numplayers < 2));
+ #endif
+
+-    G_PrintFPS();
++    if (!hideDemoHud) G_PrintFPS();
+ #ifdef __ANDROID__
+-    if (ud.showfps == 1)
++    if (!hideDemoHud && ud.showfps == 1)
+         AndroidDrawHudFPS(g_frameRate);
+ #endif
+
+     // JBF 20040124: display level stats in screen corner
+-    if (ud.overhead_on != 2 && ud.levelstats)
++    if (!hideDemoHud && ud.overhead_on != 2 && ud.levelstats)
+     {
+         DukePlayer_t const * const myps = g_player[myconnectindex].ps;
+         int const sbarshift = RR ? 15 : 16;
+--- a/source/rr/src/screentext.cpp
++++ b/source/rr/src/screentext.cpp
+@@ -1067,6 +1067,12 @@
+ // both are passed on to gametext
+ void G_PrintGameQuotes(int32_t snum)
+ {
++#ifdef __ANDROID__
++    // Demo playback also prints quotes after G_DisplayRest and the menu.
++    extern char g_firstDemoFile[];
++    if (ud.recstat == 2 && !g_firstDemoFile[0] && (g_player[myconnectindex].ps->gm & MODE_MENU))
++        return;
++#endif
+     const DukePlayer_t *const ps = g_player[snum].ps;
+     const int32_t reserved_quote = (ps->ftq >= QUOTE_RESERVED && ps->ftq <= QUOTE_RESERVED3);
+     // NOTE: QUOTE_RESERVED4 is not included.

@@ -12,7 +12,7 @@ enum class AndroidMenuItem : uint8_t
     ParentalLock, AutoAim, QuickSwitch, CrouchLock, SaveSetup, Cheats,
     Sensitivity, Buttons, Arrange,
     RunSensitivity, StrafeSensitivity, LookSensitivity, TurnSensitivity, Spacer, Invert,
-    Renderer, FrameLimit, Apply, TextureFilter, Anisotropy, PolymerSetup, FPSCounter,
+    Renderer, FrameLimit, Apply, TextureFilter, Anisotropy, PolymerSetup, FPSCounter, YShearing, Diagnostics, Interactive, ShowUse,
 };
 
 inline constexpr int AndroidMenuTextureFilterCount = 6;
@@ -34,8 +34,13 @@ struct AndroidMenuMetrics
 using AndroidMenuGetRow = AndroidMenuRowMetrics (*)(const void *, int);
 using AndroidMenuIsRowActive = bool (*)(const void *, int);
 
+// RS_AUTO | RS_ALIGN_L coordinates, relative to the physical left edge.
+struct AndroidFpsPosition { int x, y, zoom; };
+
 extern "C"
 {
+void AndroidSetFpsLayout(float x, float y, float size);
+AndroidFpsPosition AndroidGetFpsPosition(int width, int height);
 const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count);
 AndroidMenuMetrics AndroidMenuMeasure(int count, int32_t top, int32_t bottom, const void *context, AndroidMenuGetRow getRow);
 int AndroidMenuMove(int count, int current, AndroidMenuMovement movement, const void *context, AndroidMenuIsRowActive isActive);

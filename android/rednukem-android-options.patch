@@ -1,0 +1,41 @@
+--- a/source/rr/src/menus.cpp
++++ b/source/rr/src/menus.cpp
+@@ -2694,7 +2694,9 @@
+     case MENU_CHEAT_WARP:
+     case MENU_CHEAT_SKILL:
+     {
+-        const int32_t menucheatsdisabled = numplayers != 1 || !(g_player[myconnectindex].ps->gm & MODE_GAME);
++        const auto *player = g_player[myconnectindex].ps;
++        bool const menucheatsdisabled = numplayers != 1 || g_netServer || ud.recstat == 2 ||
++            !player || !(player->gm & MODE_GAME);
+ 
+         // refresh display names of quote cheats
+             ME_CheatCodes[CHEATFUNC_QUOTEBETA].name = apStrings[QUOTE_CHEAT_BETA];
+@@ -2734,11 +2736,16 @@
+ 
+             MenuEntry_t & entry = ME_CheatCodes[i];
+ 
+-            // only show cheats that have been typed in before and are not undefined
+-            MenuEntry_HideOnCondition(&entry, !cheatmask || CheatStrings[CheatFunctionIDs[i]][0] == '\0');
++            // Touch users should not have to unlock the standard actions by typing.
++            // Leave other codes and the user's unlock mask intact.
++            bool const direct = i == CHEATFUNC_GOD || i == CHEATFUNC_CLIP ||
++                i == CHEATFUNC_GIVEEVERYTHING || i == CHEATFUNC_GIVEWEAPONS ||
++                i == CHEATFUNC_GIVEINVENTORY || i == CHEATFUNC_GIVEKEYS;
++            MenuEntry_HideOnCondition(&entry, !direct && (!cheatmask || !CheatStrings[CheatFunctionIDs[i]][0]));
+ 
+             // disable outside of a single-player game
+-            MenuEntry_DisableOnCondition(&entry, menucheatsdisabled);
++            MenuEntry_DisableOnCondition(&entry, menucheatsdisabled ||
++                (direct && (ud.player_skill >= 4 || (RRRA && player->nocheat))));
+         }
+ 
+         MenuEntry_DisableOnCondition(&ME_ENTERCHEAT, (cl_cheatmask == UINT32_MAX));
+@@ -4370,6 +4377,7 @@
+ 
+     case MENU_CHEATS:
+     {
++        if (g_netServer || ud.recstat == 2) break;
+         const int32_t cheatFuncID = M_CHEATS.currentEntry - 1;
+         switch (cheatFuncID)
+         {

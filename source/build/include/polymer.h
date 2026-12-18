@@ -34,6 +34,7 @@ extern int32_t polymer_textbatch_depth;
 void polymer_begintextbatch(void);
 void polymer_endtextbatch(void);
 void polymer_precacheuitile(int32_t tile, int32_t pal);
+void polymer_applyMenuSettings(int lighting, int passes, int shadows, int count, int detail);
 void polymer_resetMenuDefaults(void);
 #endif
 extern int32_t      pr_lighting;
@@ -106,6 +107,9 @@ typedef enum {
                     PR_BIT_POINT_LIGHT,
                     PR_BIT_FAST_LIGHT_MATH,
                     PR_BIT_PACKED_PALETTE,
+#ifdef NBLOOD_ANDROID_RENDER
+                    PR_BIT_SPRITE_MASK,
+#endif
                     PR_BIT_FOOTER,              // must be just before last
                     PR_BIT_COUNT                // must be last
 }                   prbittype;
@@ -359,6 +363,7 @@ typedef struct      s_prwall {
 typedef struct      s_prsprite {
     _prplane        plane;
     uint32_t        hash;
+    _prvert         quad[4]; // lifetime is the sprite cache entry
 #ifdef __ANDROID__
     bool            wallOrnament;
 #endif
@@ -410,10 +415,10 @@ void    polymer_definehighpalookup(uint8_t basepalnum, uint8_t palnum, char *dat
 bool    polymer_havehighpalookup(uint8_t basepalnum, uint8_t palnum);
 
 
-extern _prsprite    *prsprites[MAXSPRITES];
+extern _prsprite    *prsprites[MAXSPRITES+MAXUNIQHUDID];
 static inline void polymer_invalidatesprite(int32_t i)
 {
-    if (prsprites[i])
+    if ((unsigned)i < MAXSPRITES+MAXUNIQHUDID && prsprites[i])
         prsprites[i]->hash = 0xDEADBEEF;
 }
 

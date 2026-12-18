@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/use-current-polymer.ps1"
 $migration = (Resolve-Path -LiteralPath $MigrationDirectory).Path.Replace('\', '/')
 $commands = (Resolve-Path -LiteralPath $CompileCommands).Path
 $rednukemSource = "$migration/Rednukem-reference/source/rr/src"
@@ -15,7 +16,7 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
     New-Item -ItemType Directory -Force $stageRelative | Out-Null
     $stage = (Resolve-Path $stageRelative).Path.Replace('\', '/')
-    $sources = 'menus', 'game', 'screens', 'screentext', 'sounds', 'savegame', 'playmve'
+    $sources = 'sector', 'menus', 'game', 'screens', 'screentext', 'sounds', 'savegame', 'playmve', 'premap'
     foreach ($source in $sources) {
         $contents = [IO.File]::ReadAllText("$rednukemSource/$source.cpp").Replace("`r`n", "`n")
         [IO.File]::WriteAllText("$stage/$source.cpp", $contents)
@@ -24,7 +25,7 @@ try {
     [IO.File]::WriteAllText("$stage/in_android.cpp", $inputSource)
     Copy-Item -LiteralPath "$migration/in_android.h" -Destination "$stage/in_android.h" -Force
     $sources += 'in_android'
-    foreach ($patch in 'rednukem-shared-menus.patch', 'rednukem-automap.patch', 'rednukem-death-prompt.patch', 'rednukem-death-camera.patch', 'rednukem-menu-navigation.patch', 'rednukem-menu-runtime.patch', 'rednukem-menu-video.patch', 'rednukem-menu-controls.patch', 'rednukem-menu-refresh.patch', 'rednukem-menu-inline.patch', 'rednukem-menu-video-settings.patch', 'rednukem-menu-fps.patch', 'rednukem-polymer-reset.patch', 'rednukem-mp3.patch', 'rednukem-mve.patch') {
+    foreach ($patch in 'rednukem-shared-menus.patch', 'rednukem-automap.patch', 'rednukem-death-prompt.patch', 'rednukem-death-camera.patch', 'rednukem-menu-navigation.patch', 'rednukem-menu-runtime.patch', 'rednukem-menu-video.patch', 'rednukem-menu-controls.patch', 'rednukem-menu-refresh.patch', 'rednukem-menu-inline.patch', 'rednukem-menu-video-settings.patch', 'rednukem-menu-fps.patch', 'rednukem-polymer-reset.patch', 'rednukem-mp3.patch', 'rednukem-mve.patch', 'rednukem-load-trace.patch', 'rednukem-android-options.patch', 'rednukem-demo-hud.patch', 'rednukem-live-video.patch', 'rednukem-load-phases.patch', 'rednukem-runtime-settings.patch', 'rednukem-music-toggle.patch', 'rednukem-world-tap.patch') {
         git apply --ignore-space-change -p4 "--directory=$stageRelative" "android/$patch"
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
     }
@@ -63,12 +64,7 @@ try {
     if (!(Test-Path -LiteralPath $bootstrap)) { throw 'Build the Android bootstrap first.' }
     $link = $link.Replace('"' + "$migration/combined-bootstrap.o" + '"',
                            '"' + $bootstrap.Replace('\', '/') + '"')
-    $polymer = [regex]::Match((Get-Content -LiteralPath "$migration/redneck-combined.rsp" -Raw),
-        '(?m)^\s*("[^"]+/polymer\.cpp\.o")\s*$').Groups[1].Value
-    if (!$polymer -or !(Test-Path -LiteralPath $polymer.Trim('"'))) { throw 'Build the Android Polymer object first.' }
-    $oldPolymer = '"' + "$migration/combined-polymer-sky.o" + '"'
-    if (!$link.Contains($oldPolymer)) { throw 'Missing Polymer in the Rednukem link response file.' }
-    $link = $link.Replace($oldPolymer, $polymer)
+    $link = Use-CurrentPolymer -Link $link -Commands $commands
     foreach ($source in $sources) {
         $oldObject = '"' + "$migration/redneck-android-objects/$source.o" + '"'
         if (!$link.Contains($oldObject)) { throw "Missing $source.o in the Rednukem link response file." }

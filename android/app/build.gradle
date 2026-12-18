@@ -1,5 +1,8 @@
 plugins { id "com.android.application" }
 
+def diagnostics = providers.gradleProperty("DIAGNOSTICS").orElse("true").get()
+if (!(diagnostics in ["true", "false"])) throw new GradleException("DIAGNOSTICS must be true or false")
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 def appVersion = new Properties()
 def nbloodSource = providers.gradleProperty("nbloodSourceDir").orNull
 rootProject.file("version.properties").withInputStream { appVersion.load(it) }
@@ -16,12 +19,13 @@ if (signingFile.isFile()) {
 }
 
 android {
-    buildFeatures { resValues true }
+    buildFeatures { resValues true; buildConfig true }
     namespace "org.libsdl.app"
     compileSdk 37
     ndkVersion "28.2.13676358"
     defaultConfig {
         applicationId "com.codex.eduke32"
+        buildConfigField "boolean", "DIAGNOSTICS", diagnostics
         minSdk 24
         targetSdk 35
         versionCode appVersion.getProperty("VERSION_CODE").toInteger()
@@ -30,6 +34,7 @@ android {
         externalNativeBuild {
             cmake {
                 abiFilters "arm64-v8a"
+                if (diagnostics == "false") arguments "-DDIAGNOSTICS=OFF"
                 arguments "-DANDROID_STL=c++_shared"
                 if (nbloodSource != null) arguments "-DNBLOOD_SOURCE_DIR=" + rootProject.file(nbloodSource).absolutePath.replace('\\', '/')
                 if (nbloodSource != null) arguments "-DNBLOOD_POLYMER_PROBE=ON"
@@ -72,6 +77,7 @@ android {
     sourceSets {
         main {
             java.srcDirs += ["../SDL/android-project/app/src/main/java"]
+            java.srcDirs += [diagnostics == 'true' ? 'src/diagnostics/java' : 'src/noDiagnostics/java']
             res.srcDirs += ["../SDL/android-project/app/src/main/res"]
         }
     }
@@ -91,6 +97,7 @@ if (nbloodSource != null) requiredEngineLibraries += "nblood"
     def verifyApk = tasks.register("verify${variant}EngineLibraries") {
         inputs.dir(outputDir)
         inputs.property("requiredEngineLibraries", requiredEngineLibraries)
+        inputs.property("diagnostics",diagnostics)
         doLast {
             def root = outputDir.get().asFile
             def metadata = new groovy.json.JsonSlurper().parse(new File(root, "output-metadata.json"))
@@ -103,6 +110,15 @@ if (nbloodSource != null) requiredEngineLibraries += "nblood"
                         entry == null || entry.size <= 0
                     }
                     if (missing) throw new GradleException("${apk.name} is missing arm64 engines or dependencies: ${missing.join(', ')}")
+                    // Prelinked engines can otherwise retain the previous trace setting.
+                    requiredEngineLibraries.intersect(["main","nblood","redneck","exhumed"]).each { engine ->
+                        def so = zip.getEntry("lib/arm64-v8a/lib${engine}.so")
+                        def enabled = zip.getInputStream(so).withCloseable { stream ->
+                            new String(stream.bytes, "ISO-8859-1").contains("Android pre-swap restore=")
+                        }
+                        if (enabled != diagnostics.toBoolean())
+                            throw new GradleException("Rebuild ${engine} with DIAGNOSTICS=${diagnostics} before packaging")
+                    }
                 }
             }
         }

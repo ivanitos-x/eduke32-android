@@ -335,6 +335,9 @@ static int S_PlayMusicFile(const char *fn, buildvfs_kfd fp)
         g_musicSize = MyMusicSize;
     }
 
+#ifdef __ANDROID__
+    androidPlayingMusicReplacement = false;
+#endif
     return 0;
 }
 
@@ -436,6 +439,29 @@ int S_TryPlaySpecialMusic(unsigned int m)
 
     return 1;
 }
+
+#ifdef __ANDROID__
+static bool AndroidReplaceCurrentMusic()
+{
+    unsigned const m = g_musicIndex;
+    if (m >= ARRAY_SIZE(g_mapInfo)) return false;
+    auto const &map = g_mapInfo[m];
+    bool const enable = AndroidMusicMp3Enabled();
+    if (m < MUS_FIRST_SPECIAL)
+    {
+        if (enable && (S_TryMP3(m == USERMAPMUSICFAKESLOT ? boardfilename : map.filename) || S_TryMP3(map.name)))
+            return true;
+        if (g_gameType & GAMEFLAG_RRRA)
+        {
+            char file[16];
+            Bsnprintf(file, sizeof(file), "track%02u.ogg", 2u + m % 8u);
+            if (enable ? S_TryMP3(file) : S_PlayMusic(file) == 0) return true;
+        }
+    }
+    return enable ? S_TryMP3(map.musicfn) : map.musicfn && S_PlayMusic(map.musicfn) == 0;
+}
+#include "android_music_refresh.inc"
+#endif
 
 void S_PlaySpecialMusicOrNothing(unsigned int m)
 {

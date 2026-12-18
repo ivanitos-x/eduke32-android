@@ -1,3 +1,4 @@
+include("${CMAKE_CURRENT_LIST_DIR}/nblood_diagnostics.cmake")
 set(NBLOOD_REVISION af094bfa6b6f29df6ac45ab72138e92ac00ca583)
 execute_process(COMMAND git -C "${NBLOOD_SOURCE_DIR}" rev-parse HEAD
     OUTPUT_VARIABLE upstream_revision OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -8,9 +9,9 @@ endif()
 set(blood_root "${NBLOOD_SOURCE_DIR}/source")
 option(NBLOOD_POLYMER_PROBE "Build the experimental GL4ES renderer without exposing it in the launcher" OFF)
 file(GLOB blood_engine CONFIGURE_DEPENDS "${blood_root}/build/src/*.cpp" "${blood_root}/build/src/*.c")
-list(FILTER blood_engine EXCLUDE REGEX "/(build|config|rawinput|winlayer|sdlayer12|sdlkeytrans|startgtk[.]editor|startwin[.]editor|winbits|wiibits|gtkbits|dynamicgtk|animvpx|engine|glbuild|glsurface|mdsprite|polymer|polymost|tilepacker|voxmodel|sdlayer|baselayer)[.]cpp$")
+list(FILTER blood_engine EXCLUDE REGEX "/(build|config|rawinput|winlayer|sdlayer12|sdlkeytrans|startgtk[.]editor|startwin[.]editor|winbits|wiibits|gtkbits|dynamicgtk|animvpx|engine|glbuild|glsurface|mdsprite|polymer|polymost|tilepacker|voxmodel|sdlayer|baselayer|palette)[.]cpp$")
 file(GLOB blood_game CONFIGURE_DEPENDS "${blood_root}/blood/src/*.cpp")
-list(FILTER blood_game EXCLUDE REGEX "/(m32[^/]*|mapedit|startgtk[.]game|startwin[.]game|winbits|config|controls|menu|gamemenu|mirrors|screen|sound|levels|view|blood)[.]cpp$")
+list(FILTER blood_game EXCLUDE REGEX "/(m32[^/]*|mapedit|startgtk[.]game|startwin[.]game|winbits|config|controls|menu|gamemenu|mirrors|screen|sound|loadsave|levels|actor|demo|view|player|blood)[.]cpp$")
 file(GLOB blood_audio CONFIGURE_DEPENDS "${blood_root}/audiolib/src/*.cpp")
 list(FILTER blood_audio EXCLUDE REGEX "/(music_external|music|driver_sf2|driver_alsa|driver_directsound|driver_winmm|driver_sdl|drivers|fx_man)[.]cpp$")
 file(GLOB blood_controls CONFIGURE_DEPENDS "${blood_root}/mact/src/*.cpp")
@@ -55,11 +56,24 @@ foreach(layer sdlayer baselayer engine)
         string(REPLACE "#ifdef __ANDROID__\n    if (mobile_halted) return 0;\n#endif\n" "" layer_contents "${layer_contents}")
         string(REPLACE "int mobile_halted = 0;" "extern \"C\" void AndroidUpdateMobileHalt(int *, Uint32);\nint mobile_halted = 0;\nbool nblood_resumed = false;" layer_contents "${layer_contents}")
         if(NBLOOD_POLYMER_PROBE)
+            # Launcher ScreenBPP=16 is a real RGB565 request, as in Duke.
+            string(REPLACE "        if (!nogl)\n            SDL_ADDMODE(dispmode.w, dispmode.h, 32, 1);" [=[        if (!nogl)
+        {
+            SDL_ADDMODE(dispmode.w, dispmode.h, 16, 1);
+            SDL_ADDMODE(dispmode.w, dispmode.h, 32, 1);
+        }]=] layer_contents "${layer_contents}")
+            string(REPLACE "        SDL_ADDMODE(mode.x, mode.y, 32, 0);"
+                "        SDL_ADDMODE(mode.x, mode.y, 16, 0);\n        SDL_ADDMODE(mode.x, mode.y, 32, 0);" layer_contents "${layer_contents}")
             string(REPLACE "        SDL_GL_ATTRIBUTES(i, sdlayer_gl_attributes);" [=[
         SDL_GL_ResetAttributes();
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+        SDL_GL_SetAttribute(SDL_GL_RED_SIZE, c == 16 ? 5 : 8);
+        SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, c == 16 ? 6 : 8);
+        SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, c == 16 ? 5 : 8);
+        SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, c == 16 ? 0 : 8);
+        SDL_GL_SetAttribute(SDL_GL_BUFFER_SIZE, c == 16 ? 16 : 32);
         SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
         SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);]=] layer_contents "${layer_contents}")
             string(REPLACE "        gladLoadGLES2Loader(SDL_GL_GetProcAddress);" [=[
@@ -75,6 +89,23 @@ foreach(layer sdlayer baselayer engine)
         }]=] layer_contents "${layer_contents}")
             set(layer_contents "#include \"${EDUKE_ROOT}/source/build/include/android_gl4es.h\"\n${layer_contents}")
         endif()
+        string(REPLACE "int32_t handleevents_pollsdl(void);"
+            "#include \"${EDUKE_ROOT}/source/build/include/android_surface.inc\"\nint32_t handleevents_pollsdl(void);" layer_contents "${layer_contents}")
+        string(REPLACE "                switch (ev.window.event)"
+            "                androidSurfaceEvent(ev.window.event);\n                switch (ev.window.event)" layer_contents "${layer_contents}")
+        string(REPLACE "    rv = handleevents_pollsdl();"
+            "    rv = handleevents_pollsdl();\n    androidRestoreSurface();" layer_contents "${layer_contents}")
+        string(REPLACE "case SDL_WINDOWEVENT_RESIZED:\n                        if (fullscreen) break;"
+            "case SDL_WINDOWEVENT_RESIZED:\n                        if (fullscreen || mobile_halted || !appactive || sdl_minimized || ev.window.data2 <= 0 || ev.window.data1 < ev.window.data2) break;" layer_contents "${layer_contents}")
+        string(REPLACE "void videoShowFrame(int32_t w)" "static void androidTracePresent();\nvoid videoShowFrame(int32_t w)" layer_contents "${layer_contents}")
+        string(REPLACE "SDL_GL_SwapWindow(sdl_window);" "androidTracePresent();\n            SDL_GL_SwapWindow(sdl_window);" layer_contents "${layer_contents}")
+        string(REPLACE "    if (SDL_UpdateWindowSurface(sdl_window))" "#if DIAGNOSTICS\n    androidTracePresent();\n#endif\n    if (SDL_UpdateWindowSurface(sdl_window))" layer_contents "${layer_contents}")
+        foreach(hook "androidSurfaceEvent(ev.window.event)" "androidRestoreSurface();" "android_surface.inc")
+            string(FIND "${layer_contents}" "${hook}" hook_index)
+            if(hook_index LESS 0)
+                message(FATAL_ERROR "Missing Android surface hook: ${hook}")
+            endif()
+        endforeach()
         string(REPLACE "    if (SDL_MUSTLOCK(sdl_surface)) SDL_LockSurface(sdl_surface);" [=[
     if (!sdl_surface && sdl_window)
         sdl_surface = SDL_GetWindowSurface(sdl_window);
@@ -131,21 +162,90 @@ foreach(layer sdlayer baselayer engine)
             "        PolymostProcessVoxels();" layer_contents "${layer_contents}")
         string(APPEND layer_contents "\n#include \"${EDUKE_ROOT}/source/build/include/android_video_mode.inc\"\n")
     else()
+        string(REPLACE "int engineFPSLimit(bool const throttle)\n{" [=[extern "C" double AndroidGetDisplayRefreshRate();
+int engineFPSLimit(bool const throttle)
+{
+    double const actual = AndroidGetDisplayRefreshRate();
+    if (actual >= 30.0 && actual <= 1000.0) refreshfreq = actual;]=] layer_contents "${layer_contents}")
+        string(REPLACE "    if (r_maxfps == -2)\n        return true;" "    if (r_maxfps == -2) { g_frameDelay = 0; return true; }" layer_contents "${layer_contents}")
         string(REPLACE "    if (!g_mouseEnabled || !appactive || !g_mouseInsideWindow || (osd && osd->flags & OSD_CAPTURE))\n        return 0;"
             "    if (!appactive || (osd && osd->flags & OSD_CAPTURE))\n        return 0;" layer_contents "${layer_contents}")
         string(REPLACE "        *stdout = *fp;\n        *stderr = *fp;" "#ifndef __ANDROID__\n        *stdout = *fp;\n        *stderr = *fp;\n#endif" layer_contents "${layer_contents}")
     endif()
     set(layer_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-${layer}.cpp")
+    nblood_diagnostics(layer_contents)
     file(CONFIGURE OUTPUT "${layer_generated}" CONTENT "${layer_contents}" @ONLY)
     list(APPEND blood_android_engine "${layer_generated}")
 endforeach()
 
-foreach(source mact/src/control audiolib/src/driver_sdl audiolib/src/drivers audiolib/src/fx_man blood/src/menu blood/src/gamemenu blood/src/mirrors blood/src/screen blood/src/sound blood/src/levels blood/src/view blood/src/blood)
+foreach(source build/src/palette mact/src/control audiolib/src/driver_sdl audiolib/src/drivers audiolib/src/fx_man blood/src/menu blood/src/gamemenu blood/src/mirrors blood/src/screen blood/src/sound blood/src/loadsave blood/src/levels blood/src/actor blood/src/demo blood/src/view blood/src/player blood/src/blood)
     set(source_path "${blood_root}/${source}.cpp")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source_path}")
     file(READ "${source_path}" source_contents)
     get_filename_component(source_name "${source}" NAME)
-    if(source_name STREQUAL "menu")
+    if(source_name STREQUAL "actor" OR source_name STREQUAL "view")
+        string(REPLACE "#include \"db.h\"" "#include \"db.h\"\n#include \"${EDUKE_ROOT}/source/build/include/android_runtime_options.h\"\n#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_emission.h\"" source_contents "${source_contents}")
+    endif()
+    if(source_name STREQUAL "palette")
+        # GL4ES may batch glEnd across an equation change. Submit each signed
+        # color pass before changing the equation so green/blue stay subtractive.
+        foreach(eq GL_FUNC_REVERSE_SUBTRACT GL_FUNC_ADD)
+            string(REPLACE "    glBlendEquation(${eq});"
+                "    glFlush();\n    glBlendEquation(${eq});" source_contents "${source_contents}")
+        endforeach()
+    elseif(source_name STREQUAL "player")
+        string(REPLACE "void CheckPickUp(PLAYER *pPlayer)" "#include \"${EDUKE_ROOT}/source/build/include/android_world_tap.h\"\nstatic void CheckSelectedPickup(PLAYER *pPlayer, int requested)" source_contents "${source_contents}")
+        string(REPLACE "        if (pItem->flags&32)" "        if (requested >= 0 && nSprite != requested) continue;\n        if (pItem->flags&32)" source_contents "${source_contents}")
+        string(REPLACE "int ActionScan(PLAYER *pPlayer, int *a2, int *a3)" "void CheckPickUp(PLAYER *pPlayer) { CheckSelectedPickup(pPlayer, -1); }\nint ActionScan(PLAYER *pPlayer, int *a2, int *a3)" source_contents "${source_contents}")
+        string(REPLACE "    if (pInput->keyFlags.action)\n    {\n        int a2, a3;\n        int hit = ActionScan(pPlayer, &a2, &a3);" [=[    AndroidWorldTap tap;
+    int a2 = -1, a3 = -1, hit = -1;
+    if (pPlayer == gMe && numplayers == 1 && !pInput->keyFlags.action &&
+        tap.take(pPlayer->nSprite, {pSprite->x, pSprite->y, pPlayer->zView}, pSprite->ang,
+                 100 + fix16_to_int(pPlayer->q16horiz), 1024,
+                 [](int i) { return sprite[i].statnum == kStatItem ||
+                                    (sprite[i].extra > 0 && xsprite[sprite[i].extra].Push); }) &&
+        (approxDist(pSprite->x-tap.hit.x, pSprite->y-tap.hit.y)>>4) < 64)
+    {
+        // Match direct ActionScan targets, leaving all key and lock checks
+        // and trigger dispatch in the original switch.
+        if (tap.hit.sprite >= 0)
+        {
+            a2 = tap.hit.sprite;
+            a3 = sprite[a2].extra;
+            if (sprite[a2].statnum == kStatItem) CheckSelectedPickup(pPlayer, a2);
+            else if (a3 > 0 && xsprite[a3].Push) hit = 3;
+        }
+        else if (tap.hit.wall >= 0)
+        {
+            a2 = tap.hit.wall;
+            a3 = wall[a2].extra;
+            if (a3 > 0 && xwall[a3].triggerPush) hit = 0;
+            else if (wall[a2].nextsector >= 0)
+            {
+                a2 = wall[a2].nextsector;
+                a3 = sector[a2].extra;
+                if (a3 > 0 && xsector[a3].Wallpush) hit = 6;
+            }
+        }
+        else
+        {
+            a2 = tap.hit.sect;
+            a3 = sector[a2].extra;
+            if (a3 > 0 && xsector[a3].Push) hit = 6;
+        }
+    }
+    if (pInput->keyFlags.action || hit >= 0)
+    {
+        if (pInput->keyFlags.action) hit = ActionScan(pPlayer, &a2, &a3);]=] source_contents "${source_contents}")
+        if(NOT source_contents MATCHES "AndroidWorldTap tap")
+            message(FATAL_ERROR "NBlood player interaction hook no longer matches")
+        endif()
+    elseif(source_name STREQUAL "menu")
+        string(REPLACE "    \"240 FPS\"\n};" "    \"240 FPS\", \"UNLIMITED\"\n};" source_contents "${source_contents}")
+        string(REPLACE "    240\n};" "    240, -2\n};" source_contents "${source_contents}")
+        string(REPLACE "pzFrameLimitStrings, 8, 0" "pzFrameLimitStrings, ARRAY_SIZE(nFrameLimitValues), 0" source_contents "${source_contents}")
+        string(REPLACE "for (int i = 0; i < 8; i++)\n    {\n        if (kMaxFps" "for (unsigned i = 0; i < ARRAY_SIZE(nFrameLimitValues); i++)\n    {\n        if (kMaxFps" source_contents "${source_contents}")
+        string(REPLACE "    g_frameDelay = calcFrameDelay(r_maxfps);" "    g_frameDelay = calcFrameDelay(r_maxfps);\n    AndroidMenuSelectFrameRate(r_maxfps);\n    extern void CONFIG_WriteSettings();\n    CONFIG_WriteSettings();" source_contents "${source_contents}")
         if(NBLOOD_POLYMER_PROBE)
             string(REPLACE "\"POLYMOST\"\n};" "\"POLYMOST\",\n    \"POLYMER\"\n};" source_contents "${source_contents}")
             string(REPLACE "    REND_POLYMOST\n};" "    REND_POLYMOST,\n    REND_POLYMER\n};" source_contents "${source_contents}")
@@ -158,6 +258,20 @@ foreach(source mact/src/control audiolib/src/driver_sdl audiolib/src/drivers aud
     AndroidMenuSelectRenderer(current, selected == REND_CLASSIC ? 0 : selected == REND_POLYMER ? 3 : 2);
     return;
     resolution_t p = { xres]=] source_contents "${source_contents}")
+            string(REPLACE "    menuOptionsDisplayPolymost.Add(&itemOptionsDisplayPolymostYShearing, false);" "" source_contents "${source_contents}")
+            string(REPLACE "    itemOptionsDisplayModeRenderer.pPreDrawCallback = PreDrawVideoModeMenu;" [=[
+    itemOptionsDisplayModeRenderer.pPreDrawCallback = PreDrawVideoModeMenu;
+    itemOptionsDisplayPolymostYShearing.pPreDrawCallback = [](CGameMenuItem *it) {
+        int const mode = videoGetRenderMode();
+        it->bEnable = it->bCanSelect = mode == REND_POLYMOST || mode == REND_POLYMER;
+        it->bNoDraw = !it->bEnable;
+        int const extra = androidPolymerLink.bEnable ? 16 : 0;
+        it->m_nY = 90 + extra;
+        itemOptionsDisplayPolymostYShearing.at20 = r_yshearing;
+        itemOptionsDisplayModeFrameLimit.m_nY = extra + (it->bEnable ? 110 : 90);
+        fpsCounter.m_nY = extra + (it->bEnable ? 130 : 110);
+        itemOptionsDisplayModeApply.m_nY = extra + (it->bEnable ? 150 : 130);
+    };]=] source_contents "${source_contents}")
             string(REPLACE "    menuOptionsDisplayMode.Add(&itemOptionsDisplayModeResolution, true);" "" source_contents "${source_contents}")
             string(REPLACE [=[
     menuOptionsDisplayMode.Add(&itemOptionsDisplayModeRenderer, false);
@@ -169,6 +283,19 @@ foreach(source mact/src/control audiolib/src/driver_sdl audiolib/src/drivers aud
     menuOptionsDisplayMode.Add(&itemOptionsDisplayModeFrameLimit, false);
     menuOptionsDisplayMode.Add(&itemOptionsDisplayModeApply, false);]=] [=[
 #endif
+    BloodPolymerSetup();
+    androidPolymerLink.pPreDrawCallback = [](CGameMenuItem *it) {
+        it->bEnable = it->bCanSelect = videoGetRenderMode() == REND_POLYMER;
+        it->bNoDraw = !it->bEnable;
+    };
+    static CGameMenuItemZBool fpsCounter("FPS COUNTER:", 3, 66, 0, 180, false,
+        [](CGameMenuItemZBool *it) {
+            gShowFps = it->at20;
+            extern void CONFIG_WriteSettings();
+            CONFIG_WriteSettings();
+            if (DIAGNOSTICS) LOG_F(INFO, "NBlood FPS enabled=%d", gShowFps);
+        }, "ON", "OFF");
+    fpsCounter.pPreDrawCallback = [](CGameMenuItem *) { fpsCounter.at20 = gShowFps != 0; };
     int videoItemCount;
     auto const *videoItems = AndroidMenuItems(AndroidMenuScreen::Video, &videoItemCount);
     int videoRow = 0;
@@ -179,6 +306,9 @@ foreach(source mact/src/control audiolib/src/driver_sdl audiolib/src/drivers aud
         {
             case AndroidMenuItem::Renderer: item = &itemOptionsDisplayModeRenderer; break;
             case AndroidMenuItem::FrameLimit: item = &itemOptionsDisplayModeFrameLimit; break;
+            case AndroidMenuItem::PolymerSetup: item = &androidPolymerLink; break;
+            case AndroidMenuItem::FPSCounter: item = &fpsCounter; break;
+            case AndroidMenuItem::YShearing: item = &itemOptionsDisplayPolymostYShearing; break;
             case AndroidMenuItem::Apply: item = &itemOptionsDisplayModeApply; break;
             default: break;
         }
@@ -191,6 +321,11 @@ foreach(source mact/src/control audiolib/src/driver_sdl audiolib/src/drivers aud
     }]=] source_contents "${source_contents}")
             string(REPLACE "        pItem->bEnable = gResolution[itemOptionsDisplayModeResolution.m_nFocus].bppmax > 8;" "        pItem->bEnable = !nogl;" source_contents "${source_contents}")
         endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/nblood_cheats.inc")
+        file(READ "${CMAKE_CURRENT_LIST_DIR}/nblood_cheats.inc" blood_cheats)
+        string(REPLACE "void SetupOptionsMenu(void)\n{" "${blood_cheats}\nvoid SetupOptionsMenu(void)\n{" source_contents "${source_contents}")
+        string(REPLACE "&FXVolume, 0, 256, 48" "&FXVolume, 0, 255, 48" source_contents "${source_contents}")
+        string(REPLACE "&MusicVolume, 0, 256, 48" "&MusicVolume, 0, 255, 48" source_contents "${source_contents}")
         string(REPLACE "void SetupOptionsMenu(void)\n{" [=[
 extern "C" void AndroidOpenControlLayout();
 
@@ -199,7 +334,7 @@ static CGameMenuItemChain androidTouchLayout("ARRANGE TOUCH CONTROLS", 1, 0, 150
 
 void SetupOptionsMenu(void)
 {]=] source_contents "${source_contents}")
-        string(REPLACE "    menuOptions.Add(&itemOptionsChainControl, false);" "    menuOptions.Add(&itemOptionsChainControl, false);\n    menuOptions.Add(&androidTouchLayout, false);" source_contents "${source_contents}")
+        string(REPLACE "    menuOptions.Add(&itemOptionsChainControl, false);" "    menuOptions.Add(&itemOptionsChainControl, false);\n    menuOptions.Add(&androidTouchLayout, false);\n    addBloodCheats();" source_contents "${source_contents}")
         string(REPLACE "    menuMainWithSave.Add(&itemMainSave1, true);" "" source_contents "${source_contents}")
         string(REGEX REPLACE "    menuMainWithSave[.]Add[(]&itemMainSave[2-8], false[)];\n" "" source_contents "${source_contents}")
         string(REPLACE "    menuMainWithSave.Add(&itemBloodQAV, false);" [=[
@@ -229,7 +364,49 @@ void SetupOptionsMenu(void)
     }
     menuMainWithSave.Add(&itemBloodQAV, false);]=] source_contents "${source_contents}")
         set(source_contents "#include \"${EDUKE_ROOT}/source/build/include/android_menu_runtime.h\"\n${source_contents}")
+        string(REPLACE "void SetupOptionsMenu(void)" "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_runtime_menu.inc\"\nvoid SetupOptionsMenu(void)" source_contents "${source_contents}")
+        string(REPLACE "    menuOptionsGame.Add(&itemBloodQAV, false);" [=[
+#if DIAGNOSTICS
+    static CGameMenuItemZBool debugRow("DIAGNOSTICS:", 3, 66, 160, 180, false,
+        [](CGameMenuItemZBool *it) { AndroidSetDiagnostics(it->at20); }, "ON", "OFF");
+    debugRow.pPreDrawCallback = [](CGameMenuItem *) { debugRow.at20 = AndroidDiagnosticsEnabled(); };
+    menuOptionsGame.Add(&debugRow, false);
+#endif
+    static CGameMenuItemZBool objects("INTERACTIVE OBJECTS:", 3, 66, 170, 180, false,
+        [](CGameMenuItemZBool *it) { AndroidSetInteractive(it->at20); }, "ON", "OFF");
+    static CGameMenuItemZBool showUse("  SHOW USE BUTTON:", 3, 66, 180, 180, false,
+        [](CGameMenuItemZBool *it) { AndroidSetShowUse(it->at20); }, "ON", "OFF");
+    objects.pPreDrawCallback = [](CGameMenuItem *) {
+        objects.at20 = AndroidInteractiveEnabled();
+        showUse.at20 = AndroidShowUseEnabled();
+        showUse.bNoDraw = !objects.at20;
+        showUse.bCanSelect = showUse.bEnable = objects.at20;
+    };
+    menuOptionsGame.Add(&objects, false);
+    menuOptionsGame.Add(&showUse, false);
+    menuOptionsGame.Add(&itemBloodQAV, false);]=] source_contents "${source_contents}")
+        string(REPLACE "    menuOptionsSound.Add(&itemOptionsSoundApplyChanges, false);" [=[
+    static CGameMenuItemZBool mp3Row("ENABLE MP3:", 3, 66, 160, 180, true,
+        [](CGameMenuItemZBool *it) { AndroidApplyMusicMp3(it->at20); }, "ON", "OFF");
+    mp3Row.pPreDrawCallback = [](CGameMenuItem *) { mp3Row.at20 = AndroidMusicMp3Enabled(); };
+    menuOptionsSound.Add(&mp3Row, false);
+    itemOptionsSoundApplyChanges.m_nY = 173;
+    menuOptionsSound.Add(&itemOptionsSoundApplyChanges, false);]=] source_contents "${source_contents}")
     elseif(source_name STREQUAL "gamemenu")
+        set(source_contents "#include <SDL.h>\n${source_contents}")
+        # Keep Blood's original save callback, slot numbering and cancel buffer.
+        # During text entry only the editing row can handle a second tap.
+        string(REPLACE "if (!gGameMenuMgr.m_bScanning && bEnable && MOUSEACTIVECONDITIONAL"
+            "if ((!gGameMenuMgr.m_bScanning || bScan) && bEnable && MOUSEACTIVECONDITIONAL" source_contents "${source_contents}")
+        string(REPLACE "        gGameMenuMgr.m_bScanning = true;" [=[
+        gGameMenuMgr.m_bScanning = true;
+        keyFlushScans();
+        keyFlushChars();
+        SDL_StartTextInput();]=] source_contents "${source_contents}")
+        string(REPLACE "gGameMenuMgr.m_bScanning = false;" "gGameMenuMgr.m_bScanning = false;\n            SDL_StopTextInput();" source_contents "${source_contents}")
+        string(REPLACE "    if (bScan && ((int)totalclock & 32))\n        gMenuTextMgr.DrawText(\"_\", m_nFont, x, m_nY, shade, pal, false);"
+            "    if (bScan) gMenuTextMgr.DrawText(at37 ? \"TAP SLOT TO SAVE\" : \"TAP SLOT TO OVERWRITE\", m_nFont, 20, 165, -64, 0, true);\n    if (bScan && ((int)totalclock & 32))\n        gMenuTextMgr.DrawText(\"_\", m_nFont, x, m_nY, shade, pal, false);" source_contents "${source_contents}")
+
         string(REPLACE [=[
     gMenuTextMgr.DrawText(m_pzText, m_nFont, x, m_nY, shade, pal, true);
     if (bEnable && MOUSEACTIVECONDITIONAL(!gGameMenuMgr.MouseOutsideBounds(&gGameMenuMgr.m_mousepos, x<<16, y<<16, width<<16, height<<16)))]=] [=[
@@ -272,6 +449,8 @@ void SetupOptionsMenu(void)
         string(REPLACE "void CGameMenuMgr::Draw(void)\n{" [=[
 void CGameMenuMgr::Draw(void)
 {
+    extern void androidBeginMenu2D();
+    androidBeginMenu2D();
     extern bool g_nbloodMenuTouchPending;
     extern vec2_t g_nbloodMenuPress;
     if (g_nbloodMenuTouchPending)
@@ -307,15 +486,140 @@ void PolymerRORCallback]=] source_contents "${source_contents}")
     elseif(source_name STREQUAL "screen")
         string(REPLACE "#ifdef USE_OPENGL\n    glrendmode = REND_POLYMOST;\n#endif\n    engineInit();"
             "    engineInit();" source_contents "${source_contents}")
+    elseif(source_name STREQUAL "levels")
+        string(REPLACE "void levelLoadDefaults(void)" "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_cryptic.inc\"\nvoid levelLoadDefaults(void)" source_contents "${source_contents}")
+        string(REPLACE "gEpisodeCount = i;" "gEpisodeCount = i;\n    appendCryptic();" source_contents "${source_contents}")
+    elseif(source_name STREQUAL "loadsave")
+        string(REPLACE "    InitSectorFX();" "    extern void androidEpisodeArt(const GAMEOPTIONS &);\n    androidEpisodeArt(gGameOptions);\n    InitSectorFX();" source_contents "${source_contents}")
     elseif(source_name STREQUAL "sound")
+        string(REPLACE "    InitMusicDevice();" "    InitMusicDevice();\n    LOG_F(INFO, \"Blood MIDI device=%d FX=%d music=%d\", int(MIDI_GetDevice()), FXVolume, MusicVolume);" source_contents "${source_contents}")
         string(REPLACE "void InitMusicDevice(void)\n{" "void InitMusicDevice(void)\n{\n    NBloodAndroidMidiDefaults(MusicDevice, SF2_BankFile, sizeof(SF2_BankFile));" source_contents "${source_contents}")
         string(REPLACE "        int32_t retval = MUSIC_PlaySong" "        MUSIC_SetVolume(MusicVolume);\n        int32_t retval = MUSIC_PlaySong" source_contents "${source_contents}")
         string(REPLACE "        bWaveMusic = false;\n        ALIGNED_FREE_AND_NULL(pSongPtr);" "        bWaveMusic = false;\n        LOG_F(INFO, \"NBlood MIDI playing: %s%s\", fp < 0 ? \"SOUND.RFF/\" : \"\", songName);\n        ALIGNED_FREE_AND_NULL(pSongPtr);" source_contents "${source_contents}")
         string(REPLACE "        MUSIC_SetVolume(MusicVolume);\n        MUSIC_SetVolume(MusicVolume);" "        MUSIC_SetVolume(MusicVolume);" source_contents "${source_contents}")
         string(REPLACE "    int32_t fp = S_OpenAudio(songName, 0, 1);" "    hSong = gSoundRes.Lookup(songName, \"MID\");\n    int32_t fp = hSong ? -1 : S_OpenAudio(songName, 0, 1);" source_contents "${source_contents}")
         set(source_contents "#include <stddef.h>\nvoid NBloodAndroidMidiDefaults(int &, char *, size_t);\n${source_contents}")
+        include("${CMAKE_CURRENT_LIST_DIR}/nblood-music.cmake")
+    elseif(source_name STREQUAL "actor")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/nblood_lights.inc")
+        file(READ "${CMAKE_CURRENT_LIST_DIR}/nblood_lights.inc" android_lights)
+        # The renderer rebuilds its light array on map and mode changes.
+        # Drop old ownership before any slot can be recycled for a map light.
+        string(APPEND source_contents [=[
+#ifdef POLYMER
+void NBloodForgetLightSlots()
+{
+    for (auto &entry : gPolymerLight)
+    {
+        entry.lightptr = nullptr;
+        entry.lightId = -1;
+        entry.lightcount = 0;
+        entry.lightmaxrange = 0;
+    }
+}
+#endif
+]=])
+        set(light_hook "        if (pr_lighting != 1)\n            return;\n\n        switch (pSprite->statnum)")
+        string(FIND "${source_contents}" "${light_hook}" light_index)
+        if(light_index LESS 0)
+            message(FATAL_ERROR "Missing NBlood actDoLight hook")
+        endif()
+        string(REPLACE "${light_hook}" [=[
+        auto &owned = gPolymerLight[nSprite];
+        if (!owned.lightptr) owned.lightcount = 0;
+        if (pr_lighting != 1)
+        {
+            if (owned.lightptr) DeleteLight(nSprite);
+            owned.lightcount = 0;
+            return;
+        }
+        /*ANDROID_DECORATION_LIGHTS*/
+        // A disabled/deleted FX must not retain a previous decoration's slot.
+        if (owned.lightcount && pSprite->statnum != kStatProjectile && pSprite->statnum != kStatFlare &&
+            pSprite->statnum != kStatThing)
+        {
+            DeleteLight(nSprite);
+            owned.lightcount = 0;
+        }
+        /*ANDROID_MOVING_LIGHTS*/
+        switch (pSprite->statnum)]=] source_contents "${source_contents}")
+        string(REPLACE "/*ANDROID_DECORATION_LIGHTS*/" "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_decorations.inc\"" source_contents "${source_contents}")
+        string(REPLACE "/*ANDROID_MOVING_LIGHTS*/" "${android_lights}" source_contents "${source_contents}")
+    elseif(source_name STREQUAL "demo")
+        string(REPLACE "bool CDemo::SetupPlayback(const char *pzFile)\n{" [=[
+bool androidMenuDemo = false;
+bool CDemo::SetupPlayback(const char *pzFile)
+{
+    androidMenuDemo = pzFile == nullptr;]=] source_contents "${source_contents}")
     elseif(source_name STREQUAL "view")
+        # Retail CRC does not guarantee the optional widescreen pack exists.
+        string(REPLACE "    if ((blood_globalflags&BLOOD_FORCE_WIDELOADSCREEN)"
+            [=[    auto const hasTile = [](int id) { return tilesiz[id].x > 0 && tilesiz[id].y > 0; };
+    bool const hasWideArt = hasTile(kLoadScreenWideBack) && hasTile(kLoadScreenWideLeft)
+                         && hasTile(kLoadScreenWideRight) && hasTile(kLoadScreenWideMiddle);
+    if (yxaspect < 65536 && !hasWideArt)
+    {
+        rotatesprite(160<<16, 100<<16, 65536, 0, kLoadScreen, 0, 0, 64+8+2, 0, 0, xdim-1, ydim-1);
+        return;
+    }
+    if ((blood_globalflags&BLOOD_FORCE_WIDELOADSCREEN)]=] source_contents "${source_contents}")
+        set(source_contents "#include \"${EDUKE_ROOT}/source/build/include/android_menu_runtime.h\"\n${source_contents}")
+        string(REPLACE "        if (gShowFps)\n        {" [=[        if (gShowFps == 1)
+        {
+            auto const pos = AndroidGetFpsPosition(xdim, ydim);
+            int const value = ClipRange(Blrintf(lastFPS), 0, 9999);
+            // 2190 is the original HP art. 9220 lives in the optional widescreen pack.
+            int const zoom = pos.zoom;
+            int const tile = tilesiz[2190].x > 0 ? 2190 : kSBarNumberHealth;
+            int const digits = value >= 1000 ? 4 : value >= 100 ? 3 : value >= 10 ? 2 : 1;
+            int const halfWidth = (digits-1) * (tilesiz[tile].x+1) * zoom / 131072;
+            int const left = max(0, pos.x - halfWidth);
+            DrawStatNumber("%d", value, tile, left, pos.y, -128, 0, RS_ALIGN_L, zoom);
+#if DIAGNOSTICS
+            static bool reported = false;
+            if (!reported && value > 0)
+            {
+                LOG_F(INFO, "NBlood FPS submitted tile=%d size=%dx%d value=%d x=%d y=%d zoom=%d",
+                      tile, tilesiz[tile].x, tilesiz[tile].y, value, left, pos.y, zoom);
+                reported = true;
+            }
+#endif
+        }
+        else if (gShowFps > 1)
+        {]=] source_contents "${source_contents}")
+        # Adjust temporary display sprites only. Keep unlit torches and original ART intact.
+        string(REPLACE "                        pTSprite->picnum++;\n                        viewAddEffect(nTSprite, kViewEffectTorchHigh);" [=[                        pTSprite->picnum++;
+                        if (AndroidBloodLightsEnabled()) pTSprite->shade = -128;
+                        viewAddEffect(nTSprite, kViewEffectTorchHigh);]=] source_contents "${source_contents}")
+        string(REPLACE "        pTSprite->shade = ClipRange(nShade, -128, 127);" [=[        pTSprite->shade = ClipRange(nShade, -128, 127);
+        if ((pTSprite->statnum != kStatDecoration || AndroidBloodLightsEnabled()) && bloodEmission(pTSprite->statnum, pTSprite->type, nTile, !pTXSprite || pTXSprite->state).bright)
+            pTSprite->shade = -128;
+        if ((pTSprite->statnum == kStatProjectile || pTSprite->statnum == kStatFlare) &&
+            (pTSprite->type == kMissileFlareRegular || pTSprite->type == kMissileFlareAlt))
+            pTSprite->shade = -128;]=] source_contents "${source_contents}")
+        string(REPLACE "void viewDrawScreen(void)\n{" [=[void viewDrawScreen(void)
+{
+    extern bool androidMenuDemo;
+    bool const hideDemoHud = androidMenuDemo && gDemo.at1 && CGameMenuMgr::m_bActive;]=] source_contents "${source_contents}")
+        string(REPLACE "if (gAimReticle)" "if (!hideDemoHud && gAimReticle)" source_contents "${source_contents}")
+        # Preserve UpdateFrame for users with a reduced 3D viewport.
+        string(REPLACE "    UpdateStatusBar(arg);" [=[    extern bool androidMenuDemo;
+    if (!(androidMenuDemo && gDemo.at1 && CGameMenuMgr::m_bActive))
+        UpdateStatusBar(arg);]=] source_contents "${source_contents}")
+        string(REPLACE "    if (byte_1A76C6)\n    {\n        DrawStatSprite(2048," "    if (!hideDemoHud && byte_1A76C6)\n    {\n        DrawStatSprite(2048," source_contents "${source_contents}")
+        string(REPLACE "    viewDisplayMessage();\n    CalcFrameRate();" "    if (!hideDemoHud) viewDisplayMessage();\n    CalcFrameRate();" source_contents "${source_contents}")
+        string(REPLACE "    viewDrawMapTitle();\n    viewDrawAimedPlayerName();\n    viewPrintFPS();" [=[    if (!hideDemoHud)
+    {
+        viewDrawMapTitle();
+        viewDrawAimedPlayerName();
+        viewPrintFPS();
+    }]=] source_contents "${source_contents}")
+        string(REPLACE "        gViewMap.Process(cX, cY, nAng);" [=[
+        extern void NBloodApplyMapGestures();
+        NBloodApplyMapGestures();
+        gViewMap.Process(cX, cY, nAng);]=] source_contents "${source_contents}")
         set(source_contents "#include <SDL.h>\n${source_contents}")
+        if(DIAGNOSTICS)
         string(REPLACE "void viewDrawScreen(void)\n{" [=[
 void viewDrawScreen(void)
 {
@@ -361,7 +665,19 @@ void viewDrawScreen(void)
         gView->pSprite->cstat = bakCstat;
 
         if (nTilt]=] source_contents "${source_contents}")
+        endif()
     elseif(source_name STREQUAL "blood")
+        string(REPLACE "    if (dbLoadMap(pOpt" "    extern void androidEpisodeArt(const GAMEOPTIONS &);\n    androidEpisodeArt(*pOpt);\n    if (dbLoadMap(pOpt" source_contents "${source_contents}")
+        string(REPLACE "    if (gDoQuickSave)" [=[
+    extern int NBloodTakeQuickAction();
+    if (!gDoQuickSave && gGameStarted && gGameOptions.nGameType == kGameTypeSinglePlayer)
+        gDoQuickSave = NBloodTakeQuickAction();
+    if (gDoQuickSave)]=] source_contents "${source_contents}")
+        string(REPLACE "void StartLevel(GAMEOPTIONS *pOpt)\n{" [=[
+void StartLevel(GAMEOPTIONS *pOpt)
+{
+    LOG_F(INFO, "NBlood level start E%dM%d", pOpt->nEpisode+1, pOpt->nLevel+1);]=] source_contents "${source_contents}")
+        if(DIAGNOSTICS)
         string(REPLACE "                    viewDrawScreen();" [=[
                     auto const sceneStart = SDL_GetPerformanceCounter();
                     viewDrawScreen();
@@ -379,6 +695,7 @@ void viewDrawScreen(void)
                 measuredFrames = 0;
                 sceneTicks = presentTicks = 0;
             }]=] source_contents "${source_contents}")
+        endif()
         string(REPLACE "    scrSetGameMode(gSetup.fullscreen, gSetup.xdim, gSetup.ydim, gSetup.bpp);"
             "    scrSetGameMode(gSetup.fullscreen, gSetup.xdim, gSetup.ydim, gSetup.bpp);\n    LOG_F(INFO, \"NBlood video startup: renderer=%s (%d) depth=%d\", videoGetRenderMode() == REND_POLYMER ? \"Polymer\" : videoGetRenderMode() == REND_POLYMOST ? \"Polymost\" : \"Classic\", videoGetRenderMode(), bpp);"
             source_contents "${source_contents}")
@@ -399,7 +716,7 @@ void viewDrawScreen(void)
                     CONFIG_WriteSetup(0);
                 }
                 LOG_F(INFO, "NBlood renderer switch: requested=%d active=%d success=%d", renderer, videoGetRenderMode(), applied);
-                AndroidMenuReportRenderer(applied ? mode : -1);
+                AndroidMenuReportRenderer(applied ? (mode == 2 && bpp == 16 ? 1 : mode) : -1);
             }
             MUSIC_Update();
             CONTROL_BindsEnabled]=] source_contents "${source_contents}")
@@ -409,9 +726,11 @@ void viewDrawScreen(void)
     static bool frameJustDrawn;
     extern int mobile_halted;
     extern bool nblood_resumed;
+#if DIAGNOSTICS
     uint64_t sceneTicks = 0, presentTicks = 0;
     int measuredFrames = 0;
     uint64_t const performanceFrequency = SDL_GetPerformanceFrequency();
+#endif
     while (!gQuitGame)
     {
         gameHandleEvents();
@@ -426,6 +745,12 @@ void viewDrawScreen(void)
         if (nblood_resumed)
         {
             nblood_resumed = false;
+#ifdef POLYMER
+            extern void NBloodReportPolymer(const char *);
+            if (videoGetRenderMode() == REND_POLYMER) NBloodReportPolymer("resume");
+#endif
+            LOG_F(INFO, "NBlood resume active=%d E%dM%d ticks=%d", int(gGameStarted),
+                  gGameOptions.nEpisode+1, gGameOptions.nLevel+1, int(gFrameClock));
             gNetFifoClock = totalclock;
         }
 ]=] source_contents "${source_contents}")
@@ -452,11 +777,33 @@ void viewDrawScreen(void)
         endif()
     endif()
     set(source_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-${source_name}.cpp")
+    nblood_diagnostics(source_contents)
     file(CONFIGURE OUTPUT "${source_generated}" CONTENT "${source_contents}" @ONLY)
     get_filename_component(source_parent "${source_path}" DIRECTORY)
     set_source_files_properties("${source_generated}" PROPERTIES INCLUDE_DIRECTORIES "${source_parent}")
     list(APPEND blood_android_engine "${source_generated}")
 endforeach()
+
+# Keep the native Blood cache format and share the validated reader.
+set(vox_source "${blood_root}/build/src/texcache.cpp")
+set(vox_shared "${EDUKE_ROOT}/source/build/src/texcache.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vox_source}" "${vox_shared}")
+file(READ "${vox_source}" vox_original)
+file(READ "${vox_shared}" vox_validated)
+foreach(kind original validated)
+    string(FIND "${vox_${kind}}" "voxmodel_t* voxcache_fetchvoxmodel(" begin_${kind})
+    string(FIND "${vox_${kind}}" "void voxcache_writevoxmodel(" end_${kind})
+    if(begin_${kind} LESS 0 OR end_${kind} LESS begin_${kind})
+        message(FATAL_ERROR "Unexpected voxel cache reader")
+    endif()
+endforeach()
+string(SUBSTRING "${vox_original}" 0 ${begin_original} vox_prefix)
+string(SUBSTRING "${vox_original}" ${end_original} -1 vox_suffix)
+math(EXPR reader_size "${end_validated} - ${begin_validated}")
+string(SUBSTRING "${vox_validated}" ${begin_validated} ${reader_size} vox_reader)
+list(REMOVE_ITEM blood_engine "${vox_source}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/nblood-texcache.cpp" CONTENT "${vox_prefix}${vox_reader}${vox_suffix}" @ONLY)
+list(APPEND blood_engine "${CMAKE_CURRENT_BINARY_DIR}/nblood-texcache.cpp")
 
 add_library(nblood SHARED nblood_android.cpp "${blood_config_generated}" "${blood_input_generated}"
     "${EDUKE_ROOT}/source/audiolib/src/music.cpp"
@@ -467,6 +814,7 @@ target_include_directories(nblood PRIVATE "${blood_root}/blood/src")
 foreach(component build audiolib mact libsmackerdec voidwrap glad imgui)
     target_include_directories(nblood PRIVATE "${blood_root}/${component}/include")
 endforeach()
+
 target_compile_definitions(nblood PRIVATE RENDERTYPESDL=1 SDL_TARGET=2 NOASM=1
     NOONE_EXTENSIONS=1 NETCODE_DISABLE DEBUGGINGAIDS=0)
 target_compile_options(nblood PRIVATE -funsigned-char -fno-strict-aliasing -fexceptions)
@@ -520,6 +868,7 @@ void polymost_glinit()
         "    if (!gotcache && waloff[dapic] && glinfo.texcompr && glusetexcache && glusetexcompr == 2 && dapic < MAXUSERTILES)"
         polymost_contents "${polymost_contents}")
     set(polymost_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-polymost.cpp")
+    nblood_diagnostics(polymost_contents)
     file(CONFIGURE OUTPUT "${polymost_generated}" CONTENT "${polymost_contents}" @ONLY)
     target_sources(nblood PRIVATE "${polymost_generated}")
     set(polymer_source "${EDUKE_ROOT}/source/build/src/polymer.cpp")
@@ -549,12 +898,11 @@ static bool polymost_prepareHudClientArrays() { return false; }
     string(REPLACE "getshadefactor(shade)" "getshadefactor(shade, palnum)" polymer_contents "${polymer_contents}")
     string(REPLACE "(GLubyte)(getshadefactor(shade, palnum) * 0xFF)" "(GLubyte)(getshadefactor(shade, pal) * 0xFF)"
         polymer_contents "${polymer_contents}")
-    string(REPLACE "    int32_t         i, j, t = timerGetTicks();" [=[
-    pr_artmapping = 0;
-    pr_shadows = 0;
-    pr_maxlightpasses = r_pr_maxlightpasses = clamp(r_pr_maxlightpasses, 1, 2);
-    LOG_F(INFO, "NBlood shared Polymer initialization");
-    int32_t         i, j, t = timerGetTicks();]=] polymer_contents "${polymer_contents}")
+    string(REPLACE "    int32_t         i, j, t = AndroidProbeEnabled() ? timerGetTicks() : 0;" [=[
+    // Use the configured pass budget, including zero. Shadow FBO limits
+    // belong to the shared renderer and do not constrain point lights.
+    pr_maxlightpasses = r_pr_maxlightpasses;
+    int32_t         i, j, t = AndroidProbeEnabled() ? timerGetTicks() : 0;]=] polymer_contents "${polymer_contents}")
     string(REPLACE [=[
     if (usevoxels && !(spriteext[spritenum].flags & SPREXT_NOTMD)
         && (!depth || mirrors[depth-1].plane))
@@ -568,10 +916,38 @@ static bool polymost_prepareHudClientArrays() { return false; }
         return;
     if (tsprflags & TSPR_FLAGS_SLAB)
         return;]=] polymer_contents "${polymer_contents}")
+    string(REPLACE "    lightcount = 0;\n#ifdef __ANDROID__\n    androidLightOrderDirty = true;" [=[    lightcount = 0;
+    extern void NBloodForgetLightSlots();
+    NBloodForgetLightSlots();
+#ifdef __ANDROID__
+    androidLightOrderDirty = true;]=] polymer_contents "${polymer_contents}")
+    # Only attempt indexed uploads when both original art and its palette are available.
+    string(REPLACE "polymer_eligible_for_artmap(tilenum, pth))"
+        "polymer_eligible_for_artmap(tilenum, pth) && waloff[tilenum] && basepaltable[curbasepal] && palookup[(uint8_t)pal])"
+        polymer_contents "${polymer_contents}")
+    string(REPLACE "    // --------- bit validation" [=[    if (!pr_lighting || !pr_maxlightpasses) matlightcount = 0;
+    // --------- bit validation]=] polymer_contents "${polymer_contents}")
+    string(REPLACE "int32_t             polymer_init(void)" [=[
+void NBloodReportPolymer(const char *phase)
+{
+    if (DIAGNOSTICS) LOG_F(INFO, "Blood Polymer %s lighting=%d passes=%d/%d shadows=%d maps=%d/%d allocated=%d detail=%d/%d art=%d/%d",
+          phase, pr_lighting, pr_maxlightpasses, r_pr_maxlightpasses, pr_shadows,
+          pr_shadows ? min(pr_shadowcount, androidShadowTargets) : 0, pr_shadowcount,
+          androidShadowTargets, clamp(pr_shadowdetail,0,2), pr_shadowdetail, int(polymer_useartmapping()), pr_artmapping);
+}
+int32_t             polymer_init(void)]=] polymer_contents "${polymer_contents}")
+    string(REPLACE "    // Prime highpalookup maps" "    NBloodReportPolymer(\"init\");\n    // Prime highpalookup maps" polymer_contents "${polymer_contents}")
+    string(REPLACE "            // smooth model shadows" [=[            static bool reportedShadow = false;
+            if (DIAGNOSTICS && !reportedShadow)
+            {
+                LOG_F(INFO, "Blood Polymer first shadow target=%d", prlights[i].rtindex);
+                reportedShadow = true;
+            }
+            // smooth model shadows]=] polymer_contents "${polymer_contents}")
     string(REPLACE "    lightcount++;" [=[
     lightcount++;
     static bool reportedRegistration;
-    if (!reportedRegistration)
+    if (DIAGNOSTICS && !reportedRegistration)
     {
         LOG_F(INFO, "NBlood Polymer point light registered: id=%d sector=%d range=%d",
               lighti, light->sector, light->range);
@@ -632,7 +1008,7 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
         glMatrixMode(GL_MODELVIEW);]=] polymer_contents "${polymer_contents}")
     string(REPLACE "        polymer_unbindmaterial(materialbits);\n\n        if (plane->lightcount" [=[
         static bool reportedWorldLight;
-        if (!reportedWorldLight && (materialbits & (1 << PR_BIT_POINT_LIGHT)))
+        if (DIAGNOSTICS && !reportedWorldLight && (materialbits & (1 << PR_BIT_POINT_LIGHT)))
         {
             LOG_F(INFO, "NBlood shared Polymer submitted dynamic point lighting on world geometry");
             reportedWorldLight = true;
@@ -662,7 +1038,7 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
     string(REPLACE "            bloodPortalCallback(portalSector, -1, -mirrorlist[i].wallnum, &portalSector, &px, &py, &pz);" [=[
             bloodPortalCallback(portalSector, -1, -mirrorlist[i].wallnum, &portalSector, &px, &py, &pz);
             static bool reportedPortal;
-            if (!reportedPortal && portalSector != mirrorlist[i].sectnum)
+            if (DIAGNOSTICS && !reportedPortal && portalSector != mirrorlist[i].sectnum)
             {
                 LOG_F(INFO, "NBlood Polymer portal: sector=%d linked=%d kind=%d",
                       mirrorlist[i].sectnum, portalSector, -mirrorlist[i].wallnum);
@@ -673,7 +1049,7 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
         polymer_contents "${polymer_contents}")
     string(REPLACE "    buildgl_setEnabled(GL_TEXTURE_2D);\n    i = 0;\n    j = 0;\n    int32_t const increment" [=[
     static int16_t reportedSky = -1;
-    if (reportedSky != tilenum)
+    if (DIAGNOSTICS && reportedSky != tilenum)
     {
         LOG_F(INFO, "NBlood Polymer sky: base=%d first=%d size=%dx%d tiles=%d shade=%d",
               tilenum, skyTiles[0], tilesiz[skyTiles[0]].x, tilesiz[skyTiles[0]].y, numskytiles, shade);
@@ -689,6 +1065,7 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
         "    buildgl_bindSamplerObject(0, 0);\n    buildgl_setDisabled(GL_TEXTURE_2D);\n    if (skyCull) buildgl_setEnabled(GL_CULL_FACE);\n}\n\nstatic void         polymer_drawskybox"
         polymer_contents "${polymer_contents}")
     set(polymer_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-polymer.cpp")
+    nblood_diagnostics(polymer_contents)
     file(CONFIGURE OUTPUT "${polymer_generated}" CONTENT "${polymer_contents}" @ONLY)
     target_sources(nblood PRIVATE "${polymer_generated}")
     set(voxel_source "${blood_root}/build/src/voxmodel.cpp")
@@ -700,7 +1077,8 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
     file(CONFIGURE OUTPUT "${voxel_generated}" CONTENT "${voxel_contents}" @ONLY)
     target_sources(nblood PRIVATE "${voxel_generated}")
     target_sources(nblood PRIVATE "${EDUKE_ROOT}/source/build/src/glsurface.cpp")
-    foreach(module glbuild mdsprite tilepacker)
+    nblood_profiled_mdsprite()
+    foreach(module glbuild tilepacker)
         target_sources(nblood PRIVATE "${blood_root}/build/src/${module}.cpp")
     endforeach()
     foreach(shader polymost1Frag polymost1Vert)
@@ -711,7 +1089,7 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
         target_sources(nblood PRIVATE "${shader_cpp}")
     endforeach()
     target_sources(nblood PRIVATE "${blood_root}/glad/src/glad.c" "${blood_root}/imgui/src/imgui_impl_opengl3.cpp")
-    target_compile_definitions(nblood PRIVATE USE_OPENGL=1 POLYMER=1 POLYMER_FRAME_PROFILE=1 USE_GLEXT=1 IMGUI_IMPL_OPENGL_ES2=1)
+    target_compile_definitions(nblood PRIVATE NBLOOD_ANDROID_RENDER=1 USE_OPENGL=1 POLYMER=1 POLYMER_FRAME_PROFILE=1 USE_GLEXT=1 IMGUI_IMPL_OPENGL_ES2=1)
     target_include_directories(nblood PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../third_party/gl4es/include")
     target_link_libraries(nblood PRIVATE GL EGL GLESv2)
 endif()

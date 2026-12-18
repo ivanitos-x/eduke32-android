@@ -41,6 +41,50 @@ public final class GameActivity extends SDLActivity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private OnBackInvokedCallback systemBackCallback;
 
+    private static native void nativeRuntimeOptions(boolean diagnostics, boolean mp3, int options);
+    private static native void nativeWorldTap(float x, float y);
+    private volatile int worldOptions;
+    private boolean interactive() { return (worldOptions & 4) != 0; }
+    private boolean hideUse() { return interactive() && (worldOptions & 8) == 0; }
+    private volatile boolean diagnosticsEnabled;
+    private RuntimeDiagnostics diagnostics;
+
+    // Both options belong to the shared game process, independent of preset.
+    public void setRuntimeOptions(int flags) {
+        boolean enabled = org.libsdl.app.BuildConfig.DIAGNOSTICS && (flags & 1) != 0;
+        diagnosticsEnabled = enabled;
+        worldOptions = flags & 28;
+        runOnUiThread(() -> {
+            if (touchControls != null) {
+                touchControls.cancelPointers();
+                touchControls.invalidate();
+            }
+        });
+        android.content.SharedPreferences.Editor edit = getSharedPreferences("runtime_options", MODE_PRIVATE)
+                .edit().putInt("world", worldOptions).putBoolean("mp3", (flags & 2) != 0);
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS) edit.putBoolean("diagnostics", enabled);
+        if (!edit.commit()) DiagnosticApp.stage("Could not save runtime settings");
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS) runOnUiThread(this::syncDiagnostics);
+    }
+
+    private void syncDiagnostics() {
+        if (!diagnosticsEnabled || isFinishing() || isDestroyed()) {
+            if (diagnostics != null) diagnostics.close();
+            diagnostics = null;
+        } else if (diagnostics == null && mLayout != null && mSurface != null) {
+            diagnostics = new RuntimeDiagnostics(this, mLayout, mSurface, touchControls, mainHandler);
+        }
+    }
+
+    public void updateDiagnostics(String gpu, int renderer, int width, int height, int fps, int hz) {
+        if (!org.libsdl.app.BuildConfig.DIAGNOSTICS || !diagnosticsEnabled) return;
+        runOnUiThread(() -> {
+            if (diagnosticsEnabled && diagnostics != null)
+                diagnostics.update(gpu, renderer, width, height, fps, hz);
+        });
+    }
+
+    private static native void nativeFpsLayout(float x, float y, float size);
     private static native void nativeAction(int action, boolean down);
     private static native void nativeLook(float yaw, float pitch);
     private static native void nativePreferBigCores(boolean enabled);
@@ -54,6 +98,22 @@ public final class GameActivity extends SDLActivity {
     private static native void nativeMapPan(float dx, float dy);
     private static native void nativeMapRotate(float radians);
     private boolean blankTapActive;
+    private final java.util.HashMap<Integer,Runnable> pendingTapReleases = new java.util.HashMap<>();
+    private void pulseAction(int action) {
+        Runnable previous=pendingTapReleases.remove(action);
+        if(previous!=null) mainHandler.removeCallbacks(previous);
+        else nativeAction(action,true);
+        Runnable release=()->{ pendingTapReleases.remove(action); nativeAction(action,false); };
+        pendingTapReleases.put(action,release);
+        mainHandler.postDelayed(release,100);
+    }
+    private void releaseTapActions() {
+        for(java.util.Map.Entry<Integer,Runnable> entry:pendingTapReleases.entrySet()) {
+            mainHandler.removeCallbacks(entry.getValue());
+            nativeAction(entry.getKey(),false);
+        }
+        pendingTapReleases.clear();
+    }
     private boolean volumeFireEnabled, volumeFireHeld, touchFireHeld, volumeKeyCaptured;
     private void setFireSource(boolean physical, boolean down) {
         boolean before=volumeFireHeld || touchFireHeld;
@@ -114,11 +174,31 @@ public final class GameActivity extends SDLActivity {
         }
     };
 
+    private GameSession session;
+    private void traceSession(String event) {
+        DiagnosticApp.stage("Game session "+event+" pid="+android.os.Process.myPid()
+                +" task="+getTaskId()+" activity="+Integer.toHexString(System.identityHashCode(this))
+                +" preset="+GamePreset.fromId(getIntent().getStringExtra("game_preset")).id);
+    }
+
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        if (GameSession.expected(this,intent) &&
+                !intent.getStringExtra(GameSession.SIGNATURE).equals(getIntent().getStringExtra(GameSession.SIGNATURE))) {
+            if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("handoff to "+intent.getStringExtra("game_preset"));
+            GameSession.retryAfterExit(this,intent);
+            return;
+        }
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("reattach");
+    }
+
     @Override protected void onResume() {
         super.onResume();
         hideGameSystemBars();
         if(mBrokenLibraries) { DiagnosticApp.stage("Game resume: native libraries unavailable");return; }
-        DiagnosticApp.stage("Game resumed");
+        lastReportedRefreshRate=0;
+        requestSmoothDisplayMode();
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("resume");
         volumeKeyCaptured=false;
         volumeFireEnabled=getSharedPreferences("launcher_settings",Context.MODE_MULTI_PROCESS)
                 .getBoolean("volume_up_fire",false);
@@ -150,8 +230,8 @@ public final class GameActivity extends SDLActivity {
 
     @Override protected void onPause() {
         if(mBrokenLibraries) { super.onPause();return; }
-        DiagnosticApp.stage("Game paused");
-        releaseFireSources();volumeKeyCaptured=false;
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("pause");
+        releaseFireSources();releaseTapActions();volumeKeyCaptured=false;
         mainHandler.removeCallbacks(refreshTouchVisibility);
         blankTapActive = false;
         if (touchControls != null) touchControls.cancelPointers();
@@ -174,7 +254,7 @@ public final class GameActivity extends SDLActivity {
         if (display == null) return;
         float actual = display.getRefreshRate();
         nativeDisplayRefreshRate(actual);
-        if (Math.abs(actual - lastReportedRefreshRate) > .5f) {
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled && Math.abs(actual - lastReportedRefreshRate) > .5f) {
             android.util.Log.i("EDuke32", "Display refresh: " + actual + " Hz (requested " + requestedRefreshRate + ")");
             lastReportedRefreshRate = actual;
         }
@@ -202,19 +282,64 @@ public final class GameActivity extends SDLActivity {
         return rates.stream().mapToInt(Integer::intValue).toArray();
     }
 
+    private String frameRateKey() {
+        return "display_rate_" + getIntent().getStringExtra("game_preset");
+    }
+
     public void setMenuFrameRate(int rate) {
         runOnUiThread(() -> {
             menuFrameRate = rate;
+            getSharedPreferences("game_display", MODE_PRIVATE).edit().putInt(frameRateKey(),rate).apply();
             requestSmoothDisplayMode();
         });
     }
 
+    private static native boolean nativeLiveRenderer(int mode, boolean cancel);
+    private int liveMode = -1;
+    private int videoSerial;
+    void requestLiveRenderer(RendererMode target) {
+        if (mBrokenLibraries || isFinishing()) return;
+        if (target.id.equals(getIntent().getStringExtra("session_renderer")) && liveMode < 0) return;
+        // The shared transition changes renderer, but cannot renegotiate EGL color depth.
+        if (target == RendererMode.POLYMOST_16 || RendererMode.POLYMOST_16.id.equals(
+                getIntent().getStringExtra("session_renderer"))) {
+            reportVideoError("Color depth changes require a fresh launch. Save and quit when ready. Your game is still running.");
+            return;
+        }
+        int mode = target.ordinal();
+        if (liveMode >= 0 || !nativeLiveRenderer(mode, false)) {
+            reportVideoError("Video change already pending. Your game is still running.");
+            return;
+        }
+        liveMode = mode;
+        final int serial = ++videoSerial;
+        DiagnosticApp.stage("Live renderer requested="+target.id);
+        mainHandler.postDelayed(() -> {
+            if (serial == videoSerial && !isFinishing() && liveMode == mode && nativeLiveRenderer(mode, true)) {
+                liveMode = -1;
+                reportVideoError("Renderer unchanged. Open Video Mode in the game or launch again inside a level.");
+            }
+        }, 5000);
+    }
+
     public void onMenuRendererResult(int mode) {
         runOnUiThread(() -> {
-            if (mode < 0) {
+            int requested = liveMode;
+            liveMode = -1;
+            ++videoSerial;
+            if (isFinishing() || isDestroyed()) return;
+            if (mode < 0 || mode >= RendererMode.values().length) {
+                DiagnosticApp.stage("Video transition rejected, previous renderer retained");
                 android.widget.Toast.makeText(this, "Renderer could not be changed.", android.widget.Toast.LENGTH_SHORT).show();
                 return;
             }
+            RendererMode active = RendererMode.values()[mode];
+            getIntent().putExtra("session_renderer",active.id);
+            if (session != null) session.publish(active.id);
+            GameDiagnostics.renderer(this,active.id);
+            DiagnosticApp.stage("Video transition active="+active.id);
+            if (requested >= 0 && requested != mode)
+                reportVideoError("Active mode is "+active.title+". Save and quit to change color depth.");
             android.content.Intent intent = new android.content.Intent(this, RendererPreferenceReceiver.class);
             intent.putExtra("game_preset", getIntent().getStringExtra("game_preset"));
             intent.putExtra("renderer", RendererMode.values()[mode].id);
@@ -259,13 +384,13 @@ public final class GameActivity extends SDLActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         if(!hasFocus && !mBrokenLibraries) {
-            releaseFireSources();volumeKeyCaptured=false;blankTapActive=false;
+            releaseFireSources();releaseTapActions();volumeKeyCaptured=false;blankTapActive=false;
             if(touchControls!=null)touchControls.cancelPointers();
             nativeReset();
         }
-        DiagnosticApp.stage("Window focus="+hasFocus+" orientation="+getRequestedOrientation());
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) DiagnosticApp.stage("Window focus="+hasFocus+" orientation="+getRequestedOrientation());
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) hideGameSystemBars();
+        if (hasFocus) restoreGameWindow();
         if(mBrokenLibraries)return;
         if(hasFocus) {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
@@ -300,25 +425,42 @@ public final class GameActivity extends SDLActivity {
             nativeAction(18, false);
             return;
         }
-        android.util.Log.i("EDuke32", "Android Back requested");
-        nativeAction(ACTION_MENU_BACK, true);
-        mainHandler.postDelayed(() -> nativeAction(ACTION_MENU_BACK, false), 100);
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) android.util.Log.i("EDuke32", "Android Back requested");
+        pulseAction(ACTION_MENU_BACK);
     }
 
     @Override
     protected void onCreate(Bundle state) {
+        diagnosticsEnabled = org.libsdl.app.BuildConfig.DIAGNOSTICS &&
+                getSharedPreferences("runtime_options", MODE_PRIVATE).getBoolean("diagnostics", false);
         DiagnosticApp.stage("GameActivity onCreate; emergency="+getIntent().getBooleanExtra("emergency_start",false));
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("create restoredState="+(state!=null));
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.Window w = getWindow();
+            WindowManager.LayoutParams attrs = w.getAttributes();
+            attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            w.setAttributes(attrs);
+        }
+        menuFrameRate = getSharedPreferences("game_display", MODE_PRIVATE).getInt(frameRateKey(),0);
         super.onCreate(state);
+        if (!GameSession.expected(this,getIntent())) { finishAndRemoveTask(); return; }
         if(mBrokenLibraries) { DiagnosticApp.stage("SDL initialization stopped: broken native libraries");return; }
+        session = new GameSession(this);
         hideGameSystemBars();
         DiagnosticApp.stage("SDL Java initialization complete");
         displayManager = (DisplayManager)getSystemService(Context.DISPLAY_SERVICE);
         if (displayManager != null) displayManager.registerDisplayListener(refreshListener, mainHandler);
         requestSmoothDisplayMode();
         if (mSurface != null) mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(SurfaceHolder holder) { requestSmoothDisplayMode(); }
+            @Override public void surfaceCreated(SurfaceHolder holder) { if (diagnostics != null) diagnostics.created(); requestSmoothDisplayMode(); }
             @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
                 requestSmoothDisplayMode();
+                if (diagnostics != null) diagnostics.traceSurface("changed");
+                // The replacement SurfaceView may arrive after window focus.
+                if (width >= height && height > 0) mainHandler.post(() -> {
+                    if (!hasWindowFocus() || isFinishing() || !holder.getSurface().isValid()) return;
+                    restoreGameWindow();
+                });
             }
             @Override public void surfaceDestroyed(SurfaceHolder holder) { }
         });
@@ -334,7 +476,24 @@ public final class GameActivity extends SDLActivity {
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT));
         }
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS) syncDiagnostics();
     }
+
+    private void restoreGameWindow() {
+        hideGameSystemBars();
+        if (Build.VERSION.SDK_INT < 30 || mBrokenLibraries || mSurface == null || mLayout == null) return;
+        // A replacement surface can have identical dimensions. Recompute its
+        // transparent region in the parent even when no layout bounds changed.
+        View decor = getWindow().getDecorView();
+        if (diagnostics != null) diagnostics.traceSurface("restore");
+        mLayout.requestTransparentRegion(mSurface);
+        decor.requestApplyInsets();
+        decor.requestLayout();
+        decor.invalidate();
+        if (diagnostics != null) diagnostics.verifyLater();
+    }
+
+    @Override protected boolean managesSystemBars() { return Build.VERSION.SDK_INT >= 30; }
 
     private void hideGameSystemBars() {
         if (mBrokenLibraries) return;
@@ -346,6 +505,9 @@ public final class GameActivity extends SDLActivity {
         if (Build.VERSION.SDK_INT >= 29) window.setNavigationBarContrastEnforced(false);
         window.setNavigationBarColor(Color.TRANSPARENT);
         if (Build.VERSION.SDK_INT >= 30) {
+            applyFullscreenLayout();
+            window.setStatusBarContrastEnforced(false);
+            window.setStatusBarColor(Color.TRANSPARENT);
             window.setDecorFitsSystemWindows(false);
             android.view.WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
@@ -362,10 +524,24 @@ public final class GameActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        if (session != null) session.detach();
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("destroy finishing="+isFinishing()+" configChange="+isChangingConfigurations());
         if (Build.VERSION.SDK_INT >= 33 && systemBackCallback != null)
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(systemBackCallback);
         if (displayManager != null) displayManager.unregisterDisplayListener(refreshListener);
+        if (diagnostics != null) diagnostics.close();
+        diagnostics = null;
         mainHandler.removeCallbacksAndMessages(null);
+        if (isFinishing() && !isChangingConfigurations() && session != null) {
+            // SDLActivity joins the engine thread without a deadline. A stopped
+            // renderer cannot always pump quit (e.g. while blocked in a driver).
+            // Only this already-finishing :game process may terminate itself.
+            new Thread(() -> {
+                android.os.SystemClock.sleep(4000);
+                android.util.Log.w("EDuke32","SDL shutdown timeout in finishing game process");
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }, "GameExitDeadline").start();
+        }
         super.onDestroy();
         // Native game engines leave process-wide state behind after SDL exits.
         // This Activity runs in :game, so the launcher remains alive.
@@ -379,9 +555,28 @@ public final class GameActivity extends SDLActivity {
                 android.widget.Toast.LENGTH_LONG).show());
     }
 
+    @Override protected boolean cancelSDLLaunch() {
+        if (GameSession.expected(this,getIntent())) return false;
+        GameSession.acknowledgeExpiredTask(this, getIntent());
+        DiagnosticApp.stage("Expired SDL launch rejected; returning to launcher");
+        return true;
+    }
+
     @Override public void loadLibraries() {
         DiagnosticApp.stage("Loading SDL2 and main native libraries");
-        try { super.loadLibraries();DiagnosticApp.stage("Native libraries loaded"); }
+        if (!GameSession.expected(this,getIntent()))
+            throw new IllegalStateException("Expired game session. Launch the game from the launcher.");
+        GameDiagnostics.begin(this,getIntent());
+        DiagnosticApp.stage("Session preset="+getIntent().getStringExtra("game_preset")
+                +" requested renderer="+getIntent().getStringExtra("session_renderer"));
+        android.util.Log.i("EDuke32","Validated launch preset="+getIntent().getStringExtra("game_preset"));
+        try {
+            super.loadLibraries();
+            worldOptions = getSharedPreferences("runtime_options", MODE_PRIVATE).getInt("world", 0);
+            nativeRuntimeOptions(diagnosticsEnabled, getSharedPreferences("runtime_options", MODE_PRIVATE)
+                    .getBoolean("mp3", true), worldOptions);
+            DiagnosticApp.stage("Native libraries loaded");
+        }
         catch(RuntimeException | LinkageError error) {
             DiagnosticApp.stage("Native load failure: "+android.util.Log.getStackTraceString(error));
             throw error;
@@ -403,6 +598,9 @@ public final class GameActivity extends SDLActivity {
         if (GamePreset.fromId(getIntent().getStringExtra("game_preset")) == GamePreset.NBLOOD)
             return new String[] {getIntent().getStringExtra("nblood_data_dir"), getIntent().getStringExtra("nblood_profile_dir")};
         java.util.ArrayList<String> args=new java.util.ArrayList<>();
+        args.add("-android-session");
+        args.add(getIntent().getStringExtra("game_preset"));
+        args.add(getIntent().getStringExtra("session_folder"));
         if(getIntent().getBooleanExtra("emergency_start",false))args.add("-androidsafe");
         String[] gameArgs=getIntent().getStringArrayExtra("game_arguments");
         if(gameArgs!=null)java.util.Collections.addAll(args,gameArgs);
@@ -489,6 +687,8 @@ public final class GameActivity extends SDLActivity {
         private void loadLayout() {
             customButtons = CustomTouchButtons.load(activity);
             prefs=activity.getSharedPreferences("touch_controls",Context.MODE_MULTI_PROCESS);
+            nativeFpsLayout(prefs.getFloat("x_fps",ControlLayoutView.defaultX(ControlLayoutView.FPS)),
+                    prefs.getFloat("y_fps",ControlLayoutView.defaultY(ControlLayoutView.FPS)), scale("fps"));
             for(int i=0;i<BUTTON_COUNT;i++) {
                 if (i == LEGACY_SATCHEL_SLOT) continue;
                 String id=buttonId(i);
@@ -530,6 +730,7 @@ public final class GameActivity extends SDLActivity {
             int best=-1; float nearest=Float.MAX_VALUE;
             for(int i=0;i<BUTTON_COUNT;i++) {
                 if (i == LEGACY_SATCHEL_SLOT) continue;
+                if (i == ACTION_USE && activity.hideUse()) continue;
                 float dx=x-xs[i],dy=y-ys[i],distance=dx*dx+dy*dy;
                 float r=buttonRadius(i)*1.15f;
                 if(distance<=r*r && distance<nearest) { best=i; nearest=distance; }
@@ -539,6 +740,28 @@ public final class GameActivity extends SDLActivity {
         private boolean held(int role) {
             for(int i=0;i<pointers.size();i++) if(pointers.valueAt(i).role==role) return true;
             return false;
+        }
+        private int tapId = -1;
+        private void trackTap(MotionEvent event) {
+            if (tapId < 0) return;
+            Pointer p = pointers.get(tapId);
+            int index = event.findPointerIndex(tapId);
+            if (p == null || index < 0 || event.getPointerCount() != 1 ||
+                    event.getEventTime() - event.getDownTime() > 220) {
+                tapId = -1;
+                return;
+            }
+            int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+            for (int h = event.getHistorySize() - 1; h >= -1; --h) {
+                float dx = (h < 0 ? event.getX(index) : event.getHistoricalX(index,h)) - p.x;
+                float dy = (h < 0 ? event.getY(index) : event.getHistoricalY(index,h)) - p.y;
+                if (dx*dx + dy*dy > slop*slop) { tapId = -1; return; }
+            }
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                if (activity.interactive() && hitButton(event.getX(),event.getY()) < 0)
+                    nativeWorldTap(p.x/getWidth(), p.y/getHeight());
+                tapId = -1;
+            }
         }
         private void beginPointer(MotionEvent event,int index) {
             int id=event.getPointerId(index); float x=event.getX(index),y=event.getY(index);
@@ -555,11 +778,16 @@ public final class GameActivity extends SDLActivity {
                 pointers.put(id,new Pointer(LOOK,x,y)); lookX=x; lookY=y;
                 lookAxisX=lookAxisY=0; nativeLookJoystick(0,0);
             } else pointers.put(id,new Pointer(IDLE,x,y));
+            int role = pointers.get(id).role;
+            if (activity.interactive() && event.getActionMasked() == MotionEvent.ACTION_DOWN &&
+                    (role == LOOK || role == MOVE) && y > getHeight()*.09f && y < getHeight()*.80f)
+                tapId = id;
             invalidate();
         }
         private void movePointer(MotionEvent event,int index) {
             Pointer p=pointers.get(event.getPointerId(index)); if(p==null) return;
             float x=event.getX(index),y=event.getY(index);
+            if (event.getPointerId(index) == tapId) return;
             if(p.role==MOVE) updateMove(x,y);
             else if(p.role==LOOK) updateLook(x,y);
             else if(p.role==EDGE_BACK) {
@@ -596,6 +824,8 @@ public final class GameActivity extends SDLActivity {
             invalidate();
         }
         private void cancelPointers() {
+            tapId = -1;
+            if (activity.interactive()) nativeWorldTap(-1,-1);
             mapPanPointer = -1;
             mapRotationActive = false;
             keyPointers.clear();
@@ -671,8 +901,7 @@ public final class GameActivity extends SDLActivity {
                 if (key != null) {
                     keyPointers.remove(pointer);
                     invalidate();
-                    nativeAction(key, true);
-                    activity.mainHandler.postDelayed(() -> nativeAction(key, false), 100);
+                    activity.pulseAction(key);
                     return true;
                 }
             }
@@ -687,7 +916,7 @@ public final class GameActivity extends SDLActivity {
             // Only an active touch displays the floating camera stick.
             if(held(LOOK)) artwork.stick(canvas,lookX,lookY,lookRadius,lookAxisX,lookAxisY,true);
             for (int i = 0; i < BUTTON_COUNT; i++)
-                if (i != LEGACY_SATCHEL_SLOT) artwork.button(canvas,xs[i],ys[i],buttonRadius(i),i,held(i));
+                if (i != LEGACY_SATCHEL_SLOT && !(i == ACTION_USE && activity.hideUse())) artwork.button(canvas,xs[i],ys[i],buttonRadius(i),i,held(i));
             for (int i = 0; i < customButtons.size(); i++) {
                 CustomTouchButtons.Button button = customButtons.get(i);
                 if (button.resolve(gameFunctions) < 0) continue;
@@ -761,8 +990,7 @@ public final class GameActivity extends SDLActivity {
                     break;
                 case MotionEvent.ACTION_UP:
                     if (deathTap) {
-                        nativeAction(ACTION_MENU_SELECT, true);
-                        activity.mainHandler.postDelayed(() -> nativeAction(ACTION_MENU_SELECT, false), 100);
+                        activity.pulseAction(ACTION_MENU_SELECT);
                     }
                     deathTap = false;
                     break;
@@ -790,6 +1018,7 @@ public final class GameActivity extends SDLActivity {
                 return true;
             }
             if (inputMode == TOUCH_CONSOLE) return true;
+            if (gameInputMode) trackTap(event);
             if (TouchScreenMode.routesShortcutKeys(inputMode) && handleKeys(event))
                 return true;
             if (!gameInputMode) { return mSurface!=null && mSurface.dispatchTouchEvent(event);

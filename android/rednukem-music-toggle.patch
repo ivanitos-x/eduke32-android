@@ -1,0 +1,54 @@
+--- a/source/rr/src/sounds.cpp
++++ b/source/rr/src/sounds.cpp
+@@ -296,6 +296,9 @@
+         g_musicSize = MyMusicSize;
+     }
+ 
++#ifdef __ANDROID__
++    androidPlayingMusicReplacement = false;
++#endif
+     return 0;
+ }
+ 
+@@ -402,12 +405,14 @@
+     return 1;
+ }
+ 
++static bool androidRRMapTrack;
+ static void S_PlayRRTrack(int newTrack, bool playMapMusic)
+ {
+     char fileName[16];
+     if (!RR)
+         return;
+     S_StopMusic();
++    androidRRMapTrack = playMapMusic;
+     g_cdTrack = newTrack != -1 ? newTrack : g_cdTrack+1;
+     if (newTrack != 10 && (g_cdTrack > 9 || g_cdTrack < 2))
+         g_cdTrack = 2;
+@@ -444,6 +449,26 @@
+ {
+     S_PlayRRTrack(newTrack, true);
+ }
++#endif
++
++#ifdef __ANDROID__
++static bool AndroidReplaceCurrentMusic()
++{
++    if (RR)
++    {
++        if (androidRRMapTrack && S_TryMapMP3(ud.volume_number * MAXLEVELS + ud.level_number))
++            return true;
++        char file[32];
++        Bsnprintf(file, sizeof(file), "track%02d.ogg", g_cdTrack);
++        return AndroidMusicMp3Enabled() ? S_TryMP3(file, 0) : S_PlayMusic(file, 0) == 0;
++    }
++    unsigned const m = g_musicIndex;
++    if (m >= ARRAY_SIZE(g_mapInfo) || (REALITY && m == MUS_INTRO)) return false;
++    if (AndroidMusicMp3Enabled())
++        return S_TryMapMP3(m) || S_TryMP3(g_mapInfo[m].musicfn, 1);
++    return g_mapInfo[m].musicfn && S_PlayMusic(g_mapInfo[m].musicfn, 1) == 0;
++}
++#include "android_music_refresh.inc"
+ #endif
+ 
+ void S_PlaySpecialMusicOrNothing(unsigned int m)

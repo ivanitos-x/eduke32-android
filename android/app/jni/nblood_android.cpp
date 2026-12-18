@@ -17,6 +17,9 @@
 #include "control.h"
 #include "blood.h"
 #include "levels.h"
+#include "view.h"
+#include "map2d.h"
+#include "config.h"
 #include "function.h"
 #include "sndcards.h"
 #ifdef POLYMER
@@ -58,22 +61,31 @@ bool NBloodDrawPolymerVoxel(tspriteptr_t sprite)
 #endif
 #include "../../../source/build/include/android_touch_input.h"
 
+#include "../../../source/build/include/android_map_gestures.inc"
+
 extern "C" int nblood_android_main(int argc, char *argv[]);
 
 void NBloodAndroidMidiDefaults(int &device, char *bank, size_t capacity)
 {
     if ((device != ASS_AutoDetect && device != ASS_SF2 && device != ASS_WinMM)) return;
-    auto const *directory = SDL_AndroidGetInternalStoragePath();
-    if (!directory) return;
-    std::string const previousBank = std::string(directory) + "/nblood-generaluser.sf2";
-    if (*bank && previousBank != bank) return;
     std::string const path = AndroidGameConfigDirectory() + "/GeneralUser GS SoftSynth v1.44.sf2";
+    std::string const saved(bank);
+    bool const legacy = saved == "/data/data/com.codex.eduke32.nbloodtest/files/.config/eduke32/GeneralUser GS SoftSynth v1.44.sf2"
+        || saved == "/data/user/0/com.codex.eduke32.nbloodtest/files/.config/eduke32/GeneralUser GS SoftSynth v1.44.sf2"
+        || saved == "/data/data/com.codex.eduke32.nbloodtest/files/nblood-generaluser.sf2"
+        || saved == "/data/user/0/com.codex.eduke32.nbloodtest/files/nblood-generaluser.sf2";
+    if (!saved.empty() && saved != path && !(legacy && access(bank,R_OK) != 0))
+    {
+        SDL_Log("NBlood MIDI bank: configured by user");
+        return;
+    }
     if (path.size() >= capacity) return;
 
     if (AndroidInstallBundledSoundFont(path.c_str()))
     {
         Bstrncpyz(bank, path.c_str(), capacity);
         device = ASS_SF2;
+        SDL_Log("NBlood MIDI bank: bundled GeneralUser%s", legacy ? " (migrated)" : "");
     }
     else SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "NBlood could not install the GeneralUser MIDI bank");
 }
@@ -131,6 +143,10 @@ extern "C" void AndroidDrawControls() {}
 
 namespace {
 std::atomic<uint64_t> buttons{0}, pressed{0};
+static_assert(NUMGAMEFUNCTIONS <= 64, "Touch action mask overflow");
+constexpr uint64_t quickSave = uint64_t{1} << gamefunc_Quick_Save;
+constexpr uint64_t quickLoad = uint64_t{1} << gamefunc_Quick_Load;
+constexpr uint64_t quickMask = quickSave | quickLoad;
 std::array<unsigned int, NUMGAMEFUNCTIONS> actionHolders{};
 std::atomic<int> mode{1}, moveX{0}, moveY{0};
 AndroidLookAxis lookYaw, lookPitch;
@@ -176,17 +192,40 @@ void NBloodAndroidMenuMode(int activeMode)
     menuMode = activeMode == 8 ? 8 : 3;
     lookYaw.Reset();
     lookPitch.Reset();
-    mode.store(activeMode ? menuMode : gGameStarted ? 5 : 1);
+    if (activeMode) pressed.fetch_and(~quickMask);
+    mode.store(activeMode ? menuMode : !gGameStarted ? 1 : gViewMode == 4 ? 6 : 5);
 }
 
 bool NBloodAndroidIsUserMap() { return menuMode == 8; }
-bool NBloodAndroidUsesTouchControls() { return mode.load() == 5; }
+bool NBloodAndroidUsesTouchControls() { int const m = mode.load(); return m == 5 || m == 6; }
+
+// ctrlGetInput can run several times before the next drawn frame calls LocalKeys.
+int NBloodTakeQuickAction()
+{
+    auto const pending = pressed.fetch_and(~quickMask);
+    return (pending & quickSave) ? 1 : (pending & quickLoad) ? 2 : 0;
+}
+
+void NBloodApplyMapGestures()
+{
+    gZoom = AndroidConsumeMapZoom(gZoom, 64, 4096);
+    int angle = gViewMap.angle;
+    int const zoom = scale(gZoom, ydim, 200) >> 3; // CViewMap::Process, then Draw
+    if (AndroidConsumeMapNavigation(&gViewMap.x, &gViewMap.y, &angle, zoom, true))
+    {
+        gViewMap.FollowMode(0);
+        gViewMap.angle = (short)angle;
+    }
+}
 
 void NBloodAndroidInput(int &yaw, int &pitch)
 {
-    int const touchMode = gInputMode == INPUT_MODE_1 ? menuMode : gInputMode == INPUT_MODE_0 && gGameStarted ? 5 : 1;
-    mode.store(touchMode);
-    uint64_t const edges = pressed.exchange(0);
+    int const touchMode = gInputMode == INPUT_MODE_1 ? menuMode : gInputMode == INPUT_MODE_0 && gGameStarted ? (gViewMode == 4 ? 6 : 5) : 1;
+    int const previous = mode.exchange(touchMode);
+    if (previous == 6 && gViewMode != 4)
+        gViewMap.FollowMode(gFollowMap);
+    uint64_t const edges = touchMode == 5 ? pressed.fetch_and(quickMask) & ~quickMask : pressed.exchange(0);
+    if (touchMode == 6) CONTROL_ButtonState |= edges & (uint64_t{1} << gamefunc_Map_Toggle);
     if (touchMode != 5)
     {
         lookYaw.Reset();
@@ -285,6 +324,7 @@ extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeLookJoystick)(JNIEnv *, jclass
 }
 extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeReset)(JNIEnv *, jclass)
 {
+    AndroidResetMapGestures();
     actionHolders.fill(0);
     buttons.store(0);
     pressed.store(0);
@@ -294,7 +334,12 @@ extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeReset)(JNIEnv *, jclass)
     lookPitch.Reset();
 }
 extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativePreferBigCores)(JNIEnv *, jclass, jboolean) {}
-extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeDisplayRefreshRate)(JNIEnv *, jclass, jfloat) {}
-extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMapZoom)(JNIEnv *, jclass, jfloat) {}
-extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMapPan)(JNIEnv *, jclass, jfloat, jfloat) {}
-extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMapRotate)(JNIEnv *, jclass, jfloat) {}
+static std::atomic<float> bloodDisplayHz{0.f};
+extern "C" double AndroidGetDisplayRefreshRate() { return bloodDisplayHz.load(std::memory_order_relaxed); }
+extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeDisplayRefreshRate)(JNIEnv *, jclass, jfloat hz)
+{
+    if (hz >= 30.f && hz <= 1000.f) bloodDisplayHz.store(hz, std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMapZoom)(JNIEnv *, jclass, jfloat factor) { if (mode.load() == 6) AndroidMapZoom(factor); }
+extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMapPan)(JNIEnv *, jclass, jfloat dx, jfloat dy) { if (mode.load() == 6) AndroidMapPan(dx, dy); }
+extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMapRotate)(JNIEnv *, jclass, jfloat radians) { if (mode.load() == 6) AndroidMapRotate(radians); }

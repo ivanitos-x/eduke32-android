@@ -15,15 +15,16 @@ import android.content.Context;
 
 final class ControlLayoutView extends FrameLayout {
     private static final int FIRST_EXTRA = 10;
+    static final int FPS = FIRST_EXTRA + 4;
     static final int[] EXTRA_ICONS = {ControlArtwork.INVENTORY_PREVIOUS,
             ControlArtwork.INVENTORY_NEXT, ControlArtwork.MAP, ControlArtwork.CONSOLE};
     private static final String PREFS = "touch_controls";
     private static final String[] NAMES = { "FIRE", "JUMP", "USE", "DUCK", "INV", "NEXT", "KICK", "ENTER", "MOVE", "LOOK",
-            "Inventory [", "Inventory ]", "Map", "Console" };
+            "Inventory [", "Inventory ]", "Map", "Console", "FPS" };
     private static final String[] PREF_IDS = { "0", "1", "2", "3", "4", "5", "kick", "6", "dpad", "look",
-            "inv_prev", "inv_next", "map", "console" };
-    private static final float[] DEFAULT_X = { 0.1019352f, 0.9650166f, 0.7238378f, 0.9650166f, .83f, 0.93569946f, 0.23232317f, 0.6813153f, 0.10186046f, 0.83974254f, 0.57922757f, 0.6285294f, 0.089168824f, 0.034983393f };
-    private static final float[] DEFAULT_Y = { 0.4290741f, 0.7441666f, 0.49481025f, 0.922f, .42f, 0.08500869f, 0.65788543f, 0.078f, 0.74592596f, 0.80685186f, 0.078f, 0.078f, 0.078f, 0.078f };
+            "inv_prev", "inv_next", "map", "console", "fps" };
+    private static final float[] DEFAULT_X = { 0.1019352f, 0.9650166f, 0.7238378f, 0.9650166f, .83f, 0.93569946f, 0.23232317f, 0.6813153f, 0.10186046f, 0.83974254f, 0.57922757f, 0.6285294f, 0.089168824f, 0.034983393f, .19f };
+    private static final float[] DEFAULT_Y = { 0.4290741f, 0.7441666f, 0.49481025f, 0.922f, .42f, 0.08500869f, 0.65788543f, 0.078f, 0.74592596f, 0.80685186f, 0.078f, 0.078f, 0.078f, 0.078f, .078f };
     static float defaultX(int index) { return DEFAULT_X[index]; }
     static float defaultY(int index) { return DEFAULT_Y[index]; }
     static float defaultSize(String id) { return "6".equals(id) ? .75f : 1f; }
@@ -52,7 +53,7 @@ final class ControlLayoutView extends FrameLayout {
         toolbar.setPadding(dp(8), dp(4), dp(8), dp(4));
 
         help = new TextView(context);
-        help.setText("Drag to move • Select to resize");
+        help.setText("Drag to move \u2022 Select to resize");
         help.setTextColor(Color.WHITE);
         help.setTextSize(16);
         toolbar.addView(help, new LinearLayout.LayoutParams(0, -2, 1));
@@ -119,7 +120,7 @@ final class ControlLayoutView extends FrameLayout {
         root.addView(toolbar, panel);
 
         TextView toggle = new TextView(context);
-        toggle.setText("▾");
+        toggle.setText("\u25be");
         toggle.setTextSize(22);
         toggle.setTextColor(Color.WHITE);
         toggle.setGravity(Gravity.CENTER);
@@ -131,7 +132,7 @@ final class ControlLayoutView extends FrameLayout {
         toggle.setOnClickListener(v -> {
             boolean show = toolbar.getVisibility() != View.VISIBLE;
             toolbar.setVisibility(show ? View.VISIBLE : View.GONE);
-            toggle.setText(show ? "▴" : "▾");
+            toggle.setText(show ? "\u25b4" : "\u25be");
             toggle.setContentDescription(show ? "Hide editor tools" : "Show editor tools");
         });
         root.addView(toggle, new FrameLayout.LayoutParams(dp(48), dp(44), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
@@ -222,12 +223,12 @@ final class ControlLayoutView extends FrameLayout {
         }
         private void describeSelection() {
             if (selected < 0) {
-                help.setText("Drag to move • Select to resize");
+                help.setText("Drag to move \u2022 Select to resize");
                 return;
             }
             String label = selected < NAMES.length ? NAMES[selected]
                     : custom.get(selected - NAMES.length).label();
-            help.setText(label + " • " + Math.round(scale(selected) * 100) + "%");
+            help.setText(label + " \u2022 " + Math.round(scale(selected) * 100) + "%");
         }
         private void select(int index) {
             selected = index;
@@ -249,7 +250,13 @@ final class ControlLayoutView extends FrameLayout {
                 if (i == GameActivity.LEGACY_SATCHEL_SLOT) continue;
                 float px=cx(i),py=cy(i),r=elementRadius(i);
                 boolean stick = i == 8 || i == 9;
-                if (stick) artwork.stick(canvas,px,py,r,0,0,i==selected);
+                if (i == FPS) {
+                    paint.setColor(i == selected ? 0xffffdfa0 : Color.WHITE);
+                    paint.setTextAlign(Paint.Align.CENTER);
+                    paint.setTextSize(r * .95f);
+                    canvas.drawText("60", px, py + r * .32f, paint);
+                }
+                else if (stick) artwork.stick(canvas,px,py,r,0,0,i==selected);
                 else artwork.button(canvas,px,py,r,i >= FIRST_EXTRA ? EXTRA_ICONS[i - FIRST_EXTRA] : i,i==selected);
                 paint.setColor(i==selected?0xffffdfa0:0xffaab0b7);
                 paint.setTextAlign(Paint.Align.CENTER);

@@ -6,7 +6,7 @@ diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
  
  #ifdef __ANDROID__
 -static MenuEntry_t *MEL_VIDEOSETUP[6];
-+static MenuEntry_t *MEL_VIDEOSETUP[7];
++static MenuEntry_t *MEL_VIDEOSETUP[8];
  #else
  static MenuEntry_t *MEL_VIDEOSETUP[] = {
      &ME_VIDEOSETUP_RESOLUTION,

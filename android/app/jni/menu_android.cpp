@@ -1,7 +1,9 @@
+#include "android_runtime_options.h"
 #include "android_menu_runtime.h"
 
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <jni.h>
 #include <SDL.h>
 #include <SDL_system.h>
@@ -85,15 +87,105 @@ void AndroidMenuSelectRenderer(int current, int mode)
 {
     if (mode == current || (mode != 0 && mode != 2 && mode != 3))
         return;
-    pendingRenderer.store(mode, std::memory_order_relaxed);
+    int empty = -1;
+    pendingRenderer.compare_exchange_strong(empty, mode);
 }
 
 int AndroidMenuTakeRenderer()
 {
-    return pendingRenderer.exchange(-1, std::memory_order_relaxed);
+    int request = pendingRenderer.exchange(-1);
+    return request >= 16 ? request - 16 : request;
 }
 
 void AndroidMenuReportRenderer(int mode)
 {
     GameActivity{}.set("onMenuRendererResult", mode);
 }
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_codex_eduke32_GameActivity_nativeFpsLayout(JNIEnv *, jclass, jfloat x, jfloat y, jfloat size)
+{
+    AndroidSetFpsLayout(x, y, size);
+}
+
+// Requests are consumed on the game thread at an existing video-safe boundary.
+// The Activity can cancel an unconsumed launcher request, never a menu action.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_codex_eduke32_GameActivity_nativeLiveRenderer(JNIEnv *, jclass, jint mode, jboolean cancel)
+{
+    if (mode != 0 && mode != 2 && mode != 3) return JNI_FALSE;
+    int expected = cancel ? mode + 16 : -1;
+    return pendingRenderer.compare_exchange_strong(expected, cancel ? -1 : mode + 16);
+}
+
+namespace {
+constexpr int diagnosticBit = 1, mp3Bit = 2, interactiveBit = 4, showUseBit = 8, bloodBit = 16;
+std::mutex tapLock;
+struct WorldTap { float x, y; Uint32 ticks; bool pending; };
+WorldTap tap{};
+std::atomic<int> runtimeFlags{mp3Bit};
+
+void setOption(int bit, bool enabled)
+{
+    int const old = enabled ? runtimeFlags.fetch_or(bit) : runtimeFlags.fetch_and(~bit);
+    int const next = enabled ? old | bit : old & ~bit;
+    if (old != next) GameActivity{}.set("setRuntimeOptions", next);
+}
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_codex_eduke32_GameActivity_nativeRuntimeOptions(JNIEnv *, jclass, jboolean diagnostics, jboolean mp3, jint options)
+{
+    int flags = mp3 ? mp3Bit : 0;
+#if DIAGNOSTICS
+    if (diagnostics) flags |= diagnosticBit;
+#endif
+    runtimeFlags.store(flags | (options & (interactiveBit | showUseBit | bloodBit)));
+    std::lock_guard<std::mutex> guard(tapLock);
+    tap.pending = false;
+}
+
+bool AndroidInteractiveEnabled() { return (runtimeFlags.load() & interactiveBit) != 0; }
+bool AndroidShowUseEnabled() { return (runtimeFlags.load() & showUseBit) != 0; }
+bool AndroidBloodLightsEnabled() { return (runtimeFlags.load() & bloodBit) != 0; }
+void AndroidSetInteractive(bool enabled) { setOption(interactiveBit, enabled); }
+void AndroidSetShowUse(bool enabled) { setOption(showUseBit, enabled); }
+void AndroidSetBloodLights(bool enabled) { setOption(bloodBit, enabled); }
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_codex_eduke32_GameActivity_nativeWorldTap(JNIEnv *, jclass, jfloat x, jfloat y)
+{
+    std::lock_guard<std::mutex> guard(tapLock);
+    tap = {x, y, SDL_GetTicks(), AndroidInteractiveEnabled() && x >= 0 && x < 1 && y >= 0 && y < 1};
+}
+
+bool AndroidTakeWorldTap(float *x, float *y)
+{
+    std::lock_guard<std::mutex> guard(tapLock);
+    if (!tap.pending) return false;
+    tap.pending = false;
+    if (!AndroidInteractiveEnabled() || SDL_GetTicks() - tap.ticks > 200) return false;
+    *x = tap.x;
+    *y = tap.y;
+    return true;
+}
+
+bool AndroidMusicMp3Enabled() { return (runtimeFlags.load() & mp3Bit) != 0; }
+void AndroidSetMusicMp3(bool enabled) { setOption(mp3Bit, enabled); }
+
+#if DIAGNOSTICS
+bool AndroidDiagnosticsEnabled() { return (runtimeFlags.load(std::memory_order_relaxed) & diagnosticBit) != 0; }
+void AndroidSetDiagnostics(bool enabled) { setOption(diagnosticBit, enabled); }
+
+void AndroidReportDisplay(const char *gpu, int renderer, int width, int height, int fps, int hz)
+{
+    GameActivity game;
+    if (auto id = game.method("updateDiagnostics", "(Ljava/lang/String;IIIII)V"))
+    {
+        auto name = game.env->NewStringUTF(gpu ? gpu : "");
+        if (!name) return;
+        game.env->CallVoidMethod(game.activity, id, name, renderer, width, height, fps, hz);
+        game.env->DeleteLocalRef(name);
+    }
+}
+#endif

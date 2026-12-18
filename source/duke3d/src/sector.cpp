@@ -3306,6 +3306,9 @@ static void G_ClearCameras(DukePlayer_t *p)
         I_EscapeTriggerClear();
 }
 
+#ifdef __ANDROID__
+#include "android_world_tap.h"
+#endif
 void P_CheckSectors(int playerNum)
 {
     auto const pPlayer = g_player[playerNum].ps;
@@ -3348,6 +3351,48 @@ void P_CheckSectors(int playerNum)
     if (pPlayer->gm &MODE_TYPE || sprite[pPlayer->i].extra <= 0)
         return;
 
+#ifdef __ANDROID__
+    AndroidWorldTap tap;
+    bool const tapped = playerNum == myconnectindex && numplayers == 1 && pPlayer->newowner < 0
+        && !TEST_SYNC_KEY(g_player[playerNum].input.bits, SK_OPEN) && !TEST_SYNC_KEY(g_player[playerNum].input.bits, SK_ESCAPE)
+        && tap.take(pPlayer->i, pPlayer->pos, fix16_to_int(pPlayer->q16ang) + pPlayer->look_ang,
+                    fix16_to_int(pPlayer->q16horiz + pPlayer->q16horizoff), 1280,
+                    [](int i) { return sprite[i].lotag || sprite[i].statnum == STAT_ACTOR ||
+                                                         sprite[i].statnum == STAT_ZOMBIEACTOR; });
+    if (tapped)
+    {
+        int const i = tap.hit.sprite;
+        if (i >= 0)
+        {
+            if (our_neartag_blacklist(i)) return;
+            // Wake a sleeping pickup for its normal CON tick. Never grant
+            // inventory directly or run a second actor tick on active items.
+            if (sprite[i].statnum == STAT_ZOMBIEACTOR || sprite[i].statnum == STAT_ACTOR)
+            {
+                if (sprite[i].statnum == STAT_ZOMBIEACTOR && !A_CheckEnemySprite(&sprite[i])
+                    && (A_CheckInventorySprite(&sprite[i]) || sprite[i].picnum == ATOMICHEALTH ||
+                        sprite[i].picnum == FIRSTGUNSPRITE || sprite[i].picnum == SHOTGUNSPRITE ||
+                        sprite[i].picnum == CHAINGUNSPRITE || sprite[i].picnum == RPGSPRITE ||
+                        sprite[i].picnum == DEVISTATORSPRITE || sprite[i].picnum == FREEZESPRITE ||
+                        sprite[i].picnum == SHRINKERSPRITE || sprite[i].picnum == AMMO ||
+                        sprite[i].picnum == SHOTGUNAMMO || sprite[i].picnum == RPGAMMO ||
+                        sprite[i].picnum == BATTERYAMMO || sprite[i].picnum == DEVISTATORAMMO ||
+                        sprite[i].picnum == FREEZEAMMO || sprite[i].picnum == HBOMBAMMO ||
+                        sprite[i].picnum == CRYSTALAMMO || sprite[i].picnum == ACCESSCARD ||
+                        sprite[i].picnum == SHIELD || sprite[i].picnum == COLA || sprite[i].picnum == SIXPAK))
+                    changespritestat(i, STAT_ACTOR);
+                return;
+            }
+            if (!sprite[i].lotag) return;
+        }
+        else if (tap.hit.wall < 0 || (!wall[tap.hit.wall].lotag &&
+                 (wall[tap.hit.wall].nextsector < 0 ||
+                  !isanearoperator(sector[wall[tap.hit.wall].nextsector].lotag))))
+            return;
+        g_player[playerNum].input.bits |= BIT(SK_OPEN);
+    }
+#endif
+
     if (TEST_SYNC_KEY(g_player[playerNum].input.bits, SK_OPEN))
     {
         if (VM_OnEvent(EVENT_USE, pPlayer->i, playerNum) != 0)
@@ -3388,7 +3433,16 @@ void P_CheckSectors(int playerNum)
         pPlayer->toggle_key_flag = 1;
         foundWall = -1;
 
-        int wallDist = P_FindWall(pPlayer, &foundWall);
+        int wallDist;
+#ifdef __ANDROID__
+        if (tapped)
+        {
+            foundWall = tap.hit.wall;
+            wallDist = tap.distance;
+        }
+        else
+#endif
+            wallDist = P_FindWall(pPlayer, &foundWall);
 
         if (foundWall >= 0 && wallDist < 1280 && wall[foundWall].overpicnum == MIRROR)
             if (wall[foundWall].lotag > 0 && !A_CheckSoundPlaying(pPlayer->i,wall[foundWall].lotag) && playerNum == screenpeek)
@@ -3403,6 +3457,16 @@ void P_CheckSectors(int playerNum)
 
         int const intang = fix16_to_int(pPlayer->oq16ang);
 
+#ifdef __ANDROID__
+        if (tapped)
+        {
+            nearSprite = tap.hit.sprite;
+            nearWall = tap.hit.wall;
+            nearSector = nearWall >= 0 ? wall[nearWall].nextsector : -1;
+            nearDist = tap.distance;
+        }
+        else
+#endif
         if (pPlayer->newowner >= 0)
             neartag(pPlayer->opos.x, pPlayer->opos.y, pPlayer->opos.z, sprite[pPlayer->i].sectnum, intang, &nearSector,
                 &nearWall, &nearSprite, &nearDist, 1280, 1, our_neartag_blacklist);

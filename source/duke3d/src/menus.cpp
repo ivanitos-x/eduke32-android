@@ -531,7 +531,7 @@ static MenuLink_t MEO_GAMESETUP_CHEATS = { MENU_CHEATS, MA_Advance, };
 static MenuEntry_t ME_GAMESETUP_CHEATS = MAKE_MENUENTRY( "Cheats", &MF_Redfont, &MEF_BigOptionsRt, &MEO_GAMESETUP_CHEATS, Link );
 
 #ifdef __ANDROID__
-static MenuEntry_t *MEL_GAMESETUP[5];
+static MenuEntry_t *MEL_GAMESETUP[8];
 #else
 static MenuEntry_t *MEL_GAMESETUP[] = {
 #ifdef EDUKE32_ANDROID_MENU
@@ -884,7 +884,7 @@ static MenuEntry_t *MEL_CHEATS[ARRAY_SIZE(ME_CheatCodes)+1] = {
 #endif
 
 #ifdef __ANDROID__
-static MenuEntry_t *MEL_VIDEOSETUP[7];
+static MenuEntry_t *MEL_VIDEOSETUP[8];
 #else
 static MenuEntry_t *MEL_VIDEOSETUP[] = {
     &ME_VIDEOSETUP_RESOLUTION,
@@ -1435,6 +1435,9 @@ static MenuEntry_t ME_SOUND_SF2 = MAKE_MENUENTRY( sf2bankfile, &MF_Redfont, &MEF
 
 static MenuEntry_t ME_SOUND_RESTART = MAKE_MENUENTRY( "Apply Changes", &MF_Redfont, &MEF_BigOptions_Apply, &MEO_NULL, Link );
 
+#ifdef __ANDROID__
+#include "android_runtime_rows.inc"
+#endif
 static MenuEntry_t *MEL_SOUND[] = {
     &ME_SOUND,
     &ME_SOUND_VOLUME_MASTER,
@@ -1442,6 +1445,9 @@ static MenuEntry_t *MEL_SOUND[] = {
     &ME_SOUND_VOLUME_VOICE,
     &ME_SOUND_MUSIC,
     &ME_SOUND_VOLUME_MUSIC,
+#ifdef __ANDROID__
+    &ME_ANDROID_MP3,
+#endif
     &ME_SOUND_DUKETALK,
 #ifndef EDUKE32_RETAIL_MENU
     &ME_SOUND_DEVSETUP,
@@ -4377,6 +4383,7 @@ static void Menu_EntryOptionDidModify(MenuEntry_t *entry)
 #ifdef __ANDROID__
     if (entry == &ME_VIDEOSETUP_FRAMELIMIT)
         Menu_ApplyAndroidFrameLimit();
+    Menu_ApplyRuntimeOption(entry);
     if (entry == &ME_ANDROID_FPS_COUNTER)
         Menu_ApplyAndroidFPSCounter();
     if (entry == &ME_ANDROID_TEXTURE_FILTER || entry == &ME_RENDERERSETUP_TEXFILTER)
@@ -8292,6 +8299,10 @@ void M_DisplayMenus(void)
 
     if (Menu_UpdateScreenOK(g_currentMenu))
         G_UpdateScreenArea();
+#ifdef __ANDROID__
+    extern void androidBeginMenu2D();
+    androidBeginMenu2D();
+#endif
 
 #if !defined EDUKE32_TOUCH_DEVICES
     if (m_menuchange_watchpoint > 0)

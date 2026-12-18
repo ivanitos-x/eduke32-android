@@ -16,8 +16,11 @@ class AndroidLightScissorView {
 public:
     GLboolean originalEnabled;
     GLint originalBox[4];
+#if DIAGNOSTICS
+    bool const measure = AndroidProbeEnabled();
     unsigned restricted=0, passes=0;
     double area=0;
+#endif
     AndroidLightScissorView(bool root, GLfloat const *m, GLfloat const *p) : previous(androidLightScissorView) {
         androidLightScissorView=nullptr;
         if(!root || !pr_lightscissor) return;
@@ -30,7 +33,9 @@ public:
     bool bounds(int id, GLint *box) {
         if((unsigned)id>=PR_MAXLIGHTS || !prlights[id].flags.active || prlights[id].range<=0) return false;
         auto &r=rectangles[id];
-        ++passes;
+#if DIAGNOSTICS
+        if (measure) ++passes;
+#endif
         if(!r.ready) {
             r.ready=true;
             // Default to the full viewport if the box crosses the eye plane,
@@ -69,12 +74,15 @@ public:
             x1=min(x1,originalBox[0]+originalBox[2]);y1=min(y1,originalBox[1]+originalBox[3]);
         }
         box[0]=x0;box[1]=y0;box[2]=max(0,x1-x0);box[3]=max(0,y1-y0);
-        ++restricted;
-        area+=double(box[2])*box[3]/max(1.0,double(viewport[2])*viewport[3]);
+#if DIAGNOSTICS
+        if (measure) ++restricted;
+        if (measure) area+=double(box[2])*box[3]/max(1.0,double(viewport[2])*viewport[3]);
+#endif
         return true;
     }
     ~AndroidLightScissorView() {
-        if(androidLightScissorView==this) {
+#if DIAGNOSTICS
+        if(measure && androidLightScissorView==this) {
             static unsigned frames=0,scissored=0,total=0;
             static double fraction=0;
             ++frames;scissored+=restricted;total+=passes;fraction+=area;
@@ -84,6 +92,7 @@ public:
                 frames=scissored=total=0;fraction=0;
             }
         }
+#endif
         androidLightScissorView=previous;
     }
 };

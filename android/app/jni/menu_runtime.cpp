@@ -1,6 +1,31 @@
 #include "android_menu_runtime.h"
 
 #include <algorithm>
+#include <atomic>
+
+namespace
+{
+std::atomic<uint64_t> fpsLayout{0};
+}
+
+void AndroidSetFpsLayout(float x, float y, float size)
+{
+    auto fixed = [](float v) { return uint64_t(v * 10000.f + .5f); };
+    if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1 && size >= .65f && size <= 1.5f)) return;
+    fpsLayout.store(fixed(x) | (fixed(y) << 16) | (fixed(size) << 32), std::memory_order_relaxed);
+}
+
+AndroidFpsPosition AndroidGetFpsPosition(int width, int height)
+{
+    uint64_t const layout = fpsLayout.load(std::memory_order_relaxed);
+    if (!layout || height <= 0) return { 20, 13, 65536 };
+    int const span = std::max(80, int(240LL * width / height));
+    int const x = int((layout & 65535) * span / 10000);
+    int const y = int(((layout >> 16) & 65535) * 200 / 10000);
+    int const zoom = int((layout >> 32) * 65536 / 10000);
+    int const edge = 20 * zoom / 65536;
+    return { std::clamp(x, edge, span - edge), std::clamp(y, 12, 188), zoom };
+}
 
 namespace
 {
@@ -47,7 +72,10 @@ const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count)
         {
             static constexpr Item items[] = {
                 Item::ParentalLock, Item::AutoAim, Item::QuickSwitch,
-                Item::CrouchLock, Item::SaveSetup,
+                Item::CrouchLock, Item::SaveSetup, Item::Interactive, Item::ShowUse,
+#if DIAGNOSTICS
+                Item::Diagnostics,
+#endif
             };
             return GetItems(items, count);
         }
@@ -55,7 +83,7 @@ const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count)
         {
             static constexpr Item items[] = {
                 Item::Renderer, Item::TextureFilter, Item::Anisotropy,
-                Item::PolymerSetup, Item::FrameLimit, Item::FPSCounter, Item::Apply,
+                Item::PolymerSetup, Item::YShearing, Item::FrameLimit, Item::FPSCounter, Item::Apply,
             };
             return GetItems(items, count);
         }

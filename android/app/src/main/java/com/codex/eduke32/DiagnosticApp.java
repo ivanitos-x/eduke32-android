@@ -15,7 +15,6 @@ import java.util.List;
 public final class DiagnosticApp extends Application {
     private static File directory;
     private static String process = "unknown";
-    private static java.lang.Process collector;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -38,22 +37,37 @@ public final class DiagnosticApp extends Application {
             else { Process.killProcess(Process.myPid()); System.exit(10); }
         });
         stage("Application start; process="+process+" pid="+Process.myPid());
-        if(!process.endsWith(":game")) {
-            try {
-                // Android exposes only accessible UID logs; no READ_LOGS/root permission.
-                collector=new ProcessBuilder("logcat","-b","main","-b","system","-b","crash",
-                        "--uid="+Process.myUid(),"-v","threadtime","-f",
-                        new File(directory,"android-logcat.txt").getAbsolutePath(),"-r","512","-n","2")
-                        .redirectErrorStream(true).start();
-                final java.lang.Process child=collector;
-                new Thread(()->{
-                    try(BufferedReader reader=new BufferedReader(new InputStreamReader(child.getInputStream()))) {
-                        String line;int lines=0;
-                        while((line=reader.readLine())!=null && lines++<20) stage("logcat: "+line);
-                        int exit=child.waitFor();stage("Logcat collector exited: "+exit);
-                    } catch(Exception e) { stage("Logcat collector unavailable: "+e); }
-                },"diagnostic-logcat").start();
-            } catch(Exception e) { stage("Cannot start logcat: "+e); }
+    }
+
+    // Share Log is the only logcat reader when optional tracing is off.
+    private static void appendWarnings(Context context, PrintWriter out, GameDiagnostics.Session session) {
+        File snapshot = null;
+        java.lang.Process child = null;
+        android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        Runnable stop = null;
+        try {
+            snapshot = File.createTempFile("warnings-", ".txt", context.getCacheDir());
+            child = new ProcessBuilder("logcat", "-d", "-t", "500", "-b", "main", "-b", "system", "-b", "crash",
+                    "--uid="+Process.myUid(), "--pid="+session.pid, "-v", "threadtime", "*:W")
+                    .redirectErrorStream(true).start();
+            stop = child::destroy;
+            handler.postDelayed(stop, 1800);
+            // Drain the pipe on the export thread. ProcessBuilder.redirectOutput
+            // is unavailable on the oldest supported Android releases.
+            try (InputStream input=child.getInputStream(); FileOutputStream saved=new FileOutputStream(snapshot)) {
+                byte[] bytes=new byte[8192];
+                int count;
+                while ((count=input.read(bytes))>0) saved.write(bytes,0,count);
+            }
+            if (child.waitFor() == 0) {
+                out.println("\n=== Recent session warnings and errors (on demand) ===");
+                DiagnosticExcerpt.appendSession(out, snapshot, session.started, session.pid, true);
+            } else out.println("Recent Android warnings unavailable.");
+        } catch (Exception e) { out.println("Warning capture unavailable: "+e.getClass().getSimpleName()); }
+        finally {
+            if (stop != null) handler.removeCallbacks(stop);
+            if (child != null) child.destroy();
+            if (snapshot != null) snapshot.delete();
         }
     }
 
@@ -72,7 +86,7 @@ public final class DiagnosticApp extends Application {
         } catch(Exception ignored) { }
     }
 
-    static File export(Context context,File... runtimeLogs) throws IOException {
+    static File export(Context context) throws IOException {
         File folder=new File(context.getFilesDir(),"shared-logs");
         if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Cannot create export folder");
         File result=new File(folder,"eduke32-runtime.txt");
@@ -87,11 +101,24 @@ public final class DiagnosticApp extends Application {
             try { out.println("Page size: "+android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)); }
             catch(Exception e) { out.println("Page size unavailable: "+e); }
             out.println("Native library dir: "+context.getApplicationInfo().nativeLibraryDir);
-            for(File file:runtimeLogs) if(file!=null) append(out,file,512*1024);
+            GameDiagnostics.Session session=GameDiagnostics.append(context,out);
+            if (session!=null) appendWarnings(context,out,session);
             File[] diagnostics=new File(context.getFilesDir(),"diagnostics").listFiles();
             if(diagnostics!=null) {
                 java.util.Arrays.sort(diagnostics,java.util.Comparator.comparing(File::getName));
-                for(File file:diagnostics)if(file.isFile())append(out,file,512*1024);
+                for(File file:diagnostics) if(file.isFile()) {
+                    String name=file.getName();
+                    boolean game=name.startsWith("game-startup");
+                    boolean logcat=name.startsWith("android-logcat");
+                    if(game || logcat) {
+                        if(session==null) continue;
+                        out.println("\n=== Session diagnostics: "+name+" ===");
+                        DiagnosticExcerpt.appendSession(out,file,session.started,session.pid,logcat);
+                    } else {
+                        out.println("\n=== Launcher diagnostic history: "+name+" ===");
+                        DiagnosticExcerpt.append(out,file,512*1024);
+                    }
+                }
             }
             out.println("\n=== Historical process exits ===");
             if(Build.VERSION.SDK_INT>=30) appendExitHistory(context,out);
@@ -101,36 +128,44 @@ public final class DiagnosticApp extends Application {
         return result;
     }
 
-    private static void append(PrintWriter out,File file,int limit) {
-        out.println("\n=== "+file.getPath()+" ===");
-        if(!file.isFile()) { out.println("Not created (process may have failed before engine logging).");return; }
-        try(RandomAccessFile input=new RandomAccessFile(file,"r")) {
-            long offset=Math.max(0,input.length()-limit);input.seek(offset);
-            byte[] data=new byte[(int)Math.min(limit,input.length()-offset)];input.readFully(data);
-            if(offset>0)out.println("[tail truncated]");
-            out.println(new String(data,StandardCharsets.UTF_8));
-        } catch(Exception e) { out.println("Cannot read: "+e); }
-    }
-
     @android.annotation.TargetApi(30)
     private static void appendExitHistory(Context context,PrintWriter out) {
         try {
             ActivityManager am=(ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);
-            for(ApplicationExitInfo info:am.getHistoricalProcessExitReasons(context.getPackageName(),0,6)) {
-                out.println("time="+info.getTimestamp()+" process="+info.getProcessName()+" pid="+info.getPid()
-                        +" reason="+info.getReason()+" status="+info.getStatus()+" description="+info.getDescription()
-                        +" PSS="+info.getPss()+" RSS="+info.getRss());
-                // Android 12+ can return a native tombstone protobuf, not UTF-8 text.
-                // Preserve those bytes as Base64 in the TXT for later decoding/symbolization.
-                try(InputStream trace=info.getTraceInputStream()) {
-                    if(trace==null) {out.println("No trace supplied by Android.");continue;}
-                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;
-                    while(bytes.size()<256*1024 && (n=trace.read(buffer,0,Math.min(buffer.length,256*1024-bytes.size())))>0)bytes.write(buffer,0,n);
-                    out.println("TRACE_BASE64_BEGIN (up to 256 KiB; may be protobuf)");
-                    out.println(android.util.Base64.encodeToString(bytes.toByteArray(),android.util.Base64.NO_WRAP));
-                    out.println("TRACE_BASE64_END");
-                } catch(Exception e) {out.println("Trace unavailable: "+e);}
+            List<ApplicationExitInfo> exits=am.getHistoricalProcessExitReasons(context.getPackageName(),0,32);
+            ApplicationExitInfo crash=null;
+            for(ApplicationExitInfo info:exits) {
+                if(info.getReason()==ApplicationExitInfo.REASON_CRASH || info.getReason()==ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                    if(crash==null || info.getTimestamp()>crash.getTimestamp()) crash=info;
+                }
+            }
+            if(crash!=null) {
+                out.println("Most recent crash:");
+                appendExit(out,crash);
+            } else out.println("No crash found in the last 32 process exits.");
+            out.println("Recent process exit history:");
+            int count=0;
+            for(ApplicationExitInfo info:exits) {
+                if(info==crash) continue;
+                if(count++>=6) break;
+                appendExit(out,info);
             }
         } catch(Exception e) {out.println("Exit history unavailable: "+e);}
+    }
+
+    @android.annotation.TargetApi(30)
+    private static void appendExit(PrintWriter out,ApplicationExitInfo info) {
+        out.println("time="+DiagnosticExcerpt.timestamp(info.getTimestamp())+" process="+info.getProcessName()+" pid="+info.getPid()
+                +" reason="+info.getReason()+" status="+info.getStatus()+" description="+info.getDescription()
+                +" PSS="+info.getPss()+" RSS="+info.getRss());
+        // Android 12+ may return a native tombstone protobuf.
+        try(InputStream trace=info.getTraceInputStream()) {
+            if(trace==null) {out.println("No trace supplied by Android.");return;}
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;
+            while(bytes.size()<256*1024 && (n=trace.read(buffer,0,Math.min(buffer.length,256*1024-bytes.size())))>0)bytes.write(buffer,0,n);
+            out.println("TRACE_BASE64_BEGIN (up to 256 KiB; may be protobuf)");
+            out.println(android.util.Base64.encodeToString(bytes.toByteArray(),android.util.Base64.NO_WRAP));
+            out.println("TRACE_BASE64_END");
+        } catch(Exception e) {out.println("Trace unavailable: "+e);}
     }
 }

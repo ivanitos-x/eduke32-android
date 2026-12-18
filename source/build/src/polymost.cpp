@@ -1,3 +1,4 @@
+#include "android_probe.h"
 /**************************************************************************************************
 "POLYMOST" code originally written by Ken Silverman
 Ken Silverman's official web site: http://www.advsys.net/ken
@@ -971,8 +972,8 @@ void polymost_glinit()
 #ifdef __ANDROID__
     // Use the RGBA ART path with the Android GL4ES backend.
     r_useindexedcolortextures = 0;
-    LOG_F(INFO, "Android Polymost: RGBA ART textures enabled");
-    LOG_F(INFO, "Android model state: renderer=%d modelsEnabled=%d loadedModels=%d",
+    if (AndroidProbeEnabled()) LOG_F(INFO, "Android Polymost: RGBA ART textures enabled");
+    if (AndroidProbeEnabled()) LOG_F(INFO, "Android model state: renderer=%d modelsEnabled=%d loadedModels=%d",
           (int)glrendmode, usemodels, nextmodelid);
 #endif
     buildgl_resetStateAccounting();
@@ -2579,7 +2580,8 @@ int32_t gloadtile_hi(int32_t dapic, int32_t dapalnum, int32_t facen, hicreplctyp
     int32_t picfillen = kfilelength(filh);
     kclose(filh);	// FIXME: shouldn't have to do this. bug in cache1d.c
 
-    int32_t startticks = timerGetTicks();
+    bool const measureTile = AndroidProbeEnabled();
+    int32_t const startticks = measureTile ? timerGetTicks() : 0;
 
     char onebitalpha = 1;
     char hasalpha;
@@ -2734,7 +2736,7 @@ int32_t gloadtile_hi(int32_t dapic, int32_t dapalnum, int32_t facen, hicreplctyp
         ///            OSD_Printf("Caching \"%s\"\n", fn);
         texcache_writetex_fromdriver(texcacheid, &cachead);
 
-        if (gloadtile_willprint)
+        if (measureTile && gloadtile_willprint)
         {
             int32_t etime = timerGetTicks() - startticks;
             if (etime >= MIN_CACHETIME_PRINT)
@@ -2743,11 +2745,11 @@ int32_t gloadtile_hi(int32_t dapic, int32_t dapalnum, int32_t facen, hicreplctyp
             gloadtile_willprint = 0;
         }
         else
-            LOG_F(INFO, "Cached %s", fn);
+            if (measureTile) LOG_F(INFO, "Cached %s", fn);
     }
 #endif
 
-    if (gloadtile_willprint)
+    if (measureTile && gloadtile_willprint)
     {
         int32_t etime = timerGetTicks()-startticks;
         if (etime>=MIN_CACHETIME_PRINT)
@@ -3436,8 +3438,8 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
         polymost_bindPth(pth);
 
         //POGOTODO: I could move this into bindPth
-#ifdef __ANDROID__
-        if ((method & DAMETH_CLAMPED) && (globalpicnum == 1 || globalpicnum == 1734 || globalpicnum == 4885))
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (AndroidProbeEnabled() && (method & DAMETH_CLAMPED) && (globalpicnum == 1 || globalpicnum == 1734 || globalpicnum == 4885))
         {
             static GLuint lastTexture[3] = {};
             int const slot = globalpicnum == 1 ? 0 : globalpicnum == 1734 ? 1 : 2;

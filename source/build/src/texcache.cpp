@@ -939,7 +939,9 @@ voxmodel_t* voxcache_fetchvoxmodel(const char* const cacheid)
 
     texcache.dataFilePos = texcache.entries[i]->offset;
 
-    if (texcache_readdata(&voxd, sizeof(voxd)) || voxd.compressed_size <= 0)
+    if (texcache_readdata(&voxd, sizeof(voxd)) || voxd.compressed_size <= 0 ||
+        voxd.qcnt <= 0 || voxd.mytexx <= 0 || voxd.mytexy <= 0 ||
+        uint64_t(voxd.mytexx)*voxd.mytexy > INT32_MAX/4 || voxd.qcnt > INT32_MAX/104)
     {
         Xfree(vm);
         return NULL;
@@ -950,16 +952,24 @@ voxmodel_t* voxcache_fetchvoxmodel(const char* const cacheid)
     vm->qcnt = voxd.qcnt;
     INITVARS_VOXSIZES(vertexsize, indexsize, mytexsize, totalsize);
 
+    if (totalsize > INT32_MAX || voxd.compressed_size > LZ4_compressBound((int)totalsize))
+    {
+        Xfree(vm);
+        return NULL;
+    }
     char* compressed_data = (char*)Xmalloc(voxd.compressed_size);
-    texcache_readdata(compressed_data, voxd.compressed_size);
+    if (texcache_readdata(compressed_data, voxd.compressed_size))
+    {
+        Xfree(compressed_data);
+        Xfree(vm);
+        return NULL;
+    }
 
     char* decompressed_data = (char*)Xmalloc(totalsize);
     auto bytes = LZ4_decompress_safe(compressed_data, decompressed_data, voxd.compressed_size, totalsize);
     Xfree(compressed_data);
 
-    Bassert(bytes > 0);
-
-    if (bytes <= 0)
+    if (bytes < 0 || (size_t)bytes != totalsize)
     {
         Xfree(decompressed_data);
         Xfree(vm);

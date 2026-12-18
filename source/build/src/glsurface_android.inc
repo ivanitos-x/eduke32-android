@@ -351,8 +351,13 @@ void glsurface_blitBuffer()
     gles.GetIntegerv(GL_VIEWPORT, previousViewport);
     gles.GetBooleanv(GL_COLOR_WRITEMASK, previousColorMask);
 
+    int width = 0, height = 0;
+    if (SDL_Window *window = SDL_GL_GetCurrentWindow())
+        SDL_GL_GetDrawableSize(window, &width, &height);
+    if (height <= 0 || width < height)
+        return;
     gles.BindFramebuffer(GL_FRAMEBUFFER, 0);
-    gles.Viewport(0, 0, xres, yres);
+    gles.Viewport(0, 0, width, height);
     gles.ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     for (unsigned i = 0; i < ARRAY_SIZE(presentationTests); ++i)
     {

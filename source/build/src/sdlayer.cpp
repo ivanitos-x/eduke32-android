@@ -1,3 +1,4 @@
+#include "android_probe.h"
 // SDL interface layer for the Build Engine
 // Use SDL 1.2 or 2.0 from http://www.libsdl.org
 
@@ -387,12 +388,18 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
     switch (event->type)
     {
         case SDL_APP_TERMINATING:
+#ifdef __ANDROID__
+            // SDL pushes this on the Activity thread after SDL_QUIT.
+            // The engine still owns the mixer, config and GL on its SDL thread.
+            return 0;
+#else
             // yes, this calls into the game, ugh
             if (mobile_halted == 1)
                 G_Shutdown();
 
             mobile_halted = 1;
             return 0;
+#endif
         case SDL_APP_LOWMEMORY:
 #ifdef USE_OPENGL
             gltexinvalidatetype(INVALIDATE_ALL);
@@ -401,7 +408,7 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
         case SDL_APP_WILLENTERBACKGROUND:
             AndroidUpdateMobileHalt(&mobile_halted, event->type);
             AndroidPauseGame(1);
-            LOG_F(INFO, "Android app entering background; game paused.");
+            if (AndroidProbeEnabled()) LOG_F(INFO, "Android app entering background; game paused.");
             return 0;
         case SDL_APP_DIDENTERBACKGROUND:
 #ifdef USE_OPENGL
@@ -417,7 +424,7 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
             sdl_minimized = 0;
             AndroidPauseGame(!appactive);
             mobile_video_reset_pending = 1;
-            LOG_F(INFO, "Android app resumed; waiting for renderer refresh.");
+            if (AndroidProbeEnabled()) LOG_F(INFO, "Android app resumed; waiting for renderer refresh.");
             return 0;
         case SDL_RENDER_DEVICE_RESET:
             mobile_video_reset_pending = 1;
@@ -1701,11 +1708,11 @@ void sdlayer_setvideomode_opengl(void)
     if (sdl_window)
     {
         int32_t windowWidth = 0, windowHeight = 0;
-        SDL_GetWindowSize(sdl_window, &windowWidth, &windowHeight);
+        if (AndroidProbeEnabled()) SDL_GetWindowSize(sdl_window, &windowWidth, &windowHeight);
         SDL_GL_GetDrawableSize(sdl_window, &viewportWidth, &viewportHeight);
         if (viewportWidth <= 0) viewportWidth = xres;
         if (viewportHeight <= 0) viewportHeight = yres;
-        LOG_F(INFO, "Android GL viewport: window=%dx%d drawable=%dx%d mode=%dx%d.",
+        if (AndroidProbeEnabled()) LOG_F(INFO, "Android GL viewport: window=%dx%d drawable=%dx%d mode=%dx%d.",
               windowWidth, windowHeight, viewportWidth, viewportHeight, xres, yres);
     }
 #endif
@@ -1909,7 +1916,7 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
         LOG_F(ERROR, "Unable to reacquire Android window surface: %s.", SDL_GetError());
         return -1;
     }
-    LOG_F(INFO, "Android window surface refreshed: %dx%d, %d-bpp, pitch %d.",
+    if (AndroidProbeEnabled()) LOG_F(INFO, "Android window surface refreshed: %dx%d, %d-bpp, pitch %d.",
           sdl_surface->w, sdl_surface->h, sdl_surface->format->BitsPerPixel, sdl_surface->pitch);
     }
 #endif
@@ -2204,6 +2211,9 @@ extern "C" void AndroidDrawControls();
 #ifdef __ANDROID__
 extern "C" void AndroidPublishTouchMode(void);
 #endif
+#ifdef __ANDROID__
+static void androidTracePresent();
+#endif
 void videoShowFrame(int32_t w)
 {
     UNREFERENCED_PARAMETER(w);
@@ -2244,9 +2254,9 @@ void videoShowFrame(int32_t w)
         else
         {
             renderSetAspect(savedViewingRange, savedYxAspect);
-            LOG_F(INFO, "Android video mode restored: %dx%d mode, %dx%d game buffer, %d-bpp; FOV preserved.", xres, yres, xdim, ydim, bpp);
+            if (AndroidProbeEnabled()) LOG_F(INFO, "Android video mode restored: %dx%d mode, %dx%d game buffer, %d-bpp; FOV preserved.", xres, yres, xdim, ydim, bpp);
         }
-        LOG_F(INFO, "Android renderer resources refreshed after resume.");
+        if (AndroidProbeEnabled()) LOG_F(INFO, "Android renderer resources refreshed after resume.");
     }
 #endif
 
@@ -2307,6 +2317,9 @@ void videoShowFrame(int32_t w)
         {
             MICROPROFILE_SCOPEI("Engine", "SDL_GL_SwapWindow", MP_GREEN3);
 #if SDL_MAJOR_VERSION >= 2
+#ifdef __ANDROID__
+            androidTracePresent();
+#endif
             SDL_GL_SwapWindow(sdl_window);
 #else
             SDL_GL_SwapBuffers();
@@ -2387,6 +2400,9 @@ void videoShowFrame(int32_t w)
     softsurface_blitBuffer((uint32_t*) sdl_surface->pixels, sdl_surface->format->BitsPerPixel);
     if (SDL_MUSTLOCK(sdl_surface)) SDL_UnlockSurface(sdl_surface);
 #if SDL_MAJOR_VERSION >= 2
+#if defined(__ANDROID__) && DIAGNOSTICS
+    androidTracePresent();
+#endif
     if (SDL_UpdateWindowSurface(sdl_window))
     {
         // If a fullscreen X11 window is minimized then this may be required.
@@ -2714,6 +2730,9 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
     return 0;
 }
 
+#ifdef __ANDROID__
+#include "android_surface.inc"
+#endif
 int32_t handleevents_pollsdl(void);
 #if SDL_MAJOR_VERSION >= 2
 
@@ -2944,6 +2963,9 @@ int32_t handleevents_pollsdl(void)
                 break;
 
             case SDL_WINDOWEVENT:
+#ifdef __ANDROID__
+                androidSurfaceEvent(ev.window.event);
+#endif
                 switch (ev.window.event)
                 {
                     case SDL_WINDOWEVENT_MINIMIZED:
@@ -2962,7 +2984,7 @@ int32_t handleevents_pollsdl(void)
                         appactive = (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED);
 #ifdef __ANDROID__
                         AndroidPauseGame(!appactive || mobile_halted);
-                        LOG_F(INFO,"Android window focus=%d; background=%d",appactive,mobile_halted);
+                        if (AndroidProbeEnabled()) LOG_F(INFO, "Android window focus=%d; background=%d",appactive,mobile_halted);
 #endif
                         if (g_mouseGrabbed && g_mouseEnabled)
                             grabmouse_low(appactive);
@@ -2991,29 +3013,14 @@ int32_t handleevents_pollsdl(void)
 #ifndef __ANDROID__
                         if (fullscreen) break;
 #else
-                        LOG_F(INFO, "Android surface resized to %dx%d (fullscreen=%d).", ev.window.data1, ev.window.data2, fullscreen);
+                        if (AndroidProbeEnabled()) LOG_F(INFO, "Android surface resized to %dx%d (fullscreen=%d).", ev.window.data1, ev.window.data2, fullscreen);
                         if(ev.window.data1<=0 || ev.window.data2<=0 || ev.window.data1<ev.window.data2 || !appactive || mobile_halted) {
                             mobile_video_reset_pending=1;
-                            LOG_F(INFO,"Deferring transient/background surface resize");
+                            if (AndroidProbeEnabled()) LOG_F(INFO, "Deferring transient/background surface resize");
                             break;
                         }
                         if(bpp==8)mobile_video_reset_pending=1;
-                        if (fullscreen)
-                        {
-#ifdef USE_OPENGL
-                            if(bpp>8 && !nogl) {
-                            int32_t drawableWidth = 0, drawableHeight = 0;
-                            if (sdl_window)
-                                SDL_GL_GetDrawableSize(sdl_window, &drawableWidth, &drawableHeight);
-                            if (drawableWidth > 0 && drawableHeight > 0)
-                            {
-                                glViewport(0, 0, drawableWidth, drawableHeight);
-                                LOG_F(INFO, "Android fullscreen drawable resized to %dx%d.", drawableWidth, drawableHeight);
-                            }
-                            }
-#endif
-                            break;
-                        }
+                        if (fullscreen) break;
 #endif
                         sdl_resize = { ev.window.data1 & ~1, ev.window.data2 & ~1 };
                         break;
@@ -3100,6 +3107,9 @@ int32_t handleevents(void)
     }
 
     rv = handleevents_pollsdl();
+#ifdef __ANDROID__
+    androidRestoreSurface();
+#endif
 
     inputchecked = 0;
     timerUpdateClock();
@@ -3109,7 +3119,7 @@ int32_t handleevents(void)
     if (!frameplace && sdl_resize.x)
     {
 #ifdef __ANDROID__
-        LOG_F(INFO, "Applying Android surface resize %dx%d.", sdl_resize.x, sdl_resize.y);
+        if (AndroidProbeEnabled()) LOG_F(INFO, "Applying Android surface resize %dx%d.", sdl_resize.x, sdl_resize.y);
 #endif
         if (in3dmode())
 #ifdef __ANDROID__

@@ -2,14 +2,19 @@
 
 #ifdef __ANDROID__
 #include "vfs.h"
+#include "android_runtime_options.h"
 #include <string>
+
+// Per playback adapter, on the game thread. Explicit soundtrack files do
+// not count as substitutions, even if a mod names an MP3 directly.
+static bool androidPlayingMusicReplacement;
 
 // Use the game's VFS so loose tracks and files inside mounted mods follow the
 // same search rules as the original soundtrack.
 template <typename Play>
 bool AndroidTryMusicMP3(char const *name, Play play)
 {
-    if (!name || !*name)
+    if (!AndroidMusicMp3Enabled() || !name || !*name)
         return false;
 
     std::string path(name);
@@ -29,7 +34,10 @@ bool AndroidTryMusicMP3(char const *name, Play play)
     auto tryPath = [&play](std::string const &candidate)
     {
         auto const file = kopen4loadfrommod(candidate.c_str(), 0);
-        return file != buildvfs_kfd_invalid && play(candidate.c_str(), file);
+        if (file == buildvfs_kfd_invalid || !play(candidate.c_str(), file))
+            return false;
+        androidPlayingMusicReplacement = true;
+        return true;
     };
 
     auto const filename = path.substr(base);
