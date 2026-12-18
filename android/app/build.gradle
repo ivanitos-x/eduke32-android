@@ -1,7 +1,12 @@
 plugins { id "com.android.application" }
 
-def diagnostics = providers.gradleProperty("DIAGNOSTICS").orElse("true").get()
-if (!(diagnostics in ["true", "false"])) throw new GradleException("DIAGNOSTICS must be true or false")
+def diagnosticsOverride = providers.gradleProperty("DIAGNOSTICS").orNull
+if (diagnosticsOverride != null && !(diagnosticsOverride in ["true", "false"])) throw new GradleException("DIAGNOSTICS must be true or false")
+def debugDiagnostics = diagnosticsOverride ?: "true"
+def releaseDiagnostics = "false"
+if (diagnosticsOverride == "true" && gradle.startParameter.taskNames.any { it.toLowerCase(java.util.Locale.ROOT).contains("release") }) {
+    throw new GradleException("Production release diagnostics are disabled; use assembleDebug for diagnostics")
+}
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 def appVersion = new Properties()
 def nbloodSource = providers.gradleProperty("nbloodSourceDir").orNull
@@ -25,7 +30,6 @@ android {
     ndkVersion "28.2.13676358"
     defaultConfig {
         applicationId "com.codex.eduke32"
-        buildConfigField "boolean", "DIAGNOSTICS", diagnostics
         minSdk 24
         targetSdk 35
         versionCode appVersion.getProperty("VERSION_CODE").toInteger()
@@ -34,7 +38,6 @@ android {
         externalNativeBuild {
             cmake {
                 abiFilters "arm64-v8a"
-                if (diagnostics == "false") arguments "-DDIAGNOSTICS=OFF"
                 arguments "-DANDROID_STL=c++_shared"
                 if (nbloodSource != null) arguments "-DNBLOOD_SOURCE_DIR=" + rootProject.file(nbloodSource).absolutePath.replace('\\', '/')
                 if (nbloodSource != null) arguments "-DNBLOOD_POLYMER_PROBE=ON"
@@ -60,14 +63,19 @@ android {
     buildTypes {
         debug {
             minifyEnabled false
-            if (nbloodSource != null) {
-                applicationIdSuffix ".nbloodtest"
-                versionNameSuffix "-nblood-test.24"
-            }
-            signingConfig signingFile.isFile() ? signingConfigs.sharedKey : signingConfigs.debug
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-debug"
+            debuggable true
+            buildConfigField "boolean", "DIAGNOSTICS", debugDiagnostics
+            resValue "string", "eduke_name", "EDuke32 Debug"
+            externalNativeBuild { cmake { arguments "-DDIAGNOSTICS=" + (debugDiagnostics == "true" ? "ON" : "OFF") } }
+            signingConfig signingConfigs.debug
         }
         release {
             minifyEnabled false
+            debuggable false
+            buildConfigField "boolean", "DIAGNOSTICS", releaseDiagnostics
+            externalNativeBuild { cmake { arguments "-DDIAGNOSTICS=OFF" } }
             if (providers.gradleProperty("nbloodTestPackage").orNull == "true") {
                 applicationIdSuffix ".nbloodtest"
             }
@@ -77,9 +85,10 @@ android {
     sourceSets {
         main {
             java.srcDirs += ["../SDL/android-project/app/src/main/java"]
-            java.srcDirs += [diagnostics == 'true' ? 'src/diagnostics/java' : 'src/noDiagnostics/java']
             res.srcDirs += ["../SDL/android-project/app/src/main/res"]
         }
+        debug { java.srcDirs += [debugDiagnostics == 'true' ? 'src/diagnostics/java' : 'src/noDiagnostics/java'] }
+        release { java.srcDirs += ['src/noDiagnostics/java'] }
     }
     externalNativeBuild {
         cmake { path file("jni/CMakeLists.txt"); version "3.22.1" }
@@ -93,6 +102,7 @@ android {
 def requiredEngineLibraries = ["SDL2", "eduke_menu", "main", "redneck", "exhumed", "c++_shared"]
 if (nbloodSource != null) requiredEngineLibraries += "nblood"
 ["Debug", "Release"].each { variant ->
+    def diagnostics = variant == "Debug" ? debugDiagnostics : releaseDiagnostics
     def outputDir = layout.buildDirectory.dir("outputs/apk/${variant.toLowerCase(java.util.Locale.ROOT)}")
     def verifyApk = tasks.register("verify${variant}EngineLibraries") {
         inputs.dir(outputDir)
