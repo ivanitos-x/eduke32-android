@@ -780,7 +780,7 @@ public final class GameActivity extends SDLActivity {
             } else pointers.put(id,new Pointer(IDLE,x,y));
             int role = pointers.get(id).role;
             if (activity.interactive() && event.getActionMasked() == MotionEvent.ACTION_DOWN &&
-                    (role == LOOK || role == MOVE) && y > getHeight()*.09f && y < getHeight()*.80f)
+                    (role == LOOK || role == MOVE))
                 tapId = id;
             invalidate();
         }

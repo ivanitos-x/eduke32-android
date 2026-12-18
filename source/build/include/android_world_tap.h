@@ -7,10 +7,19 @@ struct AndroidWorldTap
 {
     hitdata_t hit{};
     int distance = 0;
+    bool accepted = false;
+
+    // Let the owning game activate only the sector under the player.
+    // Direct wall/switch/pickup targets win; no input or sprite tap is not a sector tap.
+    bool useCurrentSector(bool directTarget, bool currentOperable) const
+    {
+        return accepted && hit.sprite < 0 && !directTarget && currentOperable;
+    }
 
     template<class Candidate>
     bool take(int self, vec3_t eye, int angle, int horizon, int reach, Candidate candidate)
     {
+        accepted = false;
         float x, y;
         if (!AndroidTakeWorldTap(&x, &y)) return false;
         int const sect = sprite[self].sectnum;
@@ -20,6 +29,7 @@ struct AndroidWorldTap
         float const py = y * ydim - windowxy1.y;
         if (sect < 0 || width <= 0 || height <= 0 || yxaspect <= 0 || viewingrange <= 0 ||
             !(px >= 0 && px < width && py >= 0 && py < height)) return false;
+        accepted = true;
 
         // Build uses 16 vertical units per horizontal unit and a 160-unit
         // half-width. Undo viewport scaling before rotating into world space.

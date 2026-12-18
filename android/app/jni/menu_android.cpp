@@ -167,6 +167,9 @@ bool AndroidTakeWorldTap(float *x, float *y)
     if (!AndroidInteractiveEnabled() || SDL_GetTicks() - tap.ticks > 200) return false;
     *x = tap.x;
     *y = tap.y;
+#if DIAGNOSTICS
+    if (AndroidDiagnosticsEnabled()) SDL_Log("Interactive world tap accepted x=%.3f y=%.3f", *x, *y);
+#endif
     return true;
 }
 

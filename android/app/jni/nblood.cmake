@@ -194,17 +194,22 @@ foreach(source build/src/palette mact/src/control audiolib/src/driver_sdl audiol
                 "    glFlush();\n    glBlendEquation(${eq});" source_contents "${source_contents}")
         endforeach()
     elseif(source_name STREQUAL "player")
-        string(REPLACE "void CheckPickUp(PLAYER *pPlayer)" "#include \"${EDUKE_ROOT}/source/build/include/android_world_tap.h\"\nstatic void CheckSelectedPickup(PLAYER *pPlayer, int requested)" source_contents "${source_contents}")
+        string(REPLACE "void CheckPickUp(PLAYER *pPlayer)" "#include \"${EDUKE_ROOT}/source/build/include/android_nblood_use.h\"\nstatic void CheckSelectedPickup(PLAYER *pPlayer, int requested)" source_contents "${source_contents}")
         string(REPLACE "        if (pItem->flags&32)" "        if (requested >= 0 && nSprite != requested) continue;\n        if (pItem->flags&32)" source_contents "${source_contents}")
         string(REPLACE "int ActionScan(PLAYER *pPlayer, int *a2, int *a3)" "void CheckPickUp(PLAYER *pPlayer) { CheckSelectedPickup(pPlayer, -1); }\nint ActionScan(PLAYER *pPlayer, int *a2, int *a3)" source_contents "${source_contents}")
+        string(FIND "${source_contents}" "if (hitDist < 64)" blood_use_range_index)
+        if(blood_use_range_index LESS 0)
+            message(FATAL_ERROR "Missing NBlood native Use range hook")
+        endif()
+        string(REPLACE "if (hitDist < 64)" "if (hitDist < (kAndroidBloodUseReach >> 4))" source_contents "${source_contents}")
         string(REPLACE "    if (pInput->keyFlags.action)\n    {\n        int a2, a3;\n        int hit = ActionScan(pPlayer, &a2, &a3);" [=[    AndroidWorldTap tap;
+    AndroidPrepareBloodTap(tap);
     int a2 = -1, a3 = -1, hit = -1;
     if (pPlayer == gMe && numplayers == 1 && !pInput->keyFlags.action &&
         tap.take(pPlayer->nSprite, {pSprite->x, pSprite->y, pPlayer->zView}, pSprite->ang,
-                 100 + fix16_to_int(pPlayer->q16horiz), 1024,
+                 100 + fix16_to_int(pPlayer->q16horiz), kAndroidBloodUseReach,
                  [](int i) { return sprite[i].statnum == kStatItem ||
-                                    (sprite[i].extra > 0 && xsprite[sprite[i].extra].Push); }) &&
-        (approxDist(pSprite->x-tap.hit.x, pSprite->y-tap.hit.y)>>4) < 64)
+                                    (sprite[i].extra > 0 && sprite[i].extra < kMaxXSprites && xsprite[sprite[i].extra].Push); }))
     {
         // Match direct ActionScan targets, leaving all key and lock checks
         // and trigger dispatch in the original switch.
@@ -234,9 +239,23 @@ foreach(source build/src/palette mact/src/control audiolib/src/driver_sdl audiol
             if (a3 > 0 && xsector[a3].Push) hit = 6;
         }
     }
+    // A lift may be activated by pushing the sector the player stands in.
+    // The player is on the platform: a scene tap without a direct object
+    // uses the same current-sector fallback as native ActionScan.
+    if (hit < 0 && AndroidTappedBloodCurrentSector(tap, pSprite->sectnum))
+    {
+        a2 = pSprite->sectnum;
+        a3 = sector[a2].extra;
+        if (a3 > 0 && a3 < kMaxXSectors && xsector[a3].Push) hit = 6;
+    }
+    if (tap.accepted && hit < 0 && AndroidDiagnosticsEnabled()) LOG_F(INFO, "NBlood tap: no action current=%d hitSector=%d wall=%d sprite=%d", pSprite->sectnum, tap.hit.sect, tap.hit.wall, tap.hit.sprite);
     if (pInput->keyFlags.action || hit >= 0)
     {
-        if (pInput->keyFlags.action) hit = ActionScan(pPlayer, &a2, &a3);]=] source_contents "${source_contents}")
+        if (pInput->keyFlags.action) hit = ActionScan(pPlayer, &a2, &a3);
+#if DIAGNOSTICS
+        if (AndroidDiagnosticsEnabled()) LOG_F(INFO, "NBlood Use: source=%s current=%d hitSector=%d wall=%d sprite=%d result=%d object=%d extra=%d", pInput->keyFlags.action ? "button" : "tap", pSprite->sectnum, tap.hit.sect, tap.hit.wall, tap.hit.sprite, hit, a2, a3);
+#endif
+]=] source_contents "${source_contents}")
         if(NOT source_contents MATCHES "AndroidWorldTap tap")
             message(FATAL_ERROR "NBlood player interaction hook no longer matches")
         endif()

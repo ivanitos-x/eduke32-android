@@ -10,7 +10,7 @@
  void P_CheckSectors(int playerNum)
  {
      DukePlayer_t *const pPlayer = g_player[playerNum].ps;
-@@ -4944,6 +4947,48 @@
+@@ -4944,6 +4947,52 @@
      if (pPlayer->gm &MODE_TYPE || sprite[pPlayer->i].extra <= 0)
          return;
  
@@ -22,9 +22,15 @@
 +                    fix16_to_int(pPlayer->q16horiz + pPlayer->q16horizoff), 1280,
 +                    [](int i) { return sprite[i].lotag || sprite[i].statnum == STAT_ACTOR ||
 +                                                         sprite[i].statnum == STAT_ZOMBIEACTOR; });
-+    if (tapped)
++    int const currentTapSector = sprite[pPlayer->i].sectnum;
++    bool const directWall = tapped && tap.hit.wall >= 0 &&
++        (wall[tap.hit.wall].lotag || (wall[tap.hit.wall].nextsector >= 0 &&
++         isanearoperator(sector[wall[tap.hit.wall].nextsector].lotag)));
++    bool const sectorTap = tap.useCurrentSector(directWall,
++        currentTapSector >= 0 && isanunderoperator(sector[currentTapSector].lotag));
++    if (tapped || sectorTap)
 +    {
-+        int const i = tap.hit.sprite;
++        int const i = sectorTap ? -1 : tap.hit.sprite;
 +        if (i >= 0)
 +        {
 +            if (our_neartag_blacklist(i)) return;
@@ -48,9 +54,7 @@
 +            }
 +            if (!sprite[i].lotag) return;
 +        }
-+        else if (tap.hit.wall < 0 || (!wall[tap.hit.wall].lotag &&
-+                 (wall[tap.hit.wall].nextsector < 0 ||
-+                  !isanearoperator(sector[wall[tap.hit.wall].nextsector].lotag))))
++        else if (!sectorTap && !directWall)
 +            return;
 +        g_player[playerNum].inputBits->bits |= BIT(SK_OPEN);
 +    }
@@ -59,17 +63,17 @@
      if (!REALITY && ud.cashman && TEST_SYNC_KEY(g_player[playerNum].inputBits->bits, SK_OPEN))
      {
          if (RR && !RRRA)
-@@ -4989,7 +5034,16 @@
+@@ -4989,7 +5038,16 @@
              g_canSeePlayer |= hitData.sect;
          }
  
 -        int wallDist = P_FindWall(pPlayer, &foundWall);
 +        int wallDist;
 +#ifdef __ANDROID__
-+        if (tapped)
++        if (tapped || sectorTap)
 +        {
-+            foundWall = tap.hit.wall;
-+            wallDist = tap.distance;
++            foundWall = sectorTap ? -1 : tap.hit.wall;
++            wallDist = sectorTap ? 0 : tap.distance;
 +        }
 +        else
 +#endif
@@ -77,17 +81,17 @@
  
          if (RRRA)
          {
-@@ -5054,6 +5108,16 @@
+@@ -5054,6 +5112,16 @@
          if (RR && !RRRA)
              g_canSeePlayer = -1;
  
 +#ifdef __ANDROID__
-+        if (tapped)
++        if (tapped || sectorTap)
 +        {
-+            nearSprite = tap.hit.sprite;
-+            nearWall = tap.hit.wall;
-+            nearSector = nearWall >= 0 ? wall[nearWall].nextsector : -1;
-+            nearDist = tap.distance;
++            nearSprite = sectorTap ? -1 : tap.hit.sprite;
++            nearWall = sectorTap ? -1 : tap.hit.wall;
++            nearSector = sectorTap ? currentTapSector : (nearWall >= 0 ? wall[nearWall].nextsector : -1);
++            nearDist = sectorTap ? 0 : tap.distance;
 +        }
 +        else
 +#endif

@@ -26,7 +26,7 @@ void hitscan(vec3_t*,int,int x,int y,int z,hitdata_t *out,int mask)
     ray = {x,y,z};
     *out=nextHit;
 }
-#include "android_world_tap.h"
+#include "android_nblood_use.h"
 
 int main()
 {
@@ -50,6 +50,21 @@ int main()
     assert(!take());
     nextHit={50,0,0,0,1,-1};
     assert(take() && tap.hit.wall==1 && tap.hit.sprite<0);
+    // Current sector lifts: a scene tap can hit another sector, or miss range;
+    // it still activates only the player current sector if Push is set.
+    AndroidPrepareBloodTap(tap);
+    assert(!AndroidTappedBloodCurrentSector(tap,0));
+    nextHit={900,0,0,0,2,-1};
+    assert(!take() && AndroidTappedBloodCurrentSector(tap,0));
+    assert(AndroidTappedBloodCurrentSector(tap,1));
+    assert(tap.useCurrentSector(false,true));
+    assert(!tap.useCurrentSector(true,true));
+    assert(!tap.useCurrentSector(false,false));
+    assert(!AndroidTappedBloodCurrentSector(tap,-1));
+    tap.hit.sprite=1;
+    assert(!AndroidTappedBloodCurrentSector(tap,0));
+    assert(kAndroidBloodUseReach==1280);
     windowxy1.y=120;
-    assert(!take());
+    AndroidPrepareBloodTap(tap);
+    assert(!take() && !AndroidTappedBloodCurrentSector(tap,0));
 }

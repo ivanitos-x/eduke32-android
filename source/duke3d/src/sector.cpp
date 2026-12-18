@@ -3359,9 +3359,15 @@ void P_CheckSectors(int playerNum)
                     fix16_to_int(pPlayer->q16horiz + pPlayer->q16horizoff), 1280,
                     [](int i) { return sprite[i].lotag || sprite[i].statnum == STAT_ACTOR ||
                                                          sprite[i].statnum == STAT_ZOMBIEACTOR; });
-    if (tapped)
+    int const currentTapSector = sprite[pPlayer->i].sectnum;
+    bool const directWall = tapped && tap.hit.wall >= 0 &&
+        (wall[tap.hit.wall].lotag || (wall[tap.hit.wall].nextsector >= 0 &&
+         isanearoperator(sector[wall[tap.hit.wall].nextsector].lotag)));
+    bool const sectorTap = tap.useCurrentSector(directWall,
+        currentTapSector >= 0 && isanunderoperator(sector[currentTapSector].lotag));
+    if (tapped || sectorTap)
     {
-        int const i = tap.hit.sprite;
+        int const i = sectorTap ? -1 : tap.hit.sprite;
         if (i >= 0)
         {
             if (our_neartag_blacklist(i)) return;
@@ -3385,9 +3391,7 @@ void P_CheckSectors(int playerNum)
             }
             if (!sprite[i].lotag) return;
         }
-        else if (tap.hit.wall < 0 || (!wall[tap.hit.wall].lotag &&
-                 (wall[tap.hit.wall].nextsector < 0 ||
-                  !isanearoperator(sector[wall[tap.hit.wall].nextsector].lotag))))
+        else if (!sectorTap && !directWall)
             return;
         g_player[playerNum].input.bits |= BIT(SK_OPEN);
     }
@@ -3435,10 +3439,10 @@ void P_CheckSectors(int playerNum)
 
         int wallDist;
 #ifdef __ANDROID__
-        if (tapped)
+        if (tapped || sectorTap)
         {
-            foundWall = tap.hit.wall;
-            wallDist = tap.distance;
+            foundWall = sectorTap ? -1 : tap.hit.wall;
+            wallDist = sectorTap ? 0 : tap.distance;
         }
         else
 #endif
@@ -3458,12 +3462,12 @@ void P_CheckSectors(int playerNum)
         int const intang = fix16_to_int(pPlayer->oq16ang);
 
 #ifdef __ANDROID__
-        if (tapped)
+        if (tapped || sectorTap)
         {
-            nearSprite = tap.hit.sprite;
-            nearWall = tap.hit.wall;
-            nearSector = nearWall >= 0 ? wall[nearWall].nextsector : -1;
-            nearDist = tap.distance;
+            nearSprite = sectorTap ? -1 : tap.hit.sprite;
+            nearWall = sectorTap ? -1 : tap.hit.wall;
+            nearSector = sectorTap ? currentTapSector : (nearWall >= 0 ? wall[nearWall].nextsector : -1);
+            nearDist = sectorTap ? 0 : tap.distance;
         }
         else
 #endif

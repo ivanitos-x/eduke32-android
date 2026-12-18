@@ -20,7 +20,7 @@
                  {
                      uint32_t xDiff = klabs(sprite[i].x - x);
                      uint32_t yDiff = klabs(sprite[i].y - y);
-@@ -2595,6 +2597,34 @@
+@@ -2595,6 +2597,40 @@
                  feebtag(sprite[nPlayerSprite].x, sprite[nPlayerSprite].y, sprite[nPlayerSprite].z, sprite[nPlayerSprite].sectnum,
                      &nPickupSprite, var_30, 768);
  
@@ -52,10 +52,16 @@
 +                        }
 +                    }
 +                }
++                if (tap.useCurrentSector(tapOpen, body.sectnum >= 0 && sector[body.sectnum].lotag > 0))
++                {
++                    nearTagWall = -1;
++                    nearTagSector = body.sectnum;
++                    tapOpen = true;
++                }
                  PlayerCheckItemPickup(nPlayer, nPickupSprite, var_30);
  
                  // CORRECT ? // loc_1BAF9:
-@@ -2621,9 +2651,9 @@
+@@ -2621,9 +2657,9 @@
  
                  if (!PlayerList[nPlayer].bIsMummified)
                  {
