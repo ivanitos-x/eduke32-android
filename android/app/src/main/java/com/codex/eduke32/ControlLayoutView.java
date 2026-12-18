@@ -21,7 +21,7 @@ final class ControlLayoutView extends FrameLayout {
     private static final String PREFS = "touch_controls";
     private static final String[] NAMES = { "FIRE", "JUMP", "USE", "DUCK", "INV", "NEXT", "KICK", "ENTER", "MOVE", "LOOK",
             "Inventory [", "Inventory ]", "Map", "Console", "FPS" };
-    private static final String[] PREF_IDS = { "0", "1", "2", "3", "4", "5", "kick", "6", "dpad", "look",
+    static final String[] PREF_IDS = { "0", "1", "2", "3", "4", "5", "kick", "6", "dpad", "look",
             "inv_prev", "inv_next", "map", "console", "fps" };
     private static final float[] DEFAULT_X = { 0.1019352f, 0.9650166f, 0.7238378f, 0.9650166f, .83f, 0.93569946f, 0.23232317f, 0.6813153f, 0.10186046f, 0.83974254f, 0.57922757f, 0.6285294f, 0.089168824f, 0.034983393f, .19f };
     private static final float[] DEFAULT_Y = { 0.4290741f, 0.7441666f, 0.49481025f, 0.922f, .42f, 0.08500869f, 0.65788543f, 0.078f, 0.74592596f, 0.80685186f, 0.078f, 0.078f, 0.078f, 0.078f, .078f };
@@ -143,6 +143,7 @@ final class ControlLayoutView extends FrameLayout {
     private void saveCustom() {
         if (!CustomTouchButtons.save(getContext(), custom))
             android.widget.Toast.makeText(getContext(), "Could not save touch buttons", android.widget.Toast.LENGTH_LONG).show();
+        else saveLayoutBackup();
     }
 
     private void chooseBinding(int index) {
@@ -203,6 +204,15 @@ final class ControlLayoutView extends FrameLayout {
             editor.putFloat("x_" + id, x[i]).putFloat("y_" + id, y[i]).putFloat("size_"+id,sizes[i]);
         }
         editor.apply();
+        saveLayoutBackup();
+    }
+
+    private void saveLayoutBackup() {
+        if (!(getContext() instanceof android.app.Activity)) return;
+        try { new TouchLayoutBackup((android.app.Activity)getContext()).changed(); }
+        catch (Exception error) {
+            android.widget.Toast.makeText(getContext(), "Could not back up touch layout", android.widget.Toast.LENGTH_SHORT).show();
+        }
     }
 
     private final class Preview extends View {

@@ -40,6 +40,11 @@ public final class LauncherActivity extends Activity {
     private File gameDirMarker;
     private GamePreset preset;
     private GamePreset pendingDirectPreset;
+    private PresetBackup presetBackup;
+    private TouchLayoutBackup touchLayoutBackup;
+    private boolean backupAccessPending;
+    private boolean backupPromptShown;
+    private boolean backupWarningShown;
     private static volatile boolean progressImportRunning;
 
     private File baseConfigDir() { return new File(getFilesDir(), ".config/eduke32"); }
@@ -163,6 +168,7 @@ public final class LauncherActivity extends Activity {
     private void saveCustomPresets(org.json.JSONObject entries) {
         getSharedPreferences("launcher_settings", MODE_PRIVATE).edit()
                 .putString("custom_presets", entries.toString()).apply();
+        syncPresetBackup();
     }
 
     private void nameCustomPreset(String existingId) {
@@ -406,6 +412,7 @@ public final class LauncherActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed=true;
+        if (presetBackup != null && !backupAccessPending && pendingDirectPreset == null) checkPresetBackup();
         // A singleInstance task can still be alive during a PID visibility race.
         // Only retry a handoff acknowledged by that task for our exact request.
         if (dispatched != null) {
@@ -568,6 +575,9 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        presetBackup = new PresetBackup(this);
+        touchLayoutBackup = new TouchLayoutBackup(this);
+        if (state != null) backupAccessPending = state.getBoolean("backup_access_pending");
         if(state!=null && state.containsKey("pending_direct_preset"))pendingDirectPreset=GamePreset.fromId(state.getString("pending_direct_preset"));
         File configDir = new File(getFilesDir(), ".config/eduke32");
         gameData = new File(configDir, "DUKE3D.GRP");
@@ -576,10 +586,81 @@ public final class LauncherActivity extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        state.putBoolean("backup_access_pending", backupAccessPending);
         if(pendingDirectPreset!=null)state.putString("pending_direct_preset",pendingDirectPreset.id);
     }
 
+    private void syncPresetBackup() {
+        if (presetBackup == null) return;
+        try { presetBackup.autoSave(); touchLayoutBackup.migrate(); }
+        catch (Exception error) {
+            if (!backupWarningShown) {
+                backupWarningShown = true;
+                Toast.makeText(this, "Could not back up presets: " + error.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void restorePresetBackup() {
+        try {
+            if (presetBackup.exists()) presetBackup.restore();
+            if (touchLayoutBackup.exists()) touchLayoutBackup.restore();
+            backupPromptShown = true;
+            showLauncher();
+            Toast.makeText(this, "Presets restored", Toast.LENGTH_SHORT).show();
+        } catch (Exception error) {
+            Toast.makeText(this, "Could not restore presets: " + error.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void savePresetBackup() {
+        try {
+            presetBackup.save();
+            touchLayoutBackup.save();
+            backupPromptShown = true;
+            Toast.makeText(this, "Presets saved in Documents/EDuke32", Toast.LENGTH_SHORT).show();
+        } catch (Exception error) {
+            Toast.makeText(this, "Could not back up presets: " + error.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void checkPresetBackup() {
+        if (!presetBackup.accessible()) return;
+        if (((presetBackup.exists() && !presetBackup.initialized()) ||
+                (touchLayoutBackup.exists() && !touchLayoutBackup.initialized())) && !backupPromptShown) {
+            backupPromptShown = true;
+            new AlertDialog.Builder(this).setTitle("Restore presets?")
+                .setMessage("A saved preset or touch layout was found in Documents/EDuke32. Restore or keep your current settings.")
+                .setPositiveButton("Restore", (d, w) -> restorePresetBackup())
+                .setNegativeButton("Later", null).show();
+        } else syncPresetBackup();
+    }
+
+    private void showPresetBackupOptions() {
+        if (!presetBackup.accessible()) {
+            backupAccessPending = true;
+            DirectGameStorage.requestAccess(this);
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Preset backup")
+            .setMessage("Presets and touch layout are stored as separate files in Documents/EDuke32 and survive uninstall. No game data is copied.")
+            .setItems(new String[]{"Back up now", "Restore from backup"}, (d, which) -> {
+                boolean exists = presetBackup.exists() || touchLayoutBackup.exists();
+                if (which == 0) {
+                    if (exists) new AlertDialog.Builder(this).setTitle("Replace the existing backup?")
+                        .setPositiveButton("Replace", (confirm, w) -> savePresetBackup())
+                        .setNegativeButton("Cancel", null).show();
+                    else savePresetBackup();
+                } else if (!exists) Toast.makeText(this, "No preset backup found", Toast.LENGTH_LONG).show();
+                else new AlertDialog.Builder(this).setTitle("Restore saved presets?")
+                    .setMessage("This replaces launcher presets and touch layout, not game files.")
+                    .setPositiveButton("Restore", (confirm, w) -> restorePresetBackup())
+                    .setNegativeButton("Cancel", null).show();
+            }).setNegativeButton("Close", null).show();
+    }
+
     private void showLauncher() {
+        syncPresetBackup();
         preset = GamePreset.fromId(getSharedPreferences("launcher_settings", MODE_PRIVATE)
                 .getString("game_preset", "duke3d"));
         if (!available(preset)) preset = GamePreset.DUKE3D;
@@ -689,6 +770,7 @@ public final class LauncherActivity extends Activity {
         }
 
         addLauncherAction(content, "GAME", "Game preset", preset.title, () -> choosePreset(), surface, textPrimary, textSecondary, blue, density);
+        addLauncherAction(content, "BKP", "Preset backup", "Keep presets after reinstall", () -> showPresetBackupOptions(), surface, textPrimary, textSecondary, blue, density);
         addLauncherAction(content, "MOD", "Game folder & mods", (preset == GamePreset.BLOODCM ? "Select the folder containing BloodCM.grp and blcons" : "Manage game files and custom content"), () -> chooseGameFolder(), surface, textPrimary, textSecondary, blue, density);
         File[] batchScripts = listBatchScripts(directFolder);
         if (batchScripts != null && batchScripts.length > 0)
@@ -736,6 +818,7 @@ public final class LauncherActivity extends Activity {
             showLauncherChoices("Renderer", labels, selectedRenderer().ordinal(), which -> {
                         RendererMode chosen=modes[which];
                         launcherSettings.edit().putString(preset.rendererKey+"_mode",chosen.id).apply();
+                        syncPresetBackup();
                         rendererSubtitle.setText(chosen.title+" - "+chosen.description);
                     });
         });
@@ -1163,7 +1246,17 @@ public final class LauncherActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants) {
         super.onRequestPermissionsResult(request,permissions,grants);
         if(request==DirectGameStorage.ACCESS) {
-            if(DirectGameStorage.hasAccess(this))chooseDirectFolder();
+            if (backupAccessPending) {
+                backupAccessPending = false;
+                if (DirectGameStorage.hasAccess(this)) showPresetBackupOptions();
+                else Toast.makeText(this, "Storage access denied; presets were not changed", Toast.LENGTH_LONG).show();
+            } else if(DirectGameStorage.hasAccess(this)) {
+                if ((presetBackup.exists() && !presetBackup.initialized()) ||
+                        (touchLayoutBackup.exists() && !touchLayoutBackup.initialized())) {
+                    pendingDirectPreset = null;
+                    checkPresetBackup();
+                } else chooseDirectFolder();
+            }
             else Toast.makeText(this,"Folder access denied; game files were not changed",Toast.LENGTH_LONG).show();
         }
     }
@@ -1172,7 +1265,17 @@ public final class LauncherActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if(requestCode==DirectGameStorage.ACCESS) {
-            if(DirectGameStorage.hasAccess(this))chooseDirectFolder();
+            if (backupAccessPending) {
+                backupAccessPending = false;
+                if (DirectGameStorage.hasAccess(this)) showPresetBackupOptions();
+                else Toast.makeText(this, "Storage access denied; presets were not changed", Toast.LENGTH_LONG).show();
+            } else if(DirectGameStorage.hasAccess(this)) {
+                if ((presetBackup.exists() && !presetBackup.initialized()) ||
+                        (touchLayoutBackup.exists() && !touchLayoutBackup.initialized())) {
+                    pendingDirectPreset = null;
+                    checkPresetBackup();
+                } else chooseDirectFolder();
+            }
             else Toast.makeText(this,"Folder access denied; game files were not changed",Toast.LENGTH_LONG).show();
             return;
         }
