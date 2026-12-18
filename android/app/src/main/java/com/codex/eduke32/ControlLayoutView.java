@@ -23,8 +23,8 @@ final class ControlLayoutView extends FrameLayout {
             "Inventory [", "Inventory ]", "Map", "Console", "FPS" };
     static final String[] PREF_IDS = { "0", "1", "2", "3", "4", "5", "kick", "6", "dpad", "look",
             "inv_prev", "inv_next", "map", "console", "fps" };
-    private static final float[] DEFAULT_X = { 0.1019352f, 0.9650166f, 0.7238378f, 0.9650166f, .83f, 0.93569946f, 0.23232317f, 0.6813153f, 0.10186046f, 0.83974254f, 0.57922757f, 0.6285294f, 0.089168824f, 0.034983393f, .19f };
-    private static final float[] DEFAULT_Y = { 0.4290741f, 0.7441666f, 0.49481025f, 0.922f, .42f, 0.08500869f, 0.65788543f, 0.078f, 0.74592596f, 0.80685186f, 0.078f, 0.078f, 0.078f, 0.078f, .078f };
+    private static final float[] DEFAULT_X = { 0.1019352f, 0.9650166f, 0.7238378f, 0.9650166f, .83f, 0.93569946f, 0.23232317f, 0.6813153f, 0.10186046f, 0.83974254f, 0.57922757f, 0.6285294f, 0.089168824f, 0.034983393f, .03617276f };
+    private static final float[] DEFAULT_Y = { 0.4290741f, 0.7441666f, 0.49481025f, 0.922f, .42f, 0.08500869f, 0.65788543f, 0.078f, 0.74592596f, 0.80685186f, 0.078f, 0.078f, 0.078f, 0.078f, .20207408f };
     static float defaultX(int index) { return DEFAULT_X[index]; }
     static float defaultY(int index) { return DEFAULT_Y[index]; }
     static float defaultSize(String id) { return "6".equals(id) ? .75f : 1f; }

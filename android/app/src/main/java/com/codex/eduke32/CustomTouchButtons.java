@@ -103,6 +103,21 @@ final class CustomTouchButtons {
         second.y = .082629636f;
         second.size = 1f;
         buttons.add(second);
+        Button quickSave = new Button(QUICK_SAVE);
+        quickSave.x = .22155316f;
+        quickSave.y = .078f;
+        quickSave.size = .79999995f;
+        buttons.add(quickSave);
+        Button quickLoad = new Button(QUICK_LOAD);
+        quickLoad.x = .27974784f;
+        quickLoad.y = .078f;
+        quickLoad.size = .79999995f;
+        buttons.add(quickLoad);
+        Button screenshot = new Button(SCREENSHOT);
+        screenshot.x = .4179817f;
+        screenshot.y = .078f;
+        screenshot.size = .79999995f;
+        buttons.add(screenshot);
         return buttons;
     }
 
