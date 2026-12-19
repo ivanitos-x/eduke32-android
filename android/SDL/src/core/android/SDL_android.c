@@ -42,6 +42,8 @@
 #include "../../haptic/android/SDL_syshaptic_c.h"
 
 #include <android/log.h>
+#include <time.h>
+#include <stdlib.h>
 #include <android/configuration.h>
 #include <android/asset_manager_jni.h>
 #include <sys/system_properties.h>
@@ -741,7 +743,13 @@ JNIEXPORT int JNICALL SDL_JAVA_INTERFACE(nativeRunMain)(JNIEnv *env, jclass cls,
     const char *library_file;
     void *library_handle;
 
-    __android_log_print(ANDROID_LOG_VERBOSE, "SDL", "nativeRunMain()");
+    struct timespec boot = {0};
+    const char *attempt = getenv("EDUKE_LAUNCH_ID");
+    clock_gettime(CLOCK_BOOTTIME, &boot);
+    __android_log_print(ANDROID_LOG_INFO, "EDuke32Diag",
+                        "bootMs=%lld pid=%d attempt=%.36s phase=SDL.nativeRunMain",
+                        (long long)boot.tv_sec * 1000 + boot.tv_nsec / 1000000,
+                        (int)getpid(), attempt ? attempt : "unknown");
 
     /* Save JNIEnv of SDLThread */
     Android_JNI_SetEnv(env);

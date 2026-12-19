@@ -16,6 +16,21 @@ public final class DiagnosticApp extends Application {
     private static File directory;
     private static String process = "unknown";
 
+    static String attempt(String id) {
+        return id!=null && id.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}") ? id : "unknown";
+    }
+    static void phase(String id,String event) {
+        stage("bootMs="+android.os.SystemClock.elapsedRealtime()+" pid="+Process.myPid()
+                +" attempt="+attempt(id)+" phase="+event);
+    }
+    private static String pendingId(Context context) {
+        try (FileInputStream in=new FileInputStream(new File(context.getFilesDir(),"last-launch.json"))) {
+            byte[] id=new byte[36];
+            if(in.read(id)==36)return new String(id,StandardCharsets.US_ASCII);
+        } catch(IOException ignored) {}
+        return null;
+    }
+
     @Override public void onCreate() {
         super.onCreate();
         directory = new File(getFilesDir(), "diagnostics");
@@ -30,11 +45,13 @@ public final class DiagnosticApp extends Application {
                     if(p.pid==Process.myPid()) process=p.processName;
             }
         } catch (Exception ignored) { }
+        final String pending=process.endsWith(":game")?pendingId(this):null;
+        phase(pending,"DiagnosticApp.create pending_only");
         final Thread.UncaughtExceptionHandler previous=Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread,error)->{
             stage("UNCAUGHT JAVA " + thread.getName() + "\n" + Log.getStackTraceString(error));
             if(previous!=null) previous.uncaughtException(thread,error);
-            else { Process.killProcess(Process.myPid()); System.exit(10); }
+            else { phase(pending,"DiagnosticApp.uncaught kill_no_handler"); Process.killProcess(Process.myPid()); System.exit(10); }
         });
         stage("Application start; process="+process+" pid="+Process.myPid());
     }
@@ -86,6 +103,25 @@ public final class DiagnosticApp extends Application {
         } catch(Exception ignored) { }
     }
 
+    // Registration can fail before GameDiagnostics.begin. Include only structured
+    // phase markers belonging to the latest pending request, even without a session.
+    private static void appendAttempt(PrintWriter out, File file, String id) {
+        if ("unknown".equals(id)) return;
+        try (RandomAccessFile input=new RandomAccessFile(file,"r")) {
+            input.seek(Math.max(0,input.length()-32768));
+            if (input.getFilePointer()>0) input.readLine();
+            String line;
+            int remaining=32;
+            while (remaining>0 && (line=input.readLine())!=null) {
+                if (line.length()<=256 && line.matches("[0-9]+ bootMs=[0-9]+ pid=[0-9]+ attempt="
+                        +id+" phase=[A-Za-z0-9_. =-]+")) {
+                    out.println(line);
+                    remaining--;
+                }
+            }
+        } catch(IOException ignored) { out.println("Attempt markers unavailable"); }
+    }
+
     static File export(Context context) throws IOException {
         File folder=new File(context.getFilesDir(),"shared-logs");
         if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Cannot create export folder");
@@ -101,6 +137,10 @@ public final class DiagnosticApp extends Application {
             try { out.println("Page size: "+android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)); }
             catch(Exception e) { out.println("Page size unavailable: "+e); }
             out.println("Native library dir: "+context.getApplicationInfo().nativeLibraryDir);
+            String latest=attempt(pendingId(context));
+            out.println("\n=== Latest launch attempt "+latest+" ===");
+            for(String source:new String[]{"launcher-startup.txt","game-startup.txt"})
+                appendAttempt(out,new File(directory,source),latest);
             GameDiagnostics.Session session=GameDiagnostics.append(context,out);
             if (session!=null) appendWarnings(context,out,session);
             File[] diagnostics=new File(context.getFilesDir(),"diagnostics").listFiles();

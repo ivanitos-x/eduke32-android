@@ -27,7 +27,7 @@ final class GameDiagnostics {
             String name=logName(preset);
             String signature=intent.getStringExtra(GameSession.SIGNATURE);
             if (name==null || signature==null) return;
-            String profile=new JSONArray(signature).getString(3);
+            String profile=new JSONArray(signature).getString(LaunchIdentity.PROFILE);
             File log=new File(profile,name);
             JSONObject data=new JSONObject().put("preset",preset)
                     .put("renderer",intent.getStringExtra("session_renderer"))

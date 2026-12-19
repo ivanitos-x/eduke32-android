@@ -431,6 +431,10 @@ public final class GameActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle state) {
+        String attempt=DiagnosticApp.attempt(getIntent().getStringExtra(GameSession.REQUEST));
+        DiagnosticApp.phase(attempt,"GameActivity.create");
+        try { android.system.Os.setenv("EDUKE_LAUNCH_ID",attempt,true); }
+        catch(android.system.ErrnoException ignored) { DiagnosticApp.phase(attempt,"GameActivity.no_native_id"); }
         diagnosticsEnabled = org.libsdl.app.BuildConfig.DIAGNOSTICS &&
                 (getIntent().getBooleanExtra("session_debug",false) ||
                  getSharedPreferences("runtime_options", MODE_PRIVATE).getBoolean("diagnostics", false));
@@ -444,8 +448,12 @@ public final class GameActivity extends SDLActivity {
         }
         menuFrameRate = getSharedPreferences("game_display", MODE_PRIVATE).getInt(frameRateKey(),0);
         super.onCreate(state);
-        if (!GameSession.expected(this,getIntent())) { finishAndRemoveTask(); return; }
+        if (!GameSession.expected(this,getIntent())) {
+            DiagnosticApp.phase(attempt,"GameActivity.onCreate finish_invalid_request");
+            finishAndRemoveTask(); return;
+        }
         if(mBrokenLibraries) { DiagnosticApp.stage("SDL initialization stopped: broken native libraries");return; }
+        DiagnosticApp.phase(attempt,"GameActivity.registering");
         session = new GameSession(this);
         hideGameSystemBars();
         DiagnosticApp.stage("SDL Java initialization complete");
@@ -525,6 +533,8 @@ public final class GameActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        final String attempt=getIntent().getStringExtra(GameSession.REQUEST);
+        DiagnosticApp.phase(attempt,"GameActivity.onDestroy finishing="+isFinishing()+" registered="+(session!=null));
         if (session != null) session.detach();
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("destroy finishing="+isFinishing()+" configChange="+isChangingConfigurations());
         if (Build.VERSION.SDK_INT >= 33 && systemBackCallback != null)
@@ -540,6 +550,7 @@ public final class GameActivity extends SDLActivity {
             new Thread(() -> {
                 android.os.SystemClock.sleep(4000);
                 android.util.Log.w("EDuke32","SDL shutdown timeout in finishing game process");
+                DiagnosticApp.phase(attempt,"GameActivity.GameExitDeadline kill_shutdown_timeout");
                 android.os.Process.killProcess(android.os.Process.myPid());
             }, "GameExitDeadline").start();
         }
@@ -547,6 +558,7 @@ public final class GameActivity extends SDLActivity {
         // Native game engines leave process-wide state behind after SDL exits.
         // This Activity runs in :game, so the launcher remains alive.
         if (isFinishing() && !isChangingConfigurations()) {
+            DiagnosticApp.phase(attempt,"GameActivity.onDestroy kill_finished_process");
             android.os.Process.killProcess(android.os.Process.myPid());
         }
     }
@@ -557,7 +569,9 @@ public final class GameActivity extends SDLActivity {
     }
 
     @Override protected boolean cancelSDLLaunch() {
-        if (GameSession.expected(this,getIntent())) return false;
+        boolean valid=GameSession.expected(this,getIntent());
+        DiagnosticApp.phase(getIntent().getStringExtra(GameSession.REQUEST),"GameActivity.cancelSDLLaunch valid="+valid);
+        if (valid) return false;
         GameSession.acknowledgeExpiredTask(this, getIntent());
         DiagnosticApp.stage("Expired SDL launch rejected; returning to launcher");
         return true;
@@ -567,6 +581,7 @@ public final class GameActivity extends SDLActivity {
         DiagnosticApp.stage("Loading SDL2 and main native libraries");
         if (!GameSession.expected(this,getIntent()))
             throw new IllegalStateException("Expired game session. Launch the game from the launcher.");
+        DiagnosticApp.phase(getIntent().getStringExtra(GameSession.REQUEST),"GameActivity.loadLibraries validated");
         GameDiagnostics.begin(this,getIntent());
         DiagnosticApp.stage("Session preset="+getIntent().getStringExtra("game_preset")
                 +" requested renderer="+getIntent().getStringExtra("session_renderer"));

@@ -566,9 +566,8 @@ public final class LauncherActivity extends Activity {
             BatchLaunch parsed=emergency?new BatchLaunch():BatchLaunch.read(launchText(root),root,game);
             args=parsed.args.toArray(new String[0]);
             debug=parsed.debug && org.libsdl.app.BuildConfig.DIAGNOSTICS;
-            org.json.JSONArray key=new org.json.JSONArray().put(game.id).put(custom).put(folder)
-                    .put(profile.getAbsolutePath()).put(emergency).put(debug);
-            for(String arg:args) key.put(arg);
+            org.json.JSONArray key=new org.json.JSONArray(java.util.Arrays.asList(
+                    LaunchIdentity.fields(game.id,custom,folder,profile.getAbsolutePath(),emergency,debug,args)));
             // Renderer is mutable within this session. A change must never hit requestStop.
             signature=key.toString();
         }
@@ -612,6 +611,7 @@ public final class LauncherActivity extends Activity {
         }
         if (!live.current(this)) { launchError("Game session changed. Launch again."); return; }
         switching=true;
+        DiagnosticApp.phase(plan.request,"Launcher.routeLive stop_changed_session pid="+live.pid);
         live.requestStop(this);
         waitForExit(plan,live.pid,android.os.SystemClock.elapsedRealtime()+10000);
     }
@@ -678,10 +678,13 @@ public final class LauncherActivity extends Activity {
                 intent.putExtra("nblood_profile_dir",plan.profile.getAbsolutePath());
             }
             if (GameSession.pid(this)!=0) throw new java.io.IOException("Game session changed.");
+            DiagnosticApp.phase(plan.request,"Launcher.dispatch renderer="+plan.renderer.id+" argc="+plan.args.length);
             GameSession.recordRequest(this,intent);
+            DiagnosticApp.phase(plan.request,"Launcher.pending_committed");
             dispatched=plan;
             switching=true;
             startActivity(intent);
+            DiagnosticApp.phase(plan.request,"Launcher.startActivity_returned");
 
         } catch(Exception e) { dispatched=null; switching=false; launchError(e.getMessage()); }
     }

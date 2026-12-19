@@ -26,16 +26,15 @@ final class GameSession extends BroadcastReceiver {
             if (id==null || signature==null || !(id+"\n"+signature).equals(StorageText.read(pending(c)))) return false;
             org.json.JSONArray plan=new org.json.JSONArray(signature);
             String game=plan.getString(0);
-            String folder=plan.isNull(2) ? "" : plan.getString(2);
-            if (!game.equals(i.getStringExtra("game_preset")) || !game.equals(GamePreset.fromId(game).id)
-                    || !folder.equals(i.getStringExtra("session_folder"))
-                    || plan.getBoolean(4)!=i.getBooleanExtra("emergency_start",false)) return false;
+            String folder=i.getStringExtra("session_folder");
+            if (folder==null || !game.equals(i.getStringExtra("game_preset"))
+                    || !game.equals(GamePreset.fromId(game).id)) return false;
             if (game.equals(GamePreset.NBLOOD.id) && (!folder.equals(i.getStringExtra("nblood_data_dir"))
-                    || !plan.getString(3).equals(i.getStringExtra("nblood_profile_dir")))) return false;
-            String[] args=i.getStringArrayExtra("game_arguments");
-            if (args==null || args.length!=plan.length()-5) return false;
-            for (int n=0;n<args.length;n++) if (!plan.getString(5+n).equals(args[n])) return false;
-            return true;
+                    || !plan.getString(LaunchIdentity.PROFILE).equals(i.getStringExtra("nblood_profile_dir")))) return false;
+            Object[] wire=new Object[plan.length()];
+            for(int n=0;n<wire.length;n++) wire[n]=plan.get(n);
+            return LaunchIdentity.matches(wire,game,folder,i.getBooleanExtra("emergency_start",false),
+                    i.getBooleanExtra("session_debug",false),i.getStringArrayExtra("game_arguments"));
         } catch (Exception e) { return false; }
     }
     // Only the launcher holding this exact, freshly dispatched plan may retry.
@@ -69,6 +68,7 @@ final class GameSession extends BroadcastReceiver {
         try {
             if (!expected(a,i)) return;
             StorageText.write(retry(a),i.getStringExtra(REQUEST));
+            DiagnosticApp.phase(i.getStringExtra(REQUEST),"GameSession.retryAfterExit task_handoff");
             a.finishAndRemoveTask();
         } catch (IOException e) { DiagnosticApp.stage("Cannot record launch retry"); }
     }
@@ -97,6 +97,7 @@ final class GameSession extends BroadcastReceiver {
             File tmp = new File(a.getFilesDir(), "game-session.tmp");
             StorageText.write(tmp,data.toString());
             if (!tmp.renameTo(record(a))) throw new IOException("Cannot commit session");
+            DiagnosticApp.phase(a.getIntent().getStringExtra(REQUEST),"GameSession.published");
         } catch (Exception e) { DiagnosticApp.stage("Session registration failed: "+e.getClass().getSimpleName()); }
     }
     @Override public void onReceive(Context context, Intent intent) {
@@ -110,6 +111,7 @@ final class GameSession extends BroadcastReceiver {
         if (stop(owner).equals(intent.getAction()) && token.equals(intent.getStringExtra("token"))
                 && !owner.isFinishing()) {
             DiagnosticApp.stage("Confirmed game switch; stopping SDL pid="+android.os.Process.myPid());
+            DiagnosticApp.phase(owner.getIntent().getStringExtra(REQUEST),"GameSession.onReceive confirmed_stop");
             owner.finishAndRemoveTask();
         }
     }
