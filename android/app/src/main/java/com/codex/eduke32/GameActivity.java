@@ -432,7 +432,8 @@ public final class GameActivity extends SDLActivity {
     @Override
     protected void onCreate(Bundle state) {
         diagnosticsEnabled = org.libsdl.app.BuildConfig.DIAGNOSTICS &&
-                getSharedPreferences("runtime_options", MODE_PRIVATE).getBoolean("diagnostics", false);
+                (getIntent().getBooleanExtra("session_debug",false) ||
+                 getSharedPreferences("runtime_options", MODE_PRIVATE).getBoolean("diagnostics", false));
         DiagnosticApp.stage("GameActivity onCreate; emergency="+getIntent().getBooleanExtra("emergency_start",false));
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("create restoredState="+(state!=null));
         if (Build.VERSION.SDK_INT >= 30) {
