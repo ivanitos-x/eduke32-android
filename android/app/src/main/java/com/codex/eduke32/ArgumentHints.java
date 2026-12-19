@@ -2,14 +2,14 @@ package com.codex.eduke32;
 
 import java.io.File;
 import java.util.*;
-import java.util.regex.*;
+
 
 final class ArgumentHints {
-    private static final Pattern VALUE=Pattern.compile("(?i)(?:^|\\s)-(map|d|midibank|music|j|game_dir|g|x|h)(?:[ \\t]+(\"[^\"\\r\\n]*\"?|[^\\s\"]*))?$");
+    final CommandCursor command;
     final List<String> items=new ArrayList<>();
     private final Map<String,String> labels=new HashMap<>();
     int start,end;
-    private final String before,after;
+
     boolean error,warning;
     String help="Ready";
     ArgumentHints(String text,int cursor,File root,GamePreset game,boolean diagnostics){
@@ -17,24 +17,12 @@ final class ArgumentHints {
     }
     ArgumentHints(String text,int cursor,File root,GamePreset game,boolean diagnostics,boolean mp3){
         String prefix=text.substring(0,cursor);
-        Matcher m=VALUE.matcher(prefix);
-        boolean value=m.find();
-        String flag=value?"-"+m.group(1).toLowerCase(Locale.ROOT):"";
-        boolean bare=value && m.group(2)==null;
-        if(bare && cursor<text.length() && !Character.isWhitespace(text.charAt(cursor)))value=false;
-        start=value && !bare?m.start(2):cursor;
-        if(!value)while(start>0 && !Character.isWhitespace(text.charAt(start-1)))start--;
-        if(value && bare)while(start<text.length() && (text.charAt(start)==' ' || text.charAt(start)=='\t'))start++;
-        end=start;
-        boolean nextFlag=value && start<text.length() && text.charAt(start)=='-';
-        if(!nextFlag && start<text.length() && text.charAt(start)=='"'){
-            int close=text.indexOf('"',start+1);
-            int newline=text.indexOf('\n',start);
-            end=close>=0 && (newline<0 || close<newline)?close+1:Math.max(cursor,start+1);
-        }else if(!nextFlag)while(end<text.length() && !Character.isWhitespace(text.charAt(end)))end++;
-        before=value && bare && start==cursor?" ":"";
-        after=end==text.length() || nextFlag?" ":"";
-        String part=start>=cursor?"":prefix.substring(start).replace("\"","").toLowerCase(Locale.ROOT);
+        command=new CommandCursor(text,cursor,game);
+        String flag=command.context;
+        boolean value=!flag.isEmpty();
+        start=value?command.start:command.flagStart;
+        end=value?command.end:command.flagEnd;
+        String part=command.partial;
         BatchLaunch parsed=null;
         try{
             parsed=BatchLaunch.read(text,root,game,mp3);
@@ -74,13 +62,14 @@ final class ArgumentHints {
                 if(items.size()==24)break;
             }
         }else if(prefix.trim().isEmpty())items.add("eduke32");
-        else for(String option:game==GamePreset.DUKE3D || game==GamePreset.BLOODCM
-                ? BatchLaunch.FLAGS:game==GamePreset.EXHUMED?new String[]{"-map","-d","-music","-debug"}
-                :new String[]{"-map","-d","-midibank","-music","-debug"})
+        else for(String option:command.flags)
             if(option.startsWith(part))items.add(option);
     }
     String label(String item){
         if(labels.containsKey(item))return labels.get(item);
+        return optionLabel(item);
+    }
+    static String optionLabel(String item){
         switch(item){
             case "-map":return "-map  ·  Launch map";
             case "-d":return "-d  ·  Play demo";
@@ -96,5 +85,5 @@ final class ArgumentHints {
             default:return item;
         }
     }
-    String insert(String item){return before+(item.contains(" ")?"\""+item+"\"":item)+after;}
+    String insert(String item){return item.startsWith("-")?command.flagText(item):command.valueText(item);}
 }

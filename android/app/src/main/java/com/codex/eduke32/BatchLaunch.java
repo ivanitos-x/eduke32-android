@@ -158,9 +158,20 @@ final class BatchLaunch {
         return result;
     }
 
+    static String option(String word){
+        String flag=word.toLowerCase(Locale.ROOT);
+        if(Arrays.asList(FLAGS).contains(flag))return flag;
+        return flag.matches("-[jghx].+")?flag.substring(0,2):"";
+    }
+    static boolean repeatable(String flag){return flag.equals("-j") || flag.equals("-g");}
+    static boolean takesValue(String flag){return !flag.equals("-debug") && !flag.equals("-forcegl");}
+
     private void validate(List<String> words,File root,GamePreset game)throws IOException {
+        Set<String> seen=new HashSet<>();
         for(int i=0;i<words.size();i++){
             String raw=words.get(i), flag=raw.toLowerCase(Locale.ROOT);
+            String key=option(raw);
+            if(!key.isEmpty() && !repeatable(key) && !seen.add(key))throw new IOException("Duplicate "+key);
             if(flag.equals("-debug")){ debug=true; continue; }
             if(!audio(flag) && !flag.equals("-d") && !flag.equals("-map") && game!=GamePreset.DUKE3D && game!=GamePreset.BLOODCM)
                 throw new IOException("Unsupported for "+game.title+": "+raw);
@@ -172,7 +183,7 @@ final class BatchLaunch {
                 flag=flag.substring(0,2);
             } else if(i+1<words.size() && !words.get(i+1).startsWith("-"))value=words.get(++i);
             if(audio(flag) || flag.equals("-d")){
-                if(requested.containsKey(flag))throw new IOException("Duplicate "+flag);
+
                 if(flag.equals("-midibank") && game==GamePreset.EXHUMED)
                     throw new IOException("Exhumed uses CD audio, not a MIDI bank");
                 if(!value.isEmpty()){
@@ -191,7 +202,7 @@ final class BatchLaunch {
                 continue;
             }
             if(flag.equals("-map")){
-                if(maps!=null)throw new IOException("Only one map per launch");
+
                 maps=new MapCatalog();
                 if(!value.isEmpty()){
                     scoped(root,value);
@@ -226,20 +237,38 @@ final class BatchLaunch {
         return m.group(1)+String.format(Locale.ROOT,"%0"+(n.isEmpty()?3:n.length())+"d",
                 Math.max(0,(n.isEmpty()?0:Integer.parseInt(n))+delta))+".bat";
     }
-    private static List<String> tokenize(String line) throws IOException {
-        List<String> tokens=new ArrayList<>();StringBuilder token=new StringBuilder();
-        boolean quoted=false,started=false;
-        for(int i=0;i<line.length();i++) {
+    static final class Token {
+        final int start,end;
+        final String value;
+        Token(int start,int end,String value){this.start=start;this.end=end;this.value=value;}
+    }
+    // The editor tolerates an unfinished quote. Execution always uses strict mode.
+    static List<Token> tokens(String line,boolean editing)throws IOException{
+        List<Token> result=new ArrayList<>();
+        StringBuilder token=new StringBuilder();
+        int start=-1;
+        boolean quoted=false;
+        for(int i=0;i<line.length();i++){
             char c=line.charAt(i);
-            if(c=='"') {quoted=!quoted;started=true;}
-            else if(c=='%' || c=='!' || (!quoted && "&|<>^".indexOf(c)>=0))
+            if(Character.isWhitespace(c) && !quoted){
+                if(start>=0)result.add(new Token(start,i,token.toString()));
+                start=-1;
+                token.setLength(0);
+                continue;
+            }
+            if(start<0)start=i;
+            if(c=='"')quoted=!quoted;
+            else if(!editing && (c=='%' || c=='!' || (!quoted && "&|<>^".indexOf(c)>=0)))
                 throw new IOException("Batch variables and shell operators are not supported");
-            else if(Character.isWhitespace(c)&&!quoted) {
-                if(started) {tokens.add(token.toString());token.setLength(0);started=false;}
-            } else {token.append(c);started=true;}
+            else token.append(c);
         }
-        if(quoted)throw new IOException("Unclosed quote in batch launch command");
-        if(started)tokens.add(token.toString());
-        return tokens;
+        if(quoted && !editing)throw new IOException("Unclosed quote in batch launch command");
+        if(start>=0)result.add(new Token(start,line.length(),token.toString()));
+        return result;
+    }
+    private static List<String> tokenize(String line)throws IOException{
+        List<String> result=new ArrayList<>();
+        for(Token token:tokens(line,false))result.add(token.value);
+        return result;
     }
 }

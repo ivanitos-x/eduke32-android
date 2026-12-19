@@ -389,6 +389,26 @@ public final class LauncherActivity extends Activity {
         return folder==null?presetConfigDir():new File(folder);
     }
 
+    private TextView launchChip(String text,boolean resource,int pad){
+        TextView chip=new TextView(this);
+        chip.setText(text);
+        chip.setGravity(Gravity.CENTER);
+        chip.setTextSize(13);
+        chip.setTypeface(android.graphics.Typeface.MONOSPACE);
+        chip.setTextColor(resource?0xffbbdeff:0xffe4eef8);
+        chip.setMinHeight(pad*3);
+        chip.setPadding(pad,0,pad,0);
+        chip.setSingleLine(true);
+        chip.setFocusable(true);
+        android.graphics.drawable.GradientDrawable shape=new android.graphics.drawable.GradientDrawable();
+        shape.setCornerRadius(pad);
+        shape.setColor(resource?0xff153652:0xff202b39);
+        shape.setStroke(Math.max(1,pad/12),resource?0xff327dbb:0xff35465b);
+        chip.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x5570b3ff),shape,null));
+        return chip;
+    }
+
     private void chooseBatch(){
         clearFinishedAudio();
         final File root=resourceRoot();
@@ -400,7 +420,10 @@ public final class LauncherActivity extends Activity {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundColor(0xff101216);
+        android.graphics.drawable.GradientDrawable sheet=new android.graphics.drawable.GradientDrawable();
+        sheet.setCornerRadius(pad*1.5f);
+        sheet.setColor(0xff101820);
+        panel.setBackground(sheet);
         panel.setPadding(pad,pad,pad,pad);
         TextView title=new TextView(this);
         title.setText("Launch Arguments");
@@ -436,12 +459,27 @@ public final class LauncherActivity extends Activity {
         body.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(body);
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
+        android.widget.HorizontalScrollView valueStrip=new android.widget.HorizontalScrollView(this);
+        valueStrip.setHorizontalScrollBarEnabled(false);
         LinearLayout choices=new LinearLayout(this);
-        choices.setOrientation(LinearLayout.VERTICAL);
-        body.addView(choices);
+        choices.setGravity(Gravity.CENTER_VERTICAL);
+        valueStrip.addView(choices,new android.widget.FrameLayout.LayoutParams(-2,-1));
+        body.addView(valueStrip,new LinearLayout.LayoutParams(-1,Math.round(42*density)));
+        TextView heading=new TextView(this);
+        heading.setText("Arguments");
+        heading.setTextSize(14);
+        heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        heading.setTextColor(0xffcedaea);
+        heading.setPadding(0,pad/2,0,pad/2);
+        body.addView(heading);
+        ArgumentChipGroup flags=new ArgumentChipGroup(this);
+        body.addView(flags,new LinearLayout.LayoutParams(-1,-2));
         TextView help=new TextView(this);
+        help.setTextSize(13);
         help.setPadding(pad,pad/2,pad,pad/2);
-        body.addView(help);
+        LinearLayout.LayoutParams helpSize=new LinearLayout.LayoutParams(-1,-2);
+        helpSize.setMargins(0,pad/2,0,pad/2);
+        body.addView(help,helpSize);
         LinearLayout actions=new LinearLayout(this);
         panel.addView(actions);
         android.widget.Button[] buttons=new android.widget.Button[4];
@@ -504,7 +542,10 @@ public final class LauncherActivity extends Activity {
         try {input.setText(launchText(root));}
         catch(Exception e){input.setText("");help.setText(e.getMessage());}
         input.setSelection(input.length());
-        java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+        java.util.concurrent.ExecutorService worker=new java.util.concurrent.ThreadPoolExecutor(
+                1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<Runnable>(1),
+                new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
         int[] revision={0};
         Runnable refresh=()->{
             int ticket=revision[0];
@@ -523,32 +564,67 @@ public final class LauncherActivity extends Activity {
                     border.setStroke(Math.max(2,Math.round(density)),color);
                     help.setBackground(border);
                     choices.removeAllViews();
-                    for(String item:hints.items){
-                        TextView option=new TextView(this);
-                        option.setText(hints.label(item));
-                        option.setTextColor(0xff70b3ff);
-                        option.setTextSize(14);
-                        option.setPadding(pad,pad/2,pad,pad/2);
-                        option.setMinHeight(Math.round(36*density));
-                        option.setGravity(Gravity.CENTER_VERTICAL);
-                        option.setBackgroundColor(choices.getChildCount()%2==0?0xff1a222d:0xff151b23);
+                    boolean contextual=!hints.command.context.isEmpty();
+                    if(contextual)for(String item:hints.items){
+                        String display=item;
+                        if(hints.command.context.equals("-map") && item.toLowerCase(java.util.Locale.ROOT).endsWith(".map"))
+                            display=item.substring(0,item.length()-4);
+                        TextView option=launchChip(display,true,pad);
+                        option.setContentDescription(hints.label(item));
+                        if(android.os.Build.VERSION.SDK_INT>=26)option.setTooltipText(hints.label(item));
                         option.setOnClickListener(v->{
                             if(ticket!=revision[0])return;
                             String value=hints.insert(item);
                             input.getText().replace(hints.start,hints.end,value);
                             input.setSelection(hints.start+value.length());
                         });
-                        choices.addView(option);
+                        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);
+                        params.rightMargin=pad/2;
+                        choices.addView(option,params);
                     }
+                    if(choices.getChildCount()==0){
+                        TextView caption=new TextView(this);
+                        caption.setText(contextual?hints.help:"Choose an argument below");
+                        caption.setTextColor(contextual?color:0xffa6b5c7);
+                        caption.setTextSize(13);
+                        choices.addView(caption);
+                    }
+                    valueStrip.scrollTo(0,0);
+                    help.setVisibility(!hints.error && !hints.warning && "Ready".equals(hints.help)?View.GONE:View.VISIBLE);
                     scroll.scrollTo(0,0);
                 });
             });
         };
+        Runnable drawFlags=()->{
+            int cursor=input.getSelectionStart();
+            if(cursor<0 || worker.isShutdown())return;
+            CommandCursor command=new CommandCursor(input.getText().toString(),cursor,game);
+            flags.removeAllViews();
+            for(String flag:command.flags){
+                TextView chip=launchChip(flag,false,pad);
+                String description=ArgumentHints.optionLabel(flag);
+                chip.setContentDescription(description);
+                if(android.os.Build.VERSION.SDK_INT>=26)chip.setTooltipText(description);
+                chip.setOnClickListener(v->{
+                    int at=input.getSelectionStart();
+                    if(at<0)return;
+                    CommandCursor current=new CommandCursor(input.getText().toString(),at,game);
+                    if(!current.flags.contains(flag))return;
+                    String insertion=current.flagText(flag);
+                    input.getText().replace(current.flagStart,current.flagEnd,insertion);
+                    input.setSelection(current.flagStart+insertion.length());
+                    input.requestFocus();
+                });
+                flags.addView(chip,new android.view.ViewGroup.LayoutParams(-2,-2));
+            }
+        };
         Runnable update=()->{
             revision[0]++;
             choices.removeAllViews();
+            input.removeCallbacks(drawFlags);
+            input.post(drawFlags);
             input.removeCallbacks(refresh);
-            input.postDelayed(refresh,140);
+            input.postDelayed(refresh,90);
         };
         input.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int a,int b,int c){}
@@ -556,15 +632,15 @@ public final class LauncherActivity extends Activity {
             public void afterTextChanged(android.text.Editable s){update.run();}
         });
         selectionUpdate[0]=update;
-        dialog.setOnDismissListener(d->{selectionUpdate[0]=null;revision[0]++;input.removeCallbacks(refresh);worker.shutdownNow();});
+        dialog.setOnDismissListener(d->{selectionUpdate[0]=null;revision[0]++;input.removeCallbacks(drawFlags);input.removeCallbacks(refresh);worker.shutdownNow();});
         dialog.setContentView(panel);
         dialog.show();
         Window window=dialog.getWindow();
-        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xff101216));
+        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         int width=getWindow().getDecorView().getWidth(),height=getWindow().getDecorView().getHeight();
         int dialogWidth=Math.min((int)(width*.88f),Math.round(480*density));
-        int dialogHeight=Math.min((int)(height*.76f),Math.round(310*density));
+        int dialogHeight=Math.min((int)(height*.76f),Math.round(336*density));
         window.setLayout(dialogWidth,dialogHeight);
         // Only the visible window changes the height. Suggestions never measure the dialog.
         panel.getViewTreeObserver().addOnGlobalLayoutListener(()->{
