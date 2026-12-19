@@ -140,7 +140,10 @@ static void G_AddDemo(const char* param)
 
     if (framespertic < 0)
     {
-        LOG_F(INFO, "Playing demo %s", g_firstDemoFile);
+#ifdef __ANDROID__
+        g_noLogo = 1;
+#endif
+        LOG_F(INFO, "Requested demo %s", g_firstDemoFile);
     }
     else
     {

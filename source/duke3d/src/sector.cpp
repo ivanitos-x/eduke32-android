@@ -3308,6 +3308,26 @@ static void G_ClearCameras(DukePlayer_t *p)
 
 #ifdef __ANDROID__
 #include "android_world_tap.h"
+// One request, consumed by the ordinary CON actor tick. Keep native inventory,
+// respawn, owner and game-specific eligibility checks in that tick.
+static int tappedItem = -1, tappedTile;
+static uint32_t tappedAt;
+
+bool AndroidConsumePickup(int i, int playerNum)
+{
+    if (i != tappedItem) return false;
+    tappedItem = -1;
+    auto const &s = sprite[i];
+    if (numplayers != 1 || playerNum != myconnectindex || uint32_t(totalclock)-tappedAt > 8 ||
+        s.picnum != tappedTile || (s.cstat & 32768) || !s.xrepeat || !s.yrepeat || s.sectnum < 0)
+        return false;
+    auto const *p = g_player[playerNum].ps;
+    auto const &v = p->pos;
+    int const dx = s.x-v.x, dy = s.y-v.y;
+    return p->cursectnum >= 0 && p->newowner < 0 && klabs(dx)<1280 && klabs(dy)<1280 &&
+        dx*dx+dy*dy < 1280*1280 && klabs(s.z-v.z) < (64<<8) &&
+        cansee(v.x,v.y,v.z,p->cursectnum,s.x,s.y,s.z-ZOFFSET2,s.sectnum);
+}
 #endif
 void P_CheckSectors(int playerNum)
 {
@@ -3371,11 +3391,9 @@ void P_CheckSectors(int playerNum)
         if (i >= 0)
         {
             if (our_neartag_blacklist(i)) return;
-            // Wake a sleeping pickup for its normal CON tick. Never grant
-            // inventory directly or run a second actor tick on active items.
             if (sprite[i].statnum == STAT_ZOMBIEACTOR || sprite[i].statnum == STAT_ACTOR)
             {
-                if (sprite[i].statnum == STAT_ZOMBIEACTOR && !A_CheckEnemySprite(&sprite[i])
+                if (!A_CheckEnemySprite(&sprite[i])
                     && (A_CheckInventorySprite(&sprite[i]) || sprite[i].picnum == ATOMICHEALTH ||
                         sprite[i].picnum == FIRSTGUNSPRITE || sprite[i].picnum == SHOTGUNSPRITE ||
                         sprite[i].picnum == CHAINGUNSPRITE || sprite[i].picnum == RPGSPRITE ||
@@ -3386,7 +3404,12 @@ void P_CheckSectors(int playerNum)
                         sprite[i].picnum == FREEZEAMMO || sprite[i].picnum == HBOMBAMMO ||
                         sprite[i].picnum == CRYSTALAMMO || sprite[i].picnum == ACCESSCARD ||
                         sprite[i].picnum == SHIELD || sprite[i].picnum == COLA || sprite[i].picnum == SIXPAK))
-                    changespritestat(i, STAT_ACTOR);
+                {
+                    tappedItem = i;
+                    tappedTile = sprite[i].picnum;
+                    tappedAt = uint32_t(totalclock);
+                    if (sprite[i].statnum == STAT_ZOMBIEACTOR) changespritestat(i, STAT_ACTOR);
+                }
                 return;
             }
             if (!sprite[i].lotag) return;

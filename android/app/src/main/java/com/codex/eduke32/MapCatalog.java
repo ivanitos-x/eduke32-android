@@ -30,6 +30,8 @@ final class MapCatalog {
         String lower=path.toLowerCase(Locale.ROOT);
         boolean match;
         switch(kind){
+            case "-x": match=lower.endsWith(".con");break;
+            case "-h": match=lower.endsWith(".def");break;
             case "-d": match=demoType(game,lower) && (!lower.endsWith(".dmo") || dos);break;
             case "-music": match=game!=GamePreset.EXHUMED && lower.endsWith(".mid")
                     || game!=GamePreset.NBLOOD && lower.endsWith(".mp3");break;
@@ -45,7 +47,7 @@ final class MapCatalog {
     // CON version and level availability at playback.
     private boolean compatible(String name,DataInput input,long size)throws IOException{
         String n=name.toLowerCase(Locale.ROOT);
-        if(kind.equals("-map"))return size>0;
+        if(kind.equals("-map") || BatchLaunch.definition(kind))return size>0;
         int need=n.endsWith(".dmo")?675:n.endsWith(".edm")?36:n.endsWith(".dem")?38:12;
         if(size<need)return false;
         byte[] h=new byte[need];
@@ -125,9 +127,16 @@ final class MapCatalog {
             for(int i=0;i<dir.length;i+=stride){
                 if(blood){
                     long size=u32(dir,i+20);
-                    String type=kind.equals("-music")?"MID":"MAP";
+                    String type=kind.equals("-music")?"MID":kind.equals("-d")?"DEM":"MAP";
                     if(size>0 && u32(dir,i+16)+size<=length && text(dir,i+33,3).equalsIgnoreCase(type))
-                        found.put(text(dir,i+36,8)+"."+type,true);
+                        {
+                        String name=text(dir,i+36,8)+"."+type;
+                        byte[] prefix=new byte[(int)Math.min(38,size)];
+                        in.seek(u32(dir,i+16));
+                        in.readFully(prefix);
+                        if((dir[i+32]&16)!=0)for(int j=0;j<prefix.length;j++)prefix[j]^=(byte)(j>>1);
+                        found.put(name,compatible(name,new DataInputStream(new ByteArrayInputStream(prefix)),size));
+                    }
                 }else{
                     long size=u32(dir,i+12);
                     data+=size;

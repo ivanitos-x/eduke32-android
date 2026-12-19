@@ -64,6 +64,8 @@ struct AndroidWorldTap
         if (distance >= reach) return false;
         if (hit.sprite < 0) return true;
         auto const &s = sprite[hit.sprite];
-        return !(s.cstat & 32768) && cansee(eye.x, eye.y, eye.z, sect, s.x, s.y, hit.z, s.sectnum);
+        int const sx = s.x-eye.x, sy = s.y-eye.y;
+        return klabs(sx)<reach && klabs(sy)<reach && sx*sx+sy*sy < reach*reach &&
+               s.sectnum >= 0 && s.xrepeat && s.yrepeat && !(s.cstat & 32768) && cansee(eye.x, eye.y, eye.z, sect, s.x, s.y, hit.z, s.sectnum);
     }
 };

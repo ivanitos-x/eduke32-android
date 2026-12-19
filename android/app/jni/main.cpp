@@ -21,6 +21,31 @@ extern "C" double AndroidGetDisplayRefreshRate(void)
 #include <SDL_system.h>
 
 #include "android_host.h"
+#include "demo.h"
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_codex_eduke32_GameActivity_nativeDemoState(JNIEnv *, jclass)
+{
+    return static_cast<jlong>(Demo_AndroidState());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_codex_eduke32_GameActivity_nativeDemoPause(JNIEnv *, jclass, jboolean pause)
+{
+    Demo_AndroidPause(pause);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_codex_eduke32_GameActivity_nativeDemoSeek(JNIEnv *, jclass, jint tick)
+{
+    Demo_AndroidSeek(tick);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_codex_eduke32_GameActivity_nativeDemoPreview(JNIEnv *, jclass, jint tick)
+{
+    Demo_AndroidPreview(tick);
+}
 #include "compat.h"
 #include "in_android.h"
 #ifdef POLYMER

@@ -31,6 +31,8 @@ final class PresetBackup {
         file = new AtomicFile(new File(new File(new File(documents, "EDuke32"), directory), "presets.json"));
     }
 
+    File recoveryDirectory(){ return file.getBaseFile().getParentFile(); }
+
     boolean accessible() { return DirectGameStorage.hasAccess(activity); }
     boolean exists() {
         File base = file.getBaseFile();

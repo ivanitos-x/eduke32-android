@@ -17,6 +17,7 @@ final class BatchLaunch {
     private final Map<String,String> requested=new LinkedHashMap<>();
     final Map<String,MapCatalog> catalogs=new HashMap<>();
 
+    static boolean definition(String flag){return "-x".equals(flag)||"-h".equals(flag);}
     static boolean audio(String flag){return "-music".equals(flag) || "-midibank".equals(flag);}
     static boolean sessionAudio(String text){
         return Pattern.compile("(?i)(?:^|[\\s\"])-(music|midibank)(?=[\\s\"]|$)").matcher(text).find();
@@ -126,7 +127,9 @@ final class BatchLaunch {
             }
             String resolved=catalog.resolve(root,value);
             if(resolved==null){result.warnings.add("Unavailable or incompatible "+flag+" file: "+value);continue;}
-            if(audio(flag)){
+            if(definition(flag)){
+                result.args.add(flag+resolved);
+            }else if(audio(flag)){
                 result.args.add(0,resolved);
                 result.args.add(0,flag);
             }else if(game==GamePreset.NBLOOD || game==GamePreset.EXHUMED){
@@ -182,6 +185,16 @@ final class BatchLaunch {
                 value=raw.substring(2);
                 flag=flag.substring(0,2);
             } else if(i+1<words.size() && !words.get(i+1).startsWith("-"))value=words.get(++i);
+            if(definition(flag)){
+                if(!value.isEmpty()){
+                    scoped(root,value);
+                    value=cwd+value;
+                    scoped(root,value);
+                    if(flag.equals("-x"))script=true;
+                }
+                requested.put(flag,value);
+                continue;
+            }
             if(audio(flag) || flag.equals("-d")){
 
                 if(flag.equals("-midibank") && game==GamePreset.EXHUMED)
@@ -220,7 +233,6 @@ final class BatchLaunch {
                 warnings.add("Unavailable: "+value);
                 continue;
             }
-            if(flag.equals("-x"))script=true;
             if(dir || flag.equals("-g")){
                 if(flag.equals("-game_dir")){mounts.add(flag);mounts.add(value);}
                 else mounts.add(flag+value);

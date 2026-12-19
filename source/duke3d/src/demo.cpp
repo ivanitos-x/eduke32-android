@@ -29,6 +29,28 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "vfs.h"
 
+#ifdef __ANDROID__
+#include <atomic>
+namespace {
+std::atomic<uint64_t> demoUiState{0};
+std::atomic<int> demoUiPause{-1}, demoUiSeek{0}, demoUiPreview{0};
+struct DemoUiScope {
+    ~DemoUiScope() { demoUiState = 0; demoUiPause = -1; demoUiSeek = 0; demoUiPreview = 0; }
+};
+}
+uint64_t Demo_AndroidState() { return demoUiState.load(); }
+void Demo_AndroidPause(bool pause) { if (demoUiState.load()) demoUiPause = pause; }
+void Demo_AndroidSeek(int tick)
+{
+    if (demoUiState.load() && tick > 0)
+    {
+        demoUiPreview = tick;
+        demoUiSeek = tick;
+    }
+}
+void Demo_AndroidPreview(int tick) { demoUiPreview = demoUiState.load() ? tick : 0; }
+#endif
+
 char g_firstDemoFile[BMAX_PATH];
 
 buildvfs_FILE g_demo_filePtr{};  // write
@@ -323,7 +345,9 @@ void Demo_SetFirst(const char *demostr)
 
     if (tailptr==demostr+Bstrlen(demostr) && (unsigned)i < MAXDEMOS)  // demo number passed
         Bsprintf(g_firstDemoFile, DEMOFN_FMT, i);
-    else  // demo file name passed
+    else if (Bstrlen(demostr) >= 4 && !Bstrcasecmp(demostr + Bstrlen(demostr) - 4, ".dmo"))
+        Bstrncpyz(g_firstDemoFile, demostr, sizeof(g_firstDemoFile));
+    else  // native demo file name passed
         maybe_append_ext(g_firstDemoFile, sizeof(g_firstDemoFile), demostr, ".edm");
 }
 
@@ -575,6 +599,12 @@ int32_t G_PlaybackDemo(void)
     int32_t bigi, j, initsyncofs = 0, lastsyncofs = 0, lastsynctic = 0, lastsyncclock = 0;
     int32_t foundemo = 0, corruptcode, outofsync=0;
     static int32_t in_menu = 0;
+#ifdef __ANDROID__
+    DemoUiScope demoUiScope;
+    bool directDemo = false;
+    char directDemoPath[BMAX_PATH]{};
+    int restartSeek = 0, restartPaused = 0, seekPreview = 0;
+#endif
     //    static int32_t tmpdifftime=0;
 
     Demo_SetAllClocks(0);
@@ -586,6 +616,10 @@ int32_t G_PlaybackDemo(void)
         g_demo_profile = 0;
 
 RECHECK:
+#ifdef __ANDROID__
+    directDemo = false;
+    demoUiState = 0;
+#endif
     if (g_demo_playFirstFlag)
         g_demo_playFirstFlag = 0;
     else if (g_demo_exitAfter)
@@ -603,6 +637,9 @@ RECHECK:
 
     renderFlushPerms();
 
+#ifdef __ANDROID__
+    bool const explicitDemo = g_whichDemo == 1 && g_firstDemoFile[0];
+#endif
     if (!g_netServer && ud.multimode < 2)
         foundemo = G_OpenDemoRead(g_whichDemo);
 
@@ -662,6 +699,27 @@ RECHECK:
         }
     }
 
+#ifdef __ANDROID__
+    if (explicitDemo && foundemo)
+    {
+        directDemo = true;
+        Bstrncpyz(directDemoPath, g_firstDemoFile, sizeof(directDemoPath));
+        // Subsequent background demos use the normal menu flow.
+        g_firstDemoFile[0] = 0;
+        Menu_Close(myconnectindex);
+        g_demo_goalCnt = restartSeek;
+        g_demo_paused = restartPaused;
+        restartSeek = restartPaused = 0;
+        if (!g_demo_goalCnt && seekPreview)
+        {
+            demoUiPreview.compare_exchange_strong(seekPreview, 0);
+            seekPreview = 0;
+        }
+        if (g_demo_paused) S_PauseSounds(true);
+        LOG_F(INFO, "Explicit demo started without menu");
+    }
+    else
+#endif
     if (foundemo == 0 || demoIsDos || in_menu || I_CheckAllInput() || numplayers > 1)
     {
         FX_StopAllSounds();
@@ -695,6 +753,9 @@ RECHECK:
         // so maybe a better name for this function would be
         // G_MainLoopWhenNotInGame()?
 
+#ifdef __ANDROID__
+        int seekBudget = 120;
+#endif
         // Demo requested from the OSD, its name is in g_firstDemoFile[]
         if (g_demo_playFirstFlag)
         {
@@ -704,6 +765,43 @@ RECHECK:
             goto nextdemo_nomenu;
         }
 
+#ifdef __ANDROID__
+        if (foundemo && directDemo)
+        {
+            const int pause = demoUiPause.exchange(-1);
+            if (pause >= 0)
+            {
+                g_demo_paused = pause;
+                S_PauseSounds(g_demo_paused || ud.pause_on);
+            }
+            const int seek = demoUiSeek.exchange(0);
+            if (seek > 0)
+            {
+                const int target = clamp(seek, 1, g_demo_totalCnt - 1);
+                seekPreview = seek;
+                if (target == g_demo_cnt)
+                {
+                    g_demo_goalCnt = 0;
+                    demoUiPreview.compare_exchange_strong(seekPreview, 0);
+                    seekPreview = 0;
+                }
+                else
+                {
+                    Demo_PrepareWarp();
+                    if (demoIsDos && target < g_demo_cnt)
+                    {
+                        restartSeek = target > 1 ? target : 0;
+                        restartPaused = g_demo_paused;
+                        Bstrncpyz(g_firstDemoFile, directDemoPath, sizeof(g_firstDemoFile));
+                        g_whichDemo = 1;
+                        goto nextdemo_nomenu;
+                    }
+                    g_demo_goalCnt = target;
+                    g_demo_rewind = target < g_demo_cnt;
+                }
+            }
+        }
+#endif
         if (foundemo && (!g_demo_paused || g_demo_goalCnt))
         {
             if (!demoIsDos && g_demo_goalCnt>0 && g_demo_goalCnt < g_demo_cnt)
@@ -754,6 +852,10 @@ RECHECK:
                 //                   || (ud.reccnt > REALGAMETICSPERSEC*2 && ud.pause_on)
                 || (g_demo_goalCnt>0 && g_demo_cnt<g_demo_goalCnt))
             {
+#ifdef __ANDROID__
+                if (directDemo && g_demo_goalCnt && --seekBudget < 0)
+                    break;
+#endif
                 if (demoIsDos)
                 {
                     if (g_demo_cnt >= g_demo_totalCnt)
@@ -897,13 +999,36 @@ nextdemo_nomenu:
 //                    OSD_Printf("t:%d, l+T:%d; cnt:%d, goal:%d%s", totalclock, (lockclock+TICSPERFRAME),
 //                               g_demo_cnt, g_demo_goalCnt, g_demo_cnt>=g_demo_goalCnt?" ":"\n");
                     if (g_demo_cnt>=g_demo_goalCnt)
+                    {
                         g_demo_goalCnt = 0;
+#ifdef __ANDROID__
+                        if (directDemo && seekPreview)
+                        {
+                            demoUiPreview.compare_exchange_strong(seekPreview, 0);
+                            seekPreview = 0;
+                            totalclock = lockclock;
+                            break;
+                        }
+#endif
+                    }
                 }
             }
         }
         else if (foundemo && g_demo_paused)
             totalclock = lockclock;
 
+#ifdef __ANDROID__
+        if (directDemo && foundemo && !(g_player[myconnectindex].ps->gm & MODE_MENU))
+            demoUiState = (uint64_t(g_demo_totalCnt) << 32) | (uint64_t(g_demo_cnt) << 1) | bool(g_demo_paused);
+        else
+            demoUiState = 0;
+        // Process events between seek batches, but don't present intermediate world frames.
+        if (directDemo && seekPreview && g_demo_goalCnt)
+        {
+            gameHandleEvents();
+            continue;
+        }
+#endif
         if (Demo_IsProfiling())
             totalclock += TICSPERFRAME;
 
@@ -972,7 +1097,11 @@ nextdemo_nomenu:
                     if (demoplay_showsync && outofsync)
                         gametext_center(100, "OUT OF SYNC");
 
-                    if (g_demo_showStats)
+                    if (g_demo_showStats
+#ifdef __ANDROID__
+                        || directDemo
+#endif
+                    )
                     {
     #if 0
                         if (g_demo_cnt<tmpdifftime)
@@ -984,7 +1113,12 @@ nextdemo_nomenu:
                             gametext_center_number(100, buf);
                         }
     #endif
-                        j=g_demo_cnt/REALGAMETICSPERSEC;
+                        int shownTick = g_demo_cnt;
+#ifdef __ANDROID__
+                        int const preview = directDemo ? demoUiPreview.load() : 0;
+                        if (preview > 0) shownTick = clamp(preview, 1, g_demo_totalCnt);
+#endif
+                        j=shownTick/REALGAMETICSPERSEC;
                         Bsprintf(buf, "%02d:%02d", j/60, j%60);
                         gametext_widenumber(18, 16, buf);
 
@@ -993,10 +1127,10 @@ nextdemo_nomenu:
                         rotatesprite(120<<16, 16<<16, 32768, 0, SLIDEBAR, 0, 0, 2+8+16+1024, (xdim*125)/320, 0, (xdim*155)/320, ydim-1);
                         rotatesprite(150<<16, 16<<16, 32768, 0, SLIDEBAR, 0, 0, 2+8+16+1024, (xdim*155)/320, 0, xdim-1, ydim-1);
 
-                        j = (182<<16) - (tabledivide32_noinline((120*(g_demo_totalCnt-g_demo_cnt))<<4, g_demo_totalCnt)<<12);
+                        j = (182<<16) - (tabledivide32_noinline((120*(g_demo_totalCnt-shownTick))<<4, g_demo_totalCnt)<<12);
                         rotatesprite_fs(j, (16<<16)+(1<<15), 32768, 0, SLIDEBAR+1, 0, 0, 2+8+16+1024);
 
-                        j=(g_demo_totalCnt-g_demo_cnt)/REALGAMETICSPERSEC;
+                        j=(g_demo_totalCnt-shownTick)/REALGAMETICSPERSEC;
                         Bsprintf(buf, "-%02d:%02d%s", j/60, j%60, g_demo_paused ? "   ^15PAUSED" : "");
                         gametext_widenumber(194, 16, buf);
                     }

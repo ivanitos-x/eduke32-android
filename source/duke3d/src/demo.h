@@ -57,6 +57,12 @@ void G_OpenDemoWrite(void);
 
 void Demo_PlayFirst(int32_t prof, int32_t exitafter);
 void Demo_SetFirst(const char *demostr);
+#ifdef __ANDROID__
+uint64_t Demo_AndroidState();
+void Demo_AndroidPause(bool pause);
+void Demo_AndroidSeek(int tick);
+void Demo_AndroidPreview(int tick);
+#endif
 
 int32_t Demo_IsProfiling(void);
 

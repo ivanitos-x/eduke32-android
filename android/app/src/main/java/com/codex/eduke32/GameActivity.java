@@ -149,6 +149,7 @@ public final class GameActivity extends SDLActivity {
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (controlLayout != null) return super.dispatchTouchEvent(event);
+        if (demoControls != null && demoControls.touch(event)) return true;
         if(mBrokenLibraries)return super.dispatchTouchEvent(event);
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN && nativeTouchMode() == 1) {
@@ -167,6 +168,11 @@ public final class GameActivity extends SDLActivity {
         return super.dispatchTouchEvent(event);
     }
     private TouchControls touchControls;
+    private static native long nativeDemoState();
+    private static native void nativeDemoPause(boolean paused);
+    private static native void nativeDemoSeek(int tick);
+    private static native void nativeDemoPreview(int tick);
+    private DemoPlaybackControls demoControls;
     private final Runnable refreshTouchVisibility = new Runnable() {
         @Override public void run() {
             if (touchControls != null) touchControls.updateInputMode();
@@ -232,6 +238,7 @@ public final class GameActivity extends SDLActivity {
         if(mBrokenLibraries) { super.onPause();return; }
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("pause");
         releaseFireSources();releaseTapActions();volumeKeyCaptured=false;
+        if (demoControls != null) demoControls.cancel();
         mainHandler.removeCallbacks(refreshTouchVisibility);
         blankTapActive = false;
         if (touchControls != null) touchControls.cancelPointers();
@@ -485,6 +492,9 @@ public final class GameActivity extends SDLActivity {
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT));
         }
+        if (mSurface != null && GamePreset.fromId(getIntent().getStringExtra("game_preset")) == GamePreset.DUKE3D)
+            demoControls = new DemoPlaybackControls(mSurface, GameActivity::nativeDemoState,
+                    GameActivity::nativeDemoPause, GameActivity::nativeDemoSeek, GameActivity::nativeDemoPreview);
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS) syncDiagnostics();
     }
 

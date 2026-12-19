@@ -5635,6 +5635,10 @@ DETONATEB:
         {
             int32_t playerDist;
             int const playerNum = A_FindPlayer(pSprite, &playerDist);
+#ifdef __ANDROID__
+            extern bool AndroidConsumePickup(int, int);
+            if (AndroidConsumePickup(spriteNum, playerNum)) playerDist = 0;
+#endif
             A_Execute(spriteNum, playerNum, playerDist);
         }
 next_sprite:
