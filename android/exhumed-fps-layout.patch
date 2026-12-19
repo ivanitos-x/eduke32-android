@@ -2,7 +2,7 @@
 +++ b/source/exhumed/src/exhumed.cpp
 @@ -1628,18 +1628,23 @@
  #define FPS_COLOR(x) ((x) ? COLOR_RED : COLOR_WHITE)
-
+ 
  #ifdef __ANDROID__
 +#include "android_menu_runtime.h"
  static void DrawAndroidHudFPS(int fps)

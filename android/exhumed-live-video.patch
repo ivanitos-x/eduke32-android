@@ -3,7 +3,7 @@
 @@ -1786,6 +1786,25 @@
      return y / mainRowHeight;
  }
-
+ 
 +void ExhumedProcessVideoChange()
 +{
 +    int const mode = AndroidMenuTakeRenderer();
@@ -52,11 +52,11 @@
 --- a/source/exhumed/src/exhumed.cpp
 +++ b/source/exhumed/src/exhumed.cpp
 @@ -1720,6 +1720,8 @@
-
+ 
  static void GameDisplay(void)
  {
 +    extern void ExhumedProcessVideoChange();
 +    ExhumedProcessVideoChange();
      // End Section B
-
+ 
      SetView1();
