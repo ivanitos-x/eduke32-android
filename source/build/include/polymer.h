@@ -46,6 +46,9 @@ constexpr int32_t PR_DEFAULT_SHADOW_DETAIL = 4;
 extern int32_t      pr_normalmapping;
 extern int32_t      pr_specularmapping;
 extern int32_t      pr_shadows;
+#ifdef __ANDROID__
+extern int32_t pr_playerShadow;
+#endif
 extern int32_t      pr_shadowcount;
 extern int32_t      pr_shadowdetail;
 extern int32_t      pr_shadowfiltering;

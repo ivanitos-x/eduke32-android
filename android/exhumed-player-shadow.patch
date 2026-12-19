@@ -1,0 +1,23 @@
+--- a/source/game/src/menu.cpp
++++ b/source/game/src/menu.cpp
+@@ -2074,8 +2074,8 @@
+     {
+         char lightCount[12];
+         Bsnprintf(lightCount, sizeof(lightCount), "%d", r_pr_maxlightpasses);
+-        char const *const labels[] = { "DYNAMIC LIGHTS", "LIGHT LIMIT", "DYNAMIC SHADOWS", "RESET TO DEFAULTS", "BACK" };
+-        char const *const values[] = { pr_lighting ? "ON" : "OFF", lightCount, pr_shadows ? "ON" : "OFF", nullptr, nullptr };
++        char const *const labels[] = { "DYNAMIC LIGHTS", "LIGHT LIMIT", "DYNAMIC SHADOWS", "PLAYER SHADOW", "RESET TO DEFAULTS", "BACK" };
++        char const *const values[] = { pr_lighting ? "ON" : "OFF", lightCount, pr_shadows ? "ON" : "OFF", pr_playerShadow ? "ON" : "OFF", nullptr, nullptr };
+         int step;
+         switch (ChoosePage("POLYMER SETUP", labels, ARRAY_SIZE(labels), values, &selected, &step))
+         {
+@@ -2092,6 +2092,9 @@
+                 pr_shadows = !pr_shadows;
+                 break;
+             case 3:
++                pr_playerShadow = !pr_playerShadow;
++                break;
++            case 4:
+                 polymer_resetMenuDefaults();
+                 break;
+             default:

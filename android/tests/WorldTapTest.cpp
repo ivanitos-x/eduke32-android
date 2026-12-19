@@ -15,6 +15,13 @@ int klabs(int x) { return std::abs(x); }
 int ksqrt(int x) { return int(std::sqrt(x)); }
 float u=.5f,v=.5f;
 bool visible=true;
+#ifdef __ANDROID__
+constexpr int REND_POLYMOST=3, REND_POLYMER=4;
+int renderer=0, androidViewSprite=-1, r_yshearing=0;
+float androidRayPitch=0, androidRayRoll=0, androidRayWidth=1.5f, androidRayHeight=.75f;
+int videoGetRenderMode(){return renderer;}
+#endif
+bool scene=false, occluded=false;
 bool AndroidTakeWorldTap(float *x,float *y) { *x=u; *y=v; return true; }
 bool cansee(int,int,int,int,int,int,int,int) { return visible; }
 hitdata_t nextHit{100,0,0,0,-1,1};
@@ -24,6 +31,15 @@ void hitscan(vec3_t*,int,int x,int y,int z,hitdata_t *out,int mask)
     assert(mask == (CLIPMASK1|1));
     assert(!sprite[0].cstat && sprite[1].cstat==256 && sprite[2].cstat==32768 && !sprite[3].cstat);
     ray = {x,y,z};
+    if (scene)
+    {
+        // A tagged sprite at (100,75), with a solid wall optionally in front.
+        int const lateral = 100*y/x;
+        if (occluded) *out={50,lateral/2,0,0,1,-1};
+        else if (std::abs(lateral-75)<3) *out={100,75,0,0,-1,1};
+        else *out={800,0,0,0,2,-1};
+        return;
+    }
     *out=nextHit;
 }
 #include "android_nblood_use.h"
@@ -64,7 +80,35 @@ int main()
     tap.hit.sprite=1;
     assert(!AndroidTappedBloodCurrentSector(tap,0));
     assert(kAndroidBloodUseReach==1280);
+#ifdef __ANDROID__
+    renderer=REND_POLYMER;
+    scene=true;
+    sprite[1].y=75;
+    v=.5f; u=.5f;
+    assert(!take()); // ordinary crosshair misses
+    u=.75f;
+    assert(take() && tap.hit.sprite==1 && tap.distance==125 && androidViewSprite==0);
+    occluded=true;
+    assert(take() && tap.hit.wall==1 && tap.hit.sprite==-1);
+    occluded=false;
+    visible=false;
+    assert(!take());
+    visible=true;
+    scene=false;
+    renderer=REND_POLYMOST;
+    nextHit={100,75,0,0,-1,1};
+    assert(take() && ray.y==8192 && !ray.z);
+    renderer=REND_POLYMER;
+    r_yshearing=1;
+    androidRayPitch=-.25f;
+    assert(take() && ray.z<0 && ray.x==16384);
+    r_yshearing=0;
+    assert(take() && ray.z<0 && ray.x<16384);
+    renderer=0;
+    v=.25f;
+#endif
     windowxy1.y=120;
     AndroidPrepareBloodTap(tap);
     assert(!take() && !AndroidTappedBloodCurrentSector(tap,0));
+    return 0;
 }

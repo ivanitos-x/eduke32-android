@@ -36,7 +36,7 @@
 +            if (our_neartag_blacklist(i)) return;
 +            // Wake a sleeping pickup for its normal CON tick. Never grant
 +            // inventory directly or run a second actor tick on active items.
-+            if (sprite[i].statnum == STAT_ZOMBIEACTOR || sprite[i].statnum == STAT_ACTOR)
++            if (!sprite[i].lotag && (sprite[i].statnum == STAT_ZOMBIEACTOR || sprite[i].statnum == STAT_ACTOR))
 +            {
 +                if (sprite[i].statnum == STAT_ZOMBIEACTOR && !A_CheckEnemySprite(&sprite[i])
 +                    && (A_CheckInventorySprite(&sprite[i]) || sprite[i].picnum == ATOMICHEALTH ||

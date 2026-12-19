@@ -27,17 +27,20 @@ static void BloodPolymerSetup()
     static char const *modes[] = { "OFF", "FULL", "MAP ONLY" };
     static char const *sizes[] = { "128PX", "256PX", "512PX", "1024PX", "2048PX", "4096PX", "8192PX" };
     static CGameMenuItemTitle title("POLYMER SETUP", 1, 160, 20, 2038);
-    static CGameMenuItemZCycle lights("DYNAMIC LIGHTS:", 3, 66, 50, 180, 0,
+    static CGameMenuItemZCycle lights("DYNAMIC LIGHTS:", 3, 66, 42, 180, 0,
         [](CGameMenuItemZCycle *it) { BloodPolymerChange(&pr_lighting, it->m_nFocus); }, modes, ARRAY_SIZE(modes), 0);
-    static CGameMenuItemSlider passes("LIGHT CNT:", 3, 66, 70, 180, 1, 1, PR_MAXPLANELIGHTS, 1,
+    static CGameMenuItemSlider passes("LIGHT CNT:", 3, 66, 59, 180, 1, 1, PR_MAXPLANELIGHTS, 1,
         [](CGameMenuItemSlider *it) { BloodPolymerChange(&r_pr_maxlightpasses, it->nValue); }, -1, -1, kMenuSliderValue);
-    static CGameMenuItemZBool shadows("DYNAMIC SHADOWS:", 3, 66, 90, 180, false,
+    static CGameMenuItemZBool shadows("DYNAMIC SHADOWS:", 3, 66, 76, 180, false,
         [](CGameMenuItemZBool *it) { BloodPolymerChange(&pr_shadows, it->at20); }, "ON", "OFF");
-    static CGameMenuItemSlider count("SHADOW CNT:", 3, 66, 110, 180, 1, 1, 64, 1,
+    static CGameMenuItemSlider count("SHADOW CNT:", 3, 66, 93, 180, 1, 1, 64, 1,
         [](CGameMenuItemSlider *it) { BloodPolymerChange(&pr_shadowcount, it->nValue); }, -1, -1, kMenuSliderValue);
-    static CGameMenuItemZCycle detail("SHADOW RES:", 3, 66, 130, 180, 0,
+    static CGameMenuItemZCycle detail("SHADOW RES:", 3, 66, 110, 180, 0,
         [](CGameMenuItemZCycle *it) { BloodPolymerChange(&pr_shadowdetail, it->m_nFocus); }, sizes, ARRAY_SIZE(sizes), 0);
-    static CGameMenuItemZBool blood("BLOODCM LIGHTS:", 3, 66, 148, 180, false,
+    static CGameMenuItemZBool playerShadow("PLAYER SHADOW:", 3, 66, 144, 180, false,
+        [](CGameMenuItemZBool *it) { pr_playerShadow = it->at20; CONFIG_WriteSettings(); }, "ON", "OFF");
+    playerShadow.pPreDrawCallback = [](CGameMenuItem *) { playerShadow.at20 = pr_playerShadow; };
+    static CGameMenuItemZBool blood("BLOODCM LIGHTS:", 3, 66, 127, 180, false,
         [](CGameMenuItemZBool *it) { AndroidSetBloodLights(it->at20); G_RefreshLights(); }, "ON", "OFF");
     blood.pPreDrawCallback = [](CGameMenuItem *) { blood.at20 = AndroidBloodLightsEnabled(); };
     static CGameMenuItemChain reset("RESET TO DEFAULTS", 3, 66, 168, 180, 0, NULL, -1,
@@ -63,6 +66,7 @@ static void BloodPolymerSetup()
     androidPolymerPage.Add(&count, false);
     androidPolymerPage.Add(&detail, false);
     androidPolymerPage.Add(&blood, false);
+    androidPolymerPage.Add(&playerShadow, false);
     androidPolymerPage.Add(&reset, false);
     androidPolymerPage.Add(&itemBloodQAV, false);
 }

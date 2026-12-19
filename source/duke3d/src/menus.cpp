@@ -1214,6 +1214,10 @@ static MenuEntry_t ME_POLYMER_LIGHTS = MAKE_MENUENTRY("Dynamic lights:", &MF_Red
 static MenuRangeInt32_t MEO_POLYMER_LIGHTPASSES = MAKE_MENURANGE(&r_pr_maxlightpasses, &MF_Redfont, 1, PR_MAXPLANELIGHTS, 1, PR_MAXPLANELIGHTS, DisplayTypeInteger);
 static MenuEntry_t ME_POLYMER_LIGHTPASSES = MAKE_MENUENTRY("Light cnt:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_POLYMER_LIGHTPASSES, RangeInt32);
 
+#ifdef __ANDROID__
+static MenuOption_t MEO_PLAYER_SHADOW = MAKE_MENUOPTION(&MF_Redfont, &MEOS_OffOn, &pr_playerShadow);
+static MenuEntry_t ME_PLAYER_SHADOW = MAKE_MENUENTRY("Player Shadow:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_PLAYER_SHADOW, Option);
+#endif
 static MenuOption_t MEO_POLYMER_SHADOWS = MAKE_MENUOPTION(&MF_Redfont, &MEOS_OffOn, &pr_shadows);
 static MenuEntry_t ME_POLYMER_SHADOWS = MAKE_MENUENTRY("Dynamic shadows:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_POLYMER_SHADOWS, Option);
 
@@ -1257,6 +1261,9 @@ static MenuEntry_t *MEL_RENDERERSETUP_POLYMER [] = {
     &ME_POLYMER_LIGHTS,
     &ME_POLYMER_LIGHTPASSES,
     &ME_POLYMER_SHADOWS,
+#ifdef __ANDROID__
+    &ME_PLAYER_SHADOW,
+#endif
     &ME_POLYMER_SHADOWCOUNT,
     &ME_POLYMER_SHADOWDETAIL,
 #ifdef __ANDROID__

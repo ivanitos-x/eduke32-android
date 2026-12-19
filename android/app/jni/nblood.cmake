@@ -843,6 +843,8 @@ if(NBLOOD_POLYMER_PROBE)
     set(polymost_source "${blood_root}/build/src/polymost.cpp")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${polymost_source}")
     file(READ "${polymost_source}" polymost_contents)
+    string(REPLACE [=[{ "r_pr_shadows",]=] [=[{ "r_pr_playershadow", "cast first-person player shadow", (void *) &pr_playerShadow, CVAR_BOOL, 0, 1 },
+        { "r_pr_shadows",]=] polymost_contents "${polymost_contents}")
     string(REPLACE "((!glinfo.bufferstorage) || (!glinfo.sync))"
         "(!glinfo.bufferstorage || !glinfo.sync || !glIsSync || !glDeleteSync || !glFenceSync || !glClientWaitSync || !glBufferStorage || !glMapBufferRange)"
         polymost_contents "${polymost_contents}")

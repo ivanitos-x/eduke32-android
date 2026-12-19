@@ -79,6 +79,12 @@ int32_t pr_shadowdetail       = PR_DEFAULT_SHADOW_DETAIL;
 int32_t pr_shadowfiltering    = 1;
 int32_t pr_shadows            = PR_DEFAULT_SHADOWS;
 #ifdef __ANDROID__
+int32_t pr_playerShadow = 0;
+int androidViewSprite = -1;
+static int androidShadowSprite = -1;
+float androidRayPitch, androidRayRoll, androidRayWidth, androidRayHeight;
+#endif
+#ifdef __ANDROID__
 static int androidShadowTargets = 0;
 #endif
 float   pr_specularfactor     = 1.0f;
@@ -1221,6 +1227,13 @@ void                polymer_setaspect(int32_t ang)
 
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
+#ifdef __ANDROID__
+    if (ang == pr_fov)
+    {
+        androidRayHeight = tanf(fang * (fPI/2048.f));
+        androidRayWidth = androidRayHeight * aspect;
+    }
+#endif
     buildgl_setPerspective(fang * (360.f/2048.f), aspect, 0.01f, 100.0f);
 }
 
@@ -1436,6 +1449,18 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
 
     depth = 0;
 
+#ifdef __ANDROID__
+    androidRayPitch = horizang * (fPI/180.f);
+    androidRayRoll = tiltang * (fPI/180.f);
+    androidShadowSprite = -1;
+    if ((unsigned)androidViewSprite < MAXSPRITES)
+    {
+        auto const &body = sprite[androidViewSprite];
+        if (body.statnum < MAXSTATUS && body.sectnum >= 0 && body.xrepeat && body.yrepeat &&
+            klabs(body.x-daposx) < 128 && klabs(body.y-daposy) < 128)
+            androidShadowSprite = androidViewSprite;
+    }
+#endif
     if (pr_shadows && lightcount && (pr_shadowcount > 0))
         polymer_prepareshadows();
 
@@ -2194,6 +2219,7 @@ void                polymer_invalidatelights(void)
 #ifdef __ANDROID__
 void polymer_resetMenuDefaults(void)
 {
+    pr_playerShadow = 0;
     polymer_applyMenuSettings(PR_DEFAULT_LIGHTING, PR_DEFAULT_MAX_LIGHT_PASSES,
                               PR_DEFAULT_SHADOWS, PR_DEFAULT_SHADOW_COUNT, PR_DEFAULT_SHADOW_DETAIL);
 }
@@ -2814,6 +2840,33 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         if (mirrors[depth - 1].plane)
             display_mirror = 1;
         polymer_animatesprites();
+#ifdef __ANDROID__
+        // A null plane denotes a light depth pass, never a mirror or camera.
+        // Game animation may have removed the first-person body. Restore only
+        // its temporary render copy, retaining the original owner for models.
+        if (!mirrors[depth-1].plane && androidShadowSprite >= 0)
+        {
+            int const self = androidShadowSprite;
+            int slot = -1;
+            for (int n=0; n<spritesortcnt; ++n)
+                if (tsprite[n].owner == self) { slot=n; break; }
+            if (!pr_playerShadow)
+            {
+                if (slot >= 0) tsprite[slot].clipdist |= TSPR_FLAGS_NO_SHADOW;
+            }
+            else if (slot >= 0 || spritesortcnt < MAXSPRITESONSCREEN)
+            {
+                bool const missing = slot < 0;
+                if (missing) slot = spritesortcnt++;
+                auto &body = tsprite[slot];
+                if (missing || body.owner != self || !body.xrepeat || !body.yrepeat)
+                    renderMakeTSpriteFromSprite(&body, self);
+                body.cstat &= ~32768;
+                body.clipdist &= ~TSPR_FLAGS_NO_SHADOW;
+                body.clipdist |= TSPR_FLAGS_INVISIBLE_WITH_SHADOW;
+            }
+        }
+#endif
         if (mirrors[depth - 1].plane)
             display_mirror = 0;
 

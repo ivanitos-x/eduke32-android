@@ -3391,7 +3391,7 @@ void P_CheckSectors(int playerNum)
         if (i >= 0)
         {
             if (our_neartag_blacklist(i)) return;
-            if (sprite[i].statnum == STAT_ZOMBIEACTOR || sprite[i].statnum == STAT_ACTOR)
+            if (!sprite[i].lotag && (sprite[i].statnum == STAT_ZOMBIEACTOR || sprite[i].statnum == STAT_ACTOR))
             {
                 if (!A_CheckEnemySprite(&sprite[i])
                     && (A_CheckInventorySprite(&sprite[i]) || sprite[i].picnum == ATOMICHEALTH ||
@@ -3547,6 +3547,9 @@ void P_CheckSectors(int playerNum)
         if (nearSector >= 0 && (sector[nearSector].lotag&16384))
             return;
 
+#ifdef __ANDROID__
+        if (!tapped && !sectorTap)
+#endif
         if (nearSprite == -1 && nearWall == -1)
         {
             if (pPlayer->cursectnum >= 0 && sector[pPlayer->cursectnum].lotag == 2)
@@ -3596,7 +3599,18 @@ void P_CheckSectors(int playerNum)
             {
                 int wallNum;
 
-                P_FindWall(pPlayer, &wallNum);
+#ifdef __ANDROID__
+                if (tapped)
+                {
+                    // The exit button also validates its backing wall. Keep the
+                    // normal wall mask, using the selected ray instead of yaw.
+                    hitdata_t backing;
+                    hitscan(&pPlayer->pos, pPlayer->cursectnum, tap.rayX, tap.rayY, 0, &backing, CLIPMASK0);
+                    wallNum = backing.wall;
+                }
+                else
+#endif
+                    P_FindWall(pPlayer, &wallNum);
 
                 if (wallNum >= 0 && wall[wallNum].overpicnum == 0)
                 {
