@@ -1,0 +1,12 @@
+--- a/source/exhumed/src/exhumed.cpp
++++ b/source/exhumed/src/exhumed.cpp
+@@ -2006,6 +2006,6 @@
+             else if (Bstrcasecmp(pChar, "map") == 0)
+             {
+-                pChar += 4;
+-                strcpy(gUserMapFilename, pChar);
++                if (i + 1 >= argc) continue;
++                Bstrncpyz(gUserMapFilename, argv[++i], sizeof(gUserMapFilename));
+-
++
+                 bUserMap = true;

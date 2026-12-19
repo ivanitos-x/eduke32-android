@@ -611,13 +611,16 @@ public final class GameActivity extends SDLActivity {
     }
 
     @Override protected String[] getArguments() {
-        if (GamePreset.fromId(getIntent().getStringExtra("game_preset")) == GamePreset.NBLOOD)
-            return new String[] {getIntent().getStringExtra("nblood_data_dir"), getIntent().getStringExtra("nblood_profile_dir")};
         java.util.ArrayList<String> args=new java.util.ArrayList<>();
-        args.add("-android-session");
-        args.add(getIntent().getStringExtra("game_preset"));
-        args.add(getIntent().getStringExtra("session_folder"));
-        if(getIntent().getBooleanExtra("emergency_start",false))args.add("-androidsafe");
+        if (GamePreset.fromId(getIntent().getStringExtra("game_preset")) == GamePreset.NBLOOD) {
+            args.add(getIntent().getStringExtra("nblood_data_dir"));
+            args.add(getIntent().getStringExtra("nblood_profile_dir"));
+        } else {
+            args.add("-android-session");
+            args.add(getIntent().getStringExtra("game_preset"));
+            args.add(getIntent().getStringExtra("session_folder"));
+            if(getIntent().getBooleanExtra("emergency_start",false))args.add("-androidsafe");
+        }
         String[] gameArgs=getIntent().getStringArrayExtra("game_arguments");
         if(gameArgs!=null)java.util.Collections.addAll(args,gameArgs);
         return args.toArray(new String[0]);

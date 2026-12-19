@@ -43,7 +43,7 @@ public final class LauncherActivity extends Activity {
     private PresetBackup presetBackup;
     private TouchLayoutBackup touchLayoutBackup;
     private boolean backupAccessPending;
-    private boolean backupPromptShown;
+
     private boolean backupWarningShown;
     private static volatile boolean progressImportRunning;
 
@@ -377,99 +377,166 @@ public final class LauncherActivity extends Activity {
         return StorageText.read(file);
     }
 
-    private static File[] listBatchScripts(File root) {
-        if (root == null) return null;
-        return root.listFiles(file -> {
-            String name = file.getName().toLowerCase(Locale.ROOT);
-            return file.isFile() && (name.endsWith(".bat") || name.endsWith(".cmd"));
-        });
+    private File resourceRoot(){
+        String folder=readGameDir();
+        return folder==null?presetConfigDir():new File(folder);
     }
 
     private void chooseBatch(){
-        File root=DirectGameStorage.selected(this,preset);
-        String key=argumentKey();
+        final File root=resourceRoot();
+        final GamePreset game=preset;
+        final String key=argumentKey();
+        final float density=getResources().getDisplayMetrics().density;
+        int pad=Math.round(12*density);
+        android.app.Dialog dialog=new android.app.Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(24,12,24,12);
-        android.widget.EditText input=new android.widget.EditText(this);
-        input.setMinLines(3);
-        input.setMaxLines(7);
-        panel.addView(input);
-        android.widget.HorizontalScrollView row=new android.widget.HorizontalScrollView(this);
-        LinearLayout choices=new LinearLayout(this);
-        row.addView(choices);
-        panel.addView(row);
-        TextView help=new TextView(this);
-        help.setPadding(16,12,16,12);
-        panel.addView(help);
-        try {input.setText(launchText(root));}
-        catch(Exception e){help.setText(e.getMessage());}
-        input.setSelection(input.length());
-        Runnable update=()->{
-            String text=input.getText().toString();
-            int color=0xff69bc88;
-            try{
-                BatchLaunch parsed=BatchLaunch.read(text,root,preset);
-                if(parsed.debug && !org.libsdl.app.BuildConfig.DIAGNOSTICS)parsed.warnings.add("-debug unavailable in this build");
-                if(!parsed.warnings.isEmpty())color=0xffffbd33;
-                help.setText(parsed.warnings.isEmpty()?"Ready":android.text.TextUtils.join("\n",parsed.warnings));
-            }catch(Exception e){color=0xffff5656;help.setText(e.getMessage());}
-            android.graphics.drawable.GradientDrawable border=new android.graphics.drawable.GradientDrawable();
-            border.setStroke(3,color);
-            help.setBackground(border);
-            input.setTextColor(color);
-            choices.removeAllViews();
-            int end=input.getSelectionStart();
-            if(end<0)return;
-            String prefix=text.substring(0,end);
-            int start=Math.max(prefix.lastIndexOf(' '),prefix.lastIndexOf('\n'))+1;
-            String part=prefix.substring(start);
-            java.util.List<String> items=new java.util.ArrayList<>();
-            if(prefix.trim().isEmpty())items.add("eduke32");
-            else if(prefix.substring(0,start).trim().matches("(?s).* -(map|d|g|h|j|x|game_dir)") && root!=null){
-                File[] files=root.listFiles();
-                if(files!=null)for(File f:files)items.add(f.getName());
-            }else if(preset==GamePreset.DUKE3D || preset==GamePreset.BLOODCM)
-                java.util.Collections.addAll(items,BatchLaunch.FLAGS);
-            for(String item:items){
-                if(!item.startsWith(part) || choices.getChildCount()>=24)continue;
-                android.widget.Button button=new android.widget.Button(this);
-                button.setAllCaps(false);
-                button.setText(item);
-                button.setOnClickListener(v->input.getText().replace(start,end,
-                        (item.contains(" ")?"\""+item+"\"":item)+" "));
-                choices.addView(button);
+        panel.setBackgroundColor(0xff101216);
+        panel.setPadding(pad,pad,pad,pad);
+        TextView title=new TextView(this);
+        title.setText("Launch Arguments");
+        title.setTextColor(0xfff4f6f8);
+        title.setTextSize(19);
+        panel.addView(title);
+        final Runnable[] selectionUpdate=new Runnable[1];
+        android.widget.EditText input=new android.widget.EditText(this){
+            @Override protected void onSelectionChanged(int start,int end){
+                super.onSelectionChanged(start,end);
+                if(selectionUpdate[0]!=null)selectionUpdate[0].run();
             }
+        };
+        input.setGravity(Gravity.TOP);
+        input.setBackgroundColor(0xff1a222d);
+        input.setPadding(pad,pad/2,pad,pad/2);
+        input.setTextSize(15);
+        input.setTypeface(android.graphics.Typeface.MONOSPACE);
+        panel.addView(input,new LinearLayout.LayoutParams(-1,0,0.34f));
+        android.widget.ScrollView scroll=new android.widget.ScrollView(this);
+        LinearLayout body=new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(body);
+        panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,0.66f));
+        LinearLayout choices=new LinearLayout(this);
+        choices.setOrientation(LinearLayout.VERTICAL);
+        body.addView(choices);
+        TextView help=new TextView(this);
+        help.setPadding(pad,pad/2,pad,pad/2);
+        body.addView(help);
+        LinearLayout actions=new LinearLayout(this);
+        panel.addView(actions);
+        android.widget.Button[] buttons=new android.widget.Button[4];
+        String[] labels={"Load BAT","Save As","Cancel","Apply"};
+        for(int i=0;i<4;i++){
+            android.widget.Button button=buttons[i]=new android.widget.Button(this);
+            button.setText(labels[i]);
+            button.setTextSize(13);
+            button.setAllCaps(false);
+            button.setPadding(0,0,0,0);
+            button.setTextColor(i==3?0xffffffff:0xff70b3ff);
+            button.setBackgroundColor(i==3?0xff0878ff:0xff1a222d);
+            actions.addView(button,new LinearLayout.LayoutParams(0,Math.round(46*density),1));
+        }
+        buttons[2].setOnClickListener(v->dialog.dismiss());
+        buttons[3].setOnClickListener(v->{
+            getSharedPreferences("launcher_settings",MODE_PRIVATE).edit().putString(key,input.getText().toString()).apply();
+            syncPresetBackup();
+            dialog.dismiss();
+        });
+        for(int action=0;action<2;action++){
+            final boolean load=action==0;
+            buttons[action].setOnClickListener(v->{
+                String titleText=load?"Load BAT":"Save As";
+                try {
+                    String[] names=BatchLaunch.scripts(root);
+                    if(!load){saveBatch(root,names,input.getText().toString());return;}
+                    if(names.length==0){
+                        new AlertDialog.Builder(this).setTitle(titleText)
+                                .setMessage("No .bat files in this preset folder. Use Save As to create one.")
+                                .setPositiveButton("Save As",(d,w)->saveBatch(root,names,input.getText().toString()))
+                                .setNegativeButton("Close",null).show();
+                        return;
+                    }
+                    new AlertDialog.Builder(this).setTitle(titleText).setItems(names,(d,i)->{
+                        try{
+                            String source=readBatch(root,names[i]);
+                            input.setText(source);
+                            input.setSelection(input.length());
+                        }catch(Exception e){
+                            new AlertDialog.Builder(this).setTitle(titleText).setMessage("Cannot read the selected BAT file. Check its size and access.")
+                                    .setNegativeButton("Close",null).show();
+                        }
+                    }).setNegativeButton("Close",null).show();
+                }catch(Exception e){
+                    new AlertDialog.Builder(this).setTitle(titleText)
+                            .setMessage("The preset folder is missing or inaccessible. Check Game folder & mods and storage access.")
+                            .setNegativeButton("Close",null).show();
+                }
+            });
+        }
+        try {input.setText(launchText(root));}
+        catch(Exception e){input.setText("");help.setText(e.getMessage());}
+        input.setSelection(input.length());
+        java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+        int[] revision={0};
+        Runnable refresh=()->{
+            int ticket=revision[0];
+            String text=input.getText().toString();
+            int end=input.getSelectionStart();
+            if(end<0 || worker.isShutdown())return;
+            worker.execute(()->{
+                ArgumentHints hints=new ArgumentHints(text,end,root,game,org.libsdl.app.BuildConfig.DIAGNOSTICS);
+                runOnUiThread(()->{
+                    if(ticket!=revision[0] || !dialog.isShowing())return;
+                    int color=hints.error?0xffff5656:hints.warning?0xffffbd33:0xfff4f6f8;
+                    input.setTextColor(color);
+                    help.setTextColor(color);
+                    help.setText(hints.help);
+                    android.graphics.drawable.GradientDrawable border=new android.graphics.drawable.GradientDrawable();
+                    border.setStroke(Math.max(2,Math.round(density)),color);
+                    help.setBackground(border);
+                    choices.removeAllViews();
+                    for(String item:hints.items){
+                        TextView option=new TextView(this);
+                        option.setText(item);
+                        option.setTextColor(0xff70b3ff);
+                        option.setTextSize(16);
+                        option.setPadding(pad,pad,pad,pad);
+                        option.setBackgroundColor(choices.getChildCount()%2==0?0xff1a222d:0xff151b23);
+                        option.setOnClickListener(v->{
+                            if(ticket!=revision[0])return;
+                            String value=hints.insert(item);
+                            input.getText().replace(hints.start,hints.end,value);
+                            input.setSelection(hints.start+value.length());
+                        });
+                        choices.addView(option);
+                    }
+                    scroll.scrollTo(0,0);
+                });
+            });
+        };
+        Runnable update=()->{
+            revision[0]++;
+            choices.removeAllViews();
+            input.removeCallbacks(refresh);
+            input.postDelayed(refresh,140);
         };
         input.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int a,int b,int c){}
             public void onTextChanged(CharSequence s,int a,int b,int c){}
             public void afterTextChanged(android.text.Editable s){update.run();}
         });
-        update.run();
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Launch Arguments").setView(panel)
-                .setPositiveButton("Apply",(d,w)->getSharedPreferences("launcher_settings",MODE_PRIVATE)
-                        .edit().putString(key,input.getText().toString()).apply())
-                .setNegativeButton("Cancel",null).create();
-        File[] files=listBatchScripts(root);
-        if(files!=null){
-            java.util.Arrays.sort(files);
-            String[] names=new String[files.length];
-            for(int i=0;i<files.length;i++)names[i]=files[i].getName();
-            android.widget.Button load=new android.widget.Button(this), save=new android.widget.Button(this);
-            load.setText("Load BAT");
-            save.setText("Save As");
-            panel.addView(load);
-            panel.addView(save);
-            load.setOnClickListener(v->showLauncherChoices("Load BAT",names,-1,i->{
-                try {input.setText(readBatch(root,names[i]));input.setSelection(input.length());update.run();}
-                catch(Exception e){help.setText(e.getMessage());}
-            }));
-            save.setOnClickListener(v->saveBatch(root,names,input.getText().toString()));
-        }
+        selectionUpdate[0]=update;
+        dialog.setOnDismissListener(d->{selectionUpdate[0]=null;revision[0]++;input.removeCallbacks(refresh);worker.shutdownNow();});
+        dialog.setContentView(panel);
         dialog.show();
+        Window window=dialog.getWindow();
+        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xff101216));
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        int width=getWindow().getDecorView().getWidth(),height=getWindow().getDecorView().getHeight();
+        window.setLayout(Math.min((int)(width*.95f),Math.round(740*density)),(int)(height*.91f));
+        update.run();
     }
-
     private void saveBatch(File root,String[] names,String source){
         LinearLayout panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
@@ -548,7 +615,11 @@ public final class LauncherActivity extends Activity {
         final RendererMode renderer;
         final boolean emergency;
         final String signature;
-        LaunchPlan(RendererMode renderer,boolean emergency) throws java.io.IOException {
+        final BatchLaunch parsed;
+        final String source;
+        LaunchPlan(RendererMode renderer,boolean emergency,BatchLaunch parsed,String source) throws java.io.IOException {
+            this.parsed=parsed;
+            this.source=source;
             this.renderer=renderer;
             this.emergency=emergency;
             android.content.SharedPreferences prefs=getSharedPreferences("launcher_settings",MODE_PRIVATE);
@@ -562,8 +633,7 @@ public final class LauncherActivity extends Activity {
                 throw new java.io.IOException("Game data missing. Check the selected folder.");
             if (folder!=null) DirectGameStorage.checkWritable(new File(folder));
             if (game==GamePreset.NBLOOD && profile.exists()) DirectGameStorage.checkWritable(profile);
-            File root=DirectGameStorage.selected(LauncherActivity.this,game);
-            BatchLaunch parsed=emergency?new BatchLaunch():BatchLaunch.read(launchText(root),root,game);
+            if(!emergency && !source.equals(launchText(resourceRoot())))throw new java.io.IOException("Launch arguments changed");
             args=parsed.args.toArray(new String[0]);
             debug=parsed.debug && org.libsdl.app.BuildConfig.DIAGNOSTICS;
             org.json.JSONArray key=new org.json.JSONArray(java.util.Arrays.asList(
@@ -573,16 +643,36 @@ public final class LauncherActivity extends Activity {
         }
         void validate() throws java.io.IOException {
             if (renderer!=selectedRenderer() || progressImportRunning || !resumed || isFinishing() || isDestroyed()
-                    || !signature.equals(new LaunchPlan(selectedRenderer(),emergency).signature))
+                    || !signature.equals(new LaunchPlan(selectedRenderer(),emergency,parsed,source).signature))
                 throw new java.io.IOException("Selection changed. Launch again.");
         }
     }
 
     private void launchPreset(RendererMode renderer, boolean emergency) {
         if (switching) return;
-        final LaunchPlan plan;
-        try { plan=new LaunchPlan(renderer,emergency); plan.validate(); }
-        catch(Exception e) { launchError(e.getMessage()); return; }
+        final File root=resourceRoot();
+        final GamePreset game=preset;
+        final String key=argumentKey();
+        final String source;
+        try { source=emergency?"":launchText(root); }
+        catch(Exception e){launchError(e.getMessage());return;}
+        switching=true;
+        new Thread(()->{
+            try{
+                BatchLaunch parsed=emergency?new BatchLaunch():BatchLaunch.read(source,root,game);
+                runOnUiThread(()->{
+                    switching=false;
+                    if(!resumed || isDestroyed() || game!=preset || !key.equals(argumentKey()) || !root.equals(resourceRoot()))return;
+                    try {dispatchParsed(new LaunchPlan(renderer,emergency,parsed,source));}
+                    catch(Exception e){launchError(e.getMessage());}
+                });
+            }catch(Exception e){runOnUiThread(()->{switching=false;launchError(e.getMessage());});}
+        },"LaunchResources").start();
+    }
+
+    private void dispatchParsed(LaunchPlan plan) throws java.io.IOException {
+        plan.validate();
+        RendererMode renderer=plan.renderer;
         int pid=GameSession.pid(this);
         GameSession.Live live=GameSession.read(this,pid);
         boolean match=live!=null && plan.game.id.equals(live.preset) && plan.signature.equals(live.signature);
@@ -709,7 +799,14 @@ public final class LauncherActivity extends Activity {
 
     private void syncPresetBackup() {
         if (presetBackup == null) return;
-        try { presetBackup.autoSave(); touchLayoutBackup.migrate(); }
+        try {
+            if(!presetBackup.accessible())return;
+            try { presetBackup.autoSave(); }
+            finally {
+                if(touchLayoutBackup.exists() && !touchLayoutBackup.initialized())touchLayoutBackup.restore();
+                else touchLayoutBackup.migrate();
+            }
+        }
         catch (Exception error) {
             if (!backupWarningShown) {
                 backupWarningShown = true;
@@ -718,64 +815,20 @@ public final class LauncherActivity extends Activity {
         }
     }
 
-    private void restorePresetBackup() {
-        try {
-            if (presetBackup.exists()) presetBackup.restore();
-            if (touchLayoutBackup.exists()) touchLayoutBackup.restore();
-            backupPromptShown = true;
-            showLauncher();
-            Toast.makeText(this, "Presets restored", Toast.LENGTH_SHORT).show();
-        } catch (Exception error) {
-            Toast.makeText(this, "Could not restore presets: " + error.getMessage(), Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void savePresetBackup() {
-        try {
-            presetBackup.save();
-            touchLayoutBackup.save();
-            backupPromptShown = true;
-            Toast.makeText(this, "Presets saved in Documents/EDuke32", Toast.LENGTH_SHORT).show();
-        } catch (Exception error) {
-            Toast.makeText(this, "Could not back up presets: " + error.getMessage(), Toast.LENGTH_LONG).show();
-        }
-    }
-
     private void checkPresetBackup() {
-        if (!presetBackup.accessible()) return;
-        if (((presetBackup.exists() && !presetBackup.initialized()) ||
-                (touchLayoutBackup.exists() && !touchLayoutBackup.initialized())) && !backupPromptShown) {
-            backupPromptShown = true;
-            new AlertDialog.Builder(this).setTitle("Restore presets?")
-                .setMessage("A saved preset or touch layout was found in Documents/EDuke32. Restore or keep your current settings.")
-                .setPositiveButton("Restore", (d, w) -> restorePresetBackup())
-                .setNegativeButton("Later", null).show();
-        } else syncPresetBackup();
-    }
-
-    private void showPresetBackupOptions() {
-        if (!presetBackup.accessible()) {
-            backupAccessPending = true;
-            DirectGameStorage.requestAccess(this);
+        if(!presetBackup.accessible()){
+            if(!backupAccessPending && !getPreferences(MODE_PRIVATE).getBoolean("storage_prompted",false)){
+                getPreferences(MODE_PRIVATE).edit().putBoolean("storage_prompted",true).apply();
+                backupAccessPending=true;
+                Toast.makeText(this,"Storage access lets EDuke32 read game folders and restore presets in Documents.",Toast.LENGTH_LONG).show();
+                DirectGameStorage.requestAccess(this);
+            }
             return;
         }
-        new AlertDialog.Builder(this).setTitle("Preset backup")
-            .setMessage("Presets and touch layout are stored as separate files in Documents/EDuke32 and survive uninstall. No game data is copied.")
-            .setItems(new String[]{"Back up now", "Restore from backup"}, (d, which) -> {
-                boolean exists = presetBackup.exists() || touchLayoutBackup.exists();
-                if (which == 0) {
-                    if (exists) new AlertDialog.Builder(this).setTitle("Replace the existing backup?")
-                        .setPositiveButton("Replace", (confirm, w) -> savePresetBackup())
-                        .setNegativeButton("Cancel", null).show();
-                    else savePresetBackup();
-                } else if (!exists) Toast.makeText(this, "No preset backup found", Toast.LENGTH_LONG).show();
-                else new AlertDialog.Builder(this).setTitle("Restore saved presets?")
-                    .setMessage("This replaces launcher presets and touch layout, not game files.")
-                    .setPositiveButton("Restore", (confirm, w) -> restorePresetBackup())
-                    .setNegativeButton("Cancel", null).show();
-            }).setNegativeButton("Close", null).show();
+        boolean refresh=!presetBackup.initialized();
+        syncPresetBackup();
+        if(refresh && presetBackup.initialized())showLauncher();
     }
-
     private void showLauncher() {
         syncPresetBackup();
         preset = GamePreset.fromId(getSharedPreferences("launcher_settings", MODE_PRIVATE)
@@ -887,7 +940,6 @@ public final class LauncherActivity extends Activity {
         }
 
         addLauncherAction(content, "GAME", "Game preset", preset.title, () -> choosePreset(), surface, textPrimary, textSecondary, blue, density);
-        addLauncherAction(content, "BKP", "Preset backup", "Keep presets after reinstall", () -> showPresetBackupOptions(), surface, textPrimary, textSecondary, blue, density);
         addLauncherAction(content, "MOD", "Game folder & mods", (preset == GamePreset.BLOODCM ? "Select the folder containing BloodCM.grp and blcons" : "Manage game files and custom content"), () -> chooseGameFolder(), surface, textPrimary, textSecondary, blue, density);
         addLauncherAction(content,"BAT","Launch Arguments","Edit, load or save BAT",this::chooseBatch,surface,textPrimary,textSecondary,blue,density);
         addLauncherAction(content, "LOG", "Send log", "Share engine, Android and crash diagnostics", () -> shareLog(), surface, textPrimary, textSecondary, blue, density);
@@ -1363,7 +1415,7 @@ public final class LauncherActivity extends Activity {
         if(request==DirectGameStorage.ACCESS) {
             if (backupAccessPending) {
                 backupAccessPending = false;
-                if (DirectGameStorage.hasAccess(this)) showPresetBackupOptions();
+                if (DirectGameStorage.hasAccess(this)) checkPresetBackup();
                 else Toast.makeText(this, "Storage access denied; presets were not changed", Toast.LENGTH_LONG).show();
             } else if(DirectGameStorage.hasAccess(this)) {
                 if ((presetBackup.exists() && !presetBackup.initialized()) ||
@@ -1382,7 +1434,7 @@ public final class LauncherActivity extends Activity {
         if(requestCode==DirectGameStorage.ACCESS) {
             if (backupAccessPending) {
                 backupAccessPending = false;
-                if (DirectGameStorage.hasAccess(this)) showPresetBackupOptions();
+                if (DirectGameStorage.hasAccess(this)) checkPresetBackup();
                 else Toast.makeText(this, "Storage access denied; presets were not changed", Toast.LENGTH_LONG).show();
             } else if(DirectGameStorage.hasAccess(this)) {
                 if ((presetBackup.exists() && !presetBackup.initialized()) ||

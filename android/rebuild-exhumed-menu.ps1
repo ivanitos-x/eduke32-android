@@ -21,7 +21,7 @@ try {
         $contents = [IO.File]::ReadAllText("$exhumedSource/$source").Replace("`r`n", "`n")
         [IO.File]::WriteAllText("$stage/$source", $contents)
     }
-    foreach ($patch in 'exhumed-menu-runtime.patch', 'exhumed-polymer-reset-fps.patch', 'exhumed-mp3.patch', 'exhumed-android-options.patch', 'exhumed-demo-hud.patch', 'exhumed-fps-layout.patch', 'exhumed-live-video.patch', 'exhumed-runtime-settings.patch', 'exhumed-music-toggle.patch', 'exhumed-world-tap.patch') {
+    foreach ($patch in 'exhumed-menu-runtime.patch', 'exhumed-polymer-reset-fps.patch', 'exhumed-mp3.patch', 'exhumed-android-options.patch', 'exhumed-demo-hud.patch', 'exhumed-fps-layout.patch', 'exhumed-live-video.patch', 'exhumed-runtime-settings.patch', 'exhumed-music-toggle.patch', 'exhumed-world-tap.patch', 'exhumed-launch-map.patch') {
         git apply --ignore-space-change -p4 "--directory=$stageRelative" "android/$patch"
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
     }

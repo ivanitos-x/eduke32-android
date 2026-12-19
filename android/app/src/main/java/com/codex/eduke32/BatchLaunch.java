@@ -11,7 +11,26 @@ final class BatchLaunch {
     final List<String> warnings=new ArrayList<>();
     private final Map<String,String> vars=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     boolean debug;
+    MapCatalog maps;
+    String map;
+    private final List<String> mounts=new ArrayList<>();
     private String cwd="";
+
+    static String[] scripts(File root)throws IOException{
+        if(root==null || !root.isDirectory() || !root.canRead())
+            throw new IOException("The preset folder is missing or inaccessible. Check Game folder & mods and storage access.");
+        File[] files=root.listFiles();
+        if(files==null)throw new IOException("Cannot read the preset folder. Check storage access.");
+        List<String> names=new ArrayList<>();
+        for(File f:files){
+            String name=f.getName();
+            if(!name.toLowerCase(Locale.ROOT).endsWith(".bat") || !f.isFile())continue;
+            try {if(scoped(root,name).equals(new File(root.getCanonicalFile(),name)))names.add(name);}
+            catch(IOException ignored){}
+        }
+        Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
+        return names.toArray(new String[0]);
+    }
 
     static File scoped(File root,String path) throws IOException {
         if(path.isEmpty() || path.startsWith("/") || path.contains(":") ||
@@ -68,6 +87,17 @@ final class BatchLaunch {
             result.validate(words,root,game);
         }
         if(!found)throw new IOException("Expected eduke32");
+        if(result.maps!=null){
+            result.maps=MapCatalog.load(root,game,result.mounts);
+            String resolved=result.map==null?null:result.maps.names.get(result.map);
+            if(resolved==null && result.map!=null && (result.map.contains("/") || result.map.contains("\\"))){
+                File loose=scoped(root,result.map);
+                if(loose!=null && loose.isFile() && loose.length()>0 && result.map.toLowerCase(Locale.ROOT).endsWith(".map")
+                        && result.map.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<240)resolved=result.map;
+            }
+            if(resolved==null)result.warnings.add(result.map==null?"-map needs a map":"Unavailable map: "+result.map);
+            else {result.args.add("-map");result.args.add(resolved);}
+        }
         return result;
     }
 
@@ -75,7 +105,7 @@ final class BatchLaunch {
         for(int i=0;i<words.size();i++){
             String raw=words.get(i), flag=raw.toLowerCase(Locale.ROOT);
             if(flag.equals("-debug")){ debug=true; continue; }
-            if(game!=GamePreset.DUKE3D && game!=GamePreset.BLOODCM)
+            if(!flag.equals("-map") && game!=GamePreset.DUKE3D && game!=GamePreset.BLOODCM)
                 throw new IOException("Unsupported for "+game.title+": "+raw);
             if(flag.equals("-forcegl")){args.add(flag);continue;}
             String value="";
@@ -84,6 +114,16 @@ final class BatchLaunch {
                 value=raw.substring(2);
                 flag=flag.substring(0,2);
             } else if(i+1<words.size() && !words.get(i+1).startsWith("-"))value=words.get(++i);
+            if(flag.equals("-map")){
+                if(maps!=null)throw new IOException("Only one map per launch");
+                maps=new MapCatalog();
+                if(!value.isEmpty()){
+                    scoped(root,value);
+                    map=cwd+value;
+                    scoped(root,map);
+                }
+                continue;
+            }
             if(value.isEmpty()){warnings.add(flag+" needs a path");continue;}
             scoped(root,value);
             value=cwd+value;
@@ -102,6 +142,10 @@ final class BatchLaunch {
             if(file==null || !(dir?file.isDirectory():file.isFile())){
                 warnings.add("Unavailable: "+value);
                 continue;
+            }
+            if(dir || flag.equals("-g")){
+                if(flag.equals("-game_dir")){mounts.add(flag);mounts.add(value);}
+                else mounts.add(flag+value);
             }
             if(flag.length()==2)args.add(flag+value);
             else {args.add(flag);args.add(value);}

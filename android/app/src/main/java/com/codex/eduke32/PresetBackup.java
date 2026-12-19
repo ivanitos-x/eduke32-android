@@ -18,11 +18,15 @@ final class PresetBackup {
     private final Activity activity;
     private final SharedPreferences settings;
     private final AtomicFile file;
+    private final File seed;
+    private boolean checked;
+    private byte[] known;
 
     PresetBackup(Activity activity) {
         this.activity = activity;
         settings = activity.getSharedPreferences("launcher_settings", Activity.MODE_PRIVATE);
         File documents = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
+        seed=org.libsdl.app.BuildConfig.DEBUG ? new File(documents,"EDuke32/Presets/presets.json") : null;
         String directory = activity.getPackageName().equals("com.codex.eduke32") ? "Presets" : "Presets-debug";
         file = new AtomicFile(new File(new File(new File(documents, "EDuke32"), directory), "presets.json"));
     }
@@ -34,10 +38,19 @@ final class PresetBackup {
     }
     boolean initialized() { return settings.getBoolean(READY, false); }
     boolean hasLocalData() {
-        if (!settings.getString("custom_presets", "{}").equals("{}")) return true;
+        if (!settings.getString("custom_presets", "{}").equals("{}") || initialized()
+                || !"duke3d".equals(settings.getString("game_preset","duke3d"))) return true;
+        for(String key:settings.getAll().keySet())if(key.startsWith("args:"))return true;
+        for(GamePreset game:GamePreset.values())
+            if(legacy(game).isFile() || settings.contains(game.id+"_builtin_folder")
+                    || settings.contains(game.id+"_batch") || settings.contains(game.rendererKey+"_mode")
+                    || settings.contains(game.rendererKey))return true;
         for (GamePreset game : GamePreset.values())
             if (DirectGameStorage.marker(activity, game).isFile()) return true;
         return false;
+    }
+    private File legacy(GamePreset game){
+        return new File(activity.getFilesDir(),".config/eduke32/"+game.directoryMarker);
     }
     private static boolean validGame(String id) { return GamePreset.fromId(id).id.equals(id); }
     private static boolean validBatch(String name) {
@@ -68,6 +81,10 @@ final class PresetBackup {
         for (GamePreset game : GamePreset.values()) {
             File selected = DirectGameStorage.selected(activity, game);
             String path = selected == null ? "" : selected.getAbsolutePath();
+            if(selected==null && !settings.contains(game.id+"_builtin_folder") && legacy(game).isFile()){
+                path=StorageText.read(legacy(game)).trim();
+                validateFolder(path);
+            }
             JSONObject entry = new JSONObject();
             entry.put("folder", path)
                 .put("builtinFolder", settings.getString(game.id + "_builtin_folder", path))
@@ -75,14 +92,23 @@ final class PresetBackup {
                 .put("builtinBatch", settings.getString(game.id + "_builtin_batch", ""))
                 .put("renderer", settings.getString(game.rendererKey + "_mode",
                     settings.getBoolean(game.rendererKey, false) ? "polymer" : "classic"));
-            games.put(game.id, entry);
+            if(!path.isEmpty() || !entry.getString("builtinFolder").isEmpty()
+                    || !entry.getString("batch").isEmpty() || !entry.getString("builtinBatch").isEmpty()
+                    || settings.contains(game.rendererKey+"_mode") || settings.contains(game.rendererKey))
+                games.put(game.id, entry);
         }
-        return root.put("games", games);
+        JSONObject arguments=new JSONObject();
+        for(String key:settings.getAll().keySet())
+            if(key.startsWith("args:"))arguments.put(key,settings.getString(key,""));
+        return root.put("arguments",arguments).put("games", games);
     }
-    void save() throws Exception {
+    private void save() throws Exception {
         if (!accessible()) throw new IOException("Storage access is required");
         byte[] bytes = snapshot().toString(2).getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_BYTES) throw new IOException("Preset backup is too large");
+        if(java.util.Arrays.equals(bytes,known))return;
+        if(!java.util.Arrays.equals(load(file.getBaseFile()),known))
+            throw new IOException("Preset file changed before save");
         File parent = file.getBaseFile().getParentFile();
         if (!parent.isDirectory() && !parent.mkdirs()) throw new IOException("Cannot create preset backup folder");
         FileOutputStream out = null;
@@ -94,16 +120,31 @@ final class PresetBackup {
             if (out != null) file.failWrite(out);
             throw error;
         }
+        known=bytes;
         if (!settings.edit().putBoolean(READY, true).commit()) throw new IOException("Cannot store backup state");
     }
-    void autoSave() throws Exception {
-        if (!accessible() || (!initialized() && exists()) || (!hasLocalData() && !initialized())) return;
-        save();
+    // Only ENOENT means absent. Never use AtomicFile.openRead on the release
+    // seed because that API can rename or delete its recovery files.
+    private static boolean present(File path)throws IOException{
+        try{
+            android.system.StructStat st=android.system.Os.lstat(path.getAbsolutePath());
+            if(!android.system.OsConstants.S_ISREG(st.st_mode))throw new IOException("Invalid preset file");
+            return true;
+        }catch(android.system.ErrnoException e){
+            if(e.errno==android.system.OsConstants.ENOENT)return false;
+            throw new IOException("Cannot inspect preset file",e);
+        }
     }
-    void restore() throws Exception {
-        if (!accessible()) throw new IOException("Storage access is required");
+    private static byte[] load(File base)throws IOException{
+        File recovery=new File(base.getPath()+".bak");
+        File source=present(recovery)?recovery:base;
+        if(!present(source)){
+            if(present(new File(base.getPath()+".new")))throw new IOException("Incomplete preset backup");
+            return null;
+        }
         byte[] bytes;
-        try (java.io.InputStream in = file.openRead(); java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+        try(java.io.InputStream in=new java.io.FileInputStream(source);
+            java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){
             byte[] buffer = new byte[4096];
             for (int n; (n = in.read(buffer)) != -1;) {
                 if (out.size() + n > MAX_BYTES) throw new IOException("Preset backup is too large");
@@ -111,6 +152,31 @@ final class PresetBackup {
             }
             bytes = out.toByteArray();
         }
+        return bytes;
+    }
+
+    void autoSave() throws Exception {
+        if(!accessible())return;
+        byte[] current=load(file.getBaseFile());
+        if(!checked || (known==null && current!=null)){
+            boolean local=hasLocalData();
+            if(current!=null){
+                restore(current,!local);
+                if(local && !initialized())throw new IOException("Local presets and backup both exist, keeping both unchanged");
+                known=current;
+            }else if(!local && seed!=null){
+                byte[] release=load(seed);
+                if(release!=null)restore(release,true);
+            }
+            checked=true;
+        }else if(!java.util.Arrays.equals(known,current)){
+            if(current!=null)throw new IOException("Preset file changed outside the launcher");
+            known=null;
+        }
+        if(known!=null || hasLocalData())save();
+    }
+
+    private void restore(byte[] bytes,boolean apply) throws Exception {
         JSONObject root = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
         if (root.getInt("schema") != 1) throw new IOException("Unsupported preset backup version");
         JSONObject custom = root.getJSONObject("custom");
@@ -125,6 +191,7 @@ final class PresetBackup {
         }
         // Parse and validate the entire backup before touching local state.
         for (GamePreset game : GamePreset.values()) {
+            if(!games.has(game.id))continue;
             JSONObject entry = games.getJSONObject(game.id);
             validateFolder(entry.getString("folder"));
             validateFolder(entry.getString("builtinFolder"));
@@ -133,9 +200,17 @@ final class PresetBackup {
             String renderer = entry.getString("renderer");
             if (!RendererMode.fromId(renderer).id.equals(renderer)) throw new IOException("Invalid renderer");
         }
+        JSONObject arguments=root.has("arguments")?root.getJSONObject("arguments"):new JSONObject();
+        for(Iterator<String> keys=arguments.keys();keys.hasNext();){
+            String key=keys.next();
+            if(!key.startsWith("args:") || !(arguments.get(key) instanceof String)
+                    || arguments.getString(key).length()>65536)throw new IOException("Invalid launch arguments");
+        }
+        if(!apply)return;
         SharedPreferences.Editor editor = settings.edit().putString("custom_presets", custom.toString())
             .putString("game_preset", selected).putString("active_custom_preset", active);
         for (GamePreset game : GamePreset.values()) {
+            if(!games.has(game.id))continue;
             JSONObject entry = games.getJSONObject(game.id);
             String path = entry.getString("folder");
             if (!path.isEmpty()) {
@@ -149,6 +224,10 @@ final class PresetBackup {
                 .putString(game.id + "_batch", entry.getString("batch"))
                 .putString(game.id + "_builtin_batch", entry.getString("builtinBatch"))
                 .putString(game.rendererKey + "_mode", entry.getString("renderer"));
+        }
+        for(Iterator<String> keys=arguments.keys();keys.hasNext();){
+            String key=keys.next();
+            editor.putString(key,arguments.getString(key));
         }
         if (!editor.putBoolean(READY, true).commit()) throw new IOException("Cannot restore preset settings");
     }

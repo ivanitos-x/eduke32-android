@@ -116,7 +116,7 @@ void loadTouchSensitivity()
 
 static int LaunchBlood(int argc, char **argv)
 {
-    if (argc != 3 || !argv[1] || !*argv[1] || !argv[2] || chdir(argv[2]) != 0)
+    if ((argc != 3 && (argc != 5 || strcmp(argv[3], "-map") != 0)) || !argv[1] || !*argv[1] || !argv[2] || chdir(argv[2]) != 0)
     {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "NBlood could not open its game data directory");
         return 1;
@@ -125,9 +125,10 @@ static int LaunchBlood(int argc, char **argv)
     char useCurrentDirectory[] = "-usecwd";
     // NBlood also accepts '/' as an option prefix. Attach the absolute path.
     std::string searchDirectory = std::string("-j=") + argv[1];
-    char *arguments[] = {program, useCurrentDirectory, searchDirectory.data(), nullptr};
+    char *arguments[] = {program, useCurrentDirectory, searchDirectory.data(),
+                         argc == 5 ? argv[3] : nullptr, argc == 5 ? argv[4] : nullptr, nullptr};
     loadTouchSensitivity();
-    return nblood_android_main(3, arguments);
+    return nblood_android_main(argc, arguments);
 }
 
 namespace {
