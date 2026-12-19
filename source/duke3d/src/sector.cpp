@@ -3379,6 +3379,28 @@ void P_CheckSectors(int playerNum)
                     fix16_to_int(pPlayer->q16horiz + pPlayer->q16horizoff), 1280,
                     [](int i) { return sprite[i].lotag || sprite[i].statnum == STAT_ACTOR ||
                                                          sprite[i].statnum == STAT_ZOMBIEACTOR; });
+#if DIAGNOSTICS
+    static unsigned tapTraceCount, useTraceCount;
+    bool const traceTap = tap.accepted && tapTraceCount < 16 && AndroidDiagnosticsEnabled();
+    auto traceTarget = [](char const *source, char const *reason, int spr, int w, int sect)
+    {
+        if (spr >= 0)
+            LOG_F(INFO, "Duke Use %s %s sprite=%d tile=%d lotag=%d hitag=%d", source, reason,
+                  spr, sprite[spr].picnum, sprite[spr].lotag, sprite[spr].hitag);
+        else if (w >= 0)
+            LOG_F(INFO, "Duke Use %s %s wall=%d tile=%d over=%d lotag=%d hitag=%d", source, reason,
+                  w, wall[w].picnum, wall[w].overpicnum, wall[w].lotag, wall[w].hitag);
+        else if (sect >= 0)
+            LOG_F(INFO, "Duke Use %s %s sector=%d floor=%d lotag=%d hitag=%d", source, reason,
+                  sect, sector[sect].floorpicnum, sector[sect].lotag, sector[sect].hitag);
+        else LOG_F(INFO, "Duke Use %s %s no target", source, reason);
+    };
+    if (traceTap)
+    {
+        ++tapTraceCount;
+        traceTarget("tap", tapped ? "ray" : "ray rejected", tap.hit.sprite, tap.hit.wall, tap.hit.sect);
+    }
+#endif
     int const currentTapSector = sprite[pPlayer->i].sectnum;
     bool const directWall = tapped && tap.hit.wall >= 0 &&
         (wall[tap.hit.wall].lotag || (wall[tap.hit.wall].nextsector >= 0 &&
@@ -3411,12 +3433,40 @@ void P_CheckSectors(int playerNum)
         }
     }
     bool const tapNearTag = tapNearSector >= 0 || tapNearWall >= 0 || tapNearSprite >= 0;
+    if (tapped && !directWall && !sectorTap && !tapNearTag)
+    {
+        int16_t candidates[MAXSPRITES];
+        int count = 0;
+        auto const candidate = [](int i) { return sprite[i].lotag && !our_neartag_blacklist(i); };
+        uint8_t visited[(MAXSECTORS + 7) / 8] = {};
+        auto collect = [&](int sect)
+        {
+            if (sect < 0 || bitmap_test(visited, sect)) return;
+            bitmap_set(visited, sect);
+            for (int i = headspritesect[sect]; i >= 0; i = nextspritesect[i])
+                if (candidate(i)) candidates[count++] = i;
+        };
+        int const hitSector = tap.hit.sect;
+        collect(hitSector);
+        auto const &hitArea = sector[hitSector];
+        for (int w = hitArea.wallptr; w < hitArea.wallptr + hitArea.wallnum; ++w)
+            if (!(wall[w].cstat & (1 | 32 | 64))) collect(wall[w].nextsector);
+        tap.tryNearbySprite(pPlayer->i, pPlayer->pos, fix16_to_int(pPlayer->q16ang) + pPlayer->look_ang,
+                            fix16_to_int(pPlayer->q16horiz + pPlayer->q16horizoff), 1280,
+                            candidates,count,candidate);
+    }
     if (tapped || sectorTap)
     {
         int const i = sectorTap ? -1 : tap.hit.sprite;
         if (i >= 0)
         {
-            if (our_neartag_blacklist(i)) return;
+            if (our_neartag_blacklist(i))
+            {
+#if DIAGNOSTICS
+                if (traceTap) traceTarget("tap", "blacklisted", i, -1, -1);
+#endif
+                return;
+            }
             if (!sprite[i].lotag && (sprite[i].statnum == STAT_ZOMBIEACTOR || sprite[i].statnum == STAT_ACTOR))
             {
                 if (!A_CheckEnemySprite(&sprite[i])
@@ -3436,12 +3486,26 @@ void P_CheckSectors(int playerNum)
                     tappedAt = uint32_t(totalclock);
                     if (sprite[i].statnum == STAT_ZOMBIEACTOR) changespritestat(i, STAT_ACTOR);
                 }
+#if DIAGNOSTICS
+                if (traceTap) traceTarget("tap", "untagged actor or pickup", i, -1, -1);
+#endif
                 return;
             }
-            if (!sprite[i].lotag) return;
+            if (!sprite[i].lotag)
+            {
+#if DIAGNOSTICS
+                if (traceTap) traceTarget("tap", "untagged sprite", i, -1, -1);
+#endif
+                return;
+            }
         }
         else if (!sectorTap && !directWall && !tapNearTag)
+        {
+#if DIAGNOSTICS
+            if (traceTap) traceTarget("tap", "no usable anchor", -1, tap.hit.wall, tap.hit.sect);
+#endif
             return;
+        }
         g_player[playerNum].input.bits |= BIT(SK_OPEN);
     }
 #endif
@@ -3506,7 +3570,17 @@ void P_CheckSectors(int playerNum)
 
         if (foundWall >= 0 && (wall[foundWall].cstat&16))
             if (wall[foundWall].lotag)
+            {
+#if defined(__ANDROID__) && DIAGNOSTICS
+                if (traceTap) traceTarget("tap", "masked wall rejected", -1, foundWall, -1);
+                else if (!tapped && !sectorTap && useTraceCount < 16 && AndroidDiagnosticsEnabled())
+                {
+                    ++useTraceCount;
+                    traceTarget("button", "masked wall rejected", -1, foundWall, -1);
+                }
+#endif
                 return;
+            }
 
         int const intang = fix16_to_int(pPlayer->oq16ang);
 
@@ -3592,6 +3666,14 @@ void P_CheckSectors(int playerNum)
             }
         }
 
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (traceTap) traceTarget("tap", "Use target", nearSprite, nearWall, nearSector);
+        else if (!tapped && !sectorTap && useTraceCount < 16 && AndroidDiagnosticsEnabled())
+        {
+            ++useTraceCount;
+            traceTarget("button", "Use target", nearSprite, nearWall, nearSector);
+        }
+#endif
         if (nearSprite >= 0)
         {
             if (P_ActivateSwitch(playerNum, nearSprite, 1))

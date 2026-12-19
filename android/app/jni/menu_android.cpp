@@ -121,7 +121,7 @@ Java_com_codex_eduke32_GameActivity_nativeLiveRenderer(JNIEnv *, jclass, jint mo
 namespace {
 constexpr int diagnosticBit = 1, mp3Bit = 2, interactiveBit = 4, showUseBit = 8, bloodBit = 16;
 std::mutex tapLock;
-struct WorldTap { float x, y; Uint32 ticks; bool pending; };
+struct WorldTap { float x, y, capX, capY; Uint32 ticks; bool pending; };
 WorldTap tap{};
 std::atomic<int> runtimeFlags{mp3Bit};
 
@@ -153,13 +153,19 @@ void AndroidSetShowUse(bool enabled) { setOption(showUseBit, enabled); }
 void AndroidSetBloodLights(bool enabled) { setOption(bloodBit, enabled); }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_codex_eduke32_GameActivity_nativeWorldTap(JNIEnv *, jclass, jfloat x, jfloat y)
+Java_com_codex_eduke32_GameActivity_nativeWorldTap(JNIEnv *, jclass, jfloat x, jfloat y, jfloat capX, jfloat capY)
 {
     std::lock_guard<std::mutex> guard(tapLock);
-    tap = {x, y, SDL_GetTicks(), AndroidInteractiveEnabled() && x >= 0 && x < 1 && y >= 0 && y < 1};
+    tap = {x, y, capX, capY, SDL_GetTicks(), AndroidInteractiveEnabled() && x >= 0 && x < 1 && y >= 0 && y < 1};
 }
 
 bool AndroidTakeWorldTap(float *x, float *y)
+{
+    float capX,capY;
+    return AndroidTakeWorldTap(x,y,&capX,&capY);
+}
+
+bool AndroidTakeWorldTap(float *x, float *y, float *capX, float *capY)
 {
     std::lock_guard<std::mutex> guard(tapLock);
     if (!tap.pending) return false;
@@ -167,6 +173,8 @@ bool AndroidTakeWorldTap(float *x, float *y)
     if (!AndroidInteractiveEnabled() || SDL_GetTicks() - tap.ticks > 200) return false;
     *x = tap.x;
     *y = tap.y;
+    *capX = tap.capX;
+    *capY = tap.capY;
 #if DIAGNOSTICS
     if (AndroidDiagnosticsEnabled()) SDL_Log("Interactive world tap accepted x=%.3f y=%.3f", *x, *y);
 #endif

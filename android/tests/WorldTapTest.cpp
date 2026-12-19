@@ -6,7 +6,7 @@
 struct vec3_t { int x,y,z; };
 struct hitdata_t { int x,y,z,sect,wall,sprite; };
 struct Sprite { int x,y,sectnum,statnum,cstat,xrepeat,yrepeat; };
-constexpr int MAXSPRITES=4, MAXSTATUS=16, CLIPMASK1=0x01000040;
+constexpr int MAXSPRITES=8, MAXSTATUS=16, CLIPMASK1=0x01000040;
 Sprite sprite[MAXSPRITES] = {{0,0,0,0,256,1,1}, {100,0,0,0,0,1,1},
                            {40,0,0,0,32768,1,1}, {800,0,0,0,0,1,1}};
 int sintable[2048], xdim=640, ydim=400, viewingrange=65536, yxaspect=65536;
@@ -21,16 +21,44 @@ int renderer=0, androidViewSprite=-1, r_yshearing=0;
 float androidRayPitch=0, androidRayRoll=0, androidRayWidth=1.5f, androidRayHeight=.75f;
 int videoGetRenderMode(){return renderer;}
 #endif
-bool scene=false, occluded=false;
-bool AndroidTakeWorldTap(float *x,float *y) { *x=u; *y=v; return true; }
+bool scene=false, occluded=false, toleranceScene=false, adjacentSwitch=false;
+int toleranceLeft=1, toleranceRight=32768;
+bool panel=false;
+int panelOffset=0;
+bool AndroidTakeWorldTap(float *x,float *y,float *capX,float *capY)
+{ *x=u; *y=v; *capX=12.f/xdim; *capY=12.f/ydim; return true; }
 bool cansee(int,int,int,int,int,int,int,int) { return visible; }
 hitdata_t nextHit{100,0,0,0,-1,1};
 vec3_t ray;
 void hitscan(vec3_t*,int,int x,int y,int z,hitdata_t *out,int mask)
 {
     assert(mask == (CLIPMASK1|1));
-    assert(!sprite[0].cstat && sprite[1].cstat==256 && sprite[2].cstat==32768 && !sprite[3].cstat);
+    if (panel)
+    {
+        *out={100,0,0,0,1,-1};
+        if (occluded) return;
+        // Four one-sided wall sprites. The finger is in the seam between
+        // the middle pair. A one-pixel offset favors one side.
+        float const px=y*320.f/x+panelOffset;
+        for (int i=4;i<8;++i)
+        {
+            assert(sprite[i].cstat==0x150);
+            if (std::abs(px-(i-5.5f)*24.f)<=9.5f)
+                *out={100,0,0,0,-1,i};
+        }
+        return;
+    }
+    assert(!sprite[0].cstat && sprite[1].cstat==256 && sprite[2].cstat==32768);
     ray = {x,y,z};
+    if (toleranceScene)
+    {
+        if (occluded) *out={50,0,0,0,1,-1};
+        else if (y>=toleranceLeft && y<=toleranceRight) *out={100,0,0,0,-1,1};
+        else if (y<0 && adjacentSwitch) *out={100,0,0,0,-1,3};
+        else *out={80,0,0,0,-1,-1};
+        return;
+    }
+    assert(!sprite[3].cstat);
     if (scene)
     {
         // A tagged sprite at (100,75), with a solid wall optionally in front.
@@ -80,6 +108,51 @@ int main()
     tap.hit.sprite=1;
     assert(!AndroidTappedBloodCurrentSector(tap,0));
     assert(kAndroidBloodUseReach==1280);
+    toleranceScene=true;
+    u=v=.5f;
+    sprite[3].x=110;
+    int16_t const nearby[]={1,3};
+    auto tagged=[](int i){return i==1 || i==3;};
+    auto center=[&] { assert(tap.take(0,vec3_t{},0,100,512,tagged) && tap.hit.sprite<0); };
+    auto tolerant=[&] { return tap.tryNearbySprite(0,vec3_t{},0,100,512,nearby,2,tagged); };
+    center();
+    assert(tolerant() && tap.hit.sprite==1);
+    center();
+    occluded=true;
+    assert(!tolerant() && tap.hit.sprite<0);
+    occluded=false;
+    adjacentSwitch=true;
+    center();
+    assert(!tolerant() && tap.hit.sprite<0);
+    adjacentSwitch=false;
+    toleranceLeft=620; // Beyond 12 view pixels at the fixture density.
+    center();
+    assert(!tolerant());
+    toleranceLeft=140;
+    toleranceRight=160; // Within the cap but too narrow to double this far.
+    center();
+    assert(!tolerant());
+    toleranceScene=false;
+    panel=true;
+    int16_t const switches[]={4,5,6,7};
+    for (int i : switches) sprite[i]={100,0,0,0,0x50,1,1};
+    auto isSwitch=[](int i){return i>=4;};
+    auto panelTap=[&](int offset){
+        panelOffset=offset;
+        assert(tap.take(0,vec3_t{},0,100,512,isSwitch));
+        tap.tryNearbySprite(0,vec3_t{},0,100,512,switches,4,isSwitch);
+        for (int i : switches) assert(sprite[i].cstat==0x50);
+        return tap.hit.sprite;
+    };
+    assert(panelTap(0)==-1);
+    assert(panelTap(1)==6 && panelTap(-1)==5);
+    for (int i : switches) assert(panelTap((i-5)*24-12)==i);
+    occluded=true;
+    assert(panelTap(1)==-1);
+    occluded=false;
+    panel=false;
+    for (int i : switches) sprite[i]={};
+    sprite[3].x=800;
 #ifdef __ANDROID__
     renderer=REND_POLYMER;
     scene=true;

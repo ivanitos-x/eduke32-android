@@ -9,6 +9,8 @@ struct AndroidWorldTap
     int distance = 0;
     int rayX = 0, rayY = 0;
     bool accepted = false;
+    float screenX = 0, screenY = 0;
+    float capX = 0, capY = 0;
 
     // Let the owning game activate only the sector under the player.
     // Direct wall/switch/pickup targets win; no input or sprite tap is not a sector tap.
@@ -27,7 +29,68 @@ struct AndroidWorldTap
 #endif
         accepted = false;
         float x, y;
-        if (!AndroidTakeWorldTap(&x, &y)) return false;
+        if (!AndroidTakeWorldTap(&x, &y, &capX, &capY)) return false;
+        screenX = x;
+        screenY = y;
+        return scan(self, eye, angle, horizon, reach, x, y, candidate);
+    }
+
+    template<class Candidate>
+    bool tryNearbySprite(int self, vec3_t eye, int angle, int horizon, int reach,
+                         int16_t const *candidates, int candidateCount, Candidate candidate)
+    {
+        if (!accepted || hit.sprite >= 0 || !candidateCount || !(capX > 0 && capY > 0)) return false;
+        static constexpr int offsets[][2] = {{-1,0},{1,0},{0,-1},{0,1},{-1,-1},{-1,1},{1,-1},{1,1}};
+        static constexpr float fractions[] = {.25f,.5f,1.f};
+        AndroidWorldTap selected;
+        float bestDistanceSquared = 3.f;
+        bool tied = false;
+        for (float const fraction : fractions)
+        {
+            if (fraction * fraction > bestDistanceSquared) break;
+            for (auto const &offset : offsets)
+            {
+                // Fractions are measured in display space, independent of render resolution.
+                float const distanceSquared = fraction * fraction * (offset[0]*offset[0] + offset[1]*offset[1]);
+                if (distanceSquared > bestDistanceSquared) continue;
+                AndroidWorldTap sample;
+                float const dx = fraction*offset[0]*capX;
+                float const dy = fraction*offset[1]*capY;
+                if (!sample.scan(self, eye, angle, horizon, reach,
+                                 screenX + dx, screenY + dy,
+                                 candidate,candidates,candidateCount) ||
+                    sample.hit.sprite < 0 || !candidate(sample.hit.sprite)) continue;
+                int index=0;
+                while(index<candidateCount && candidates[index]!=sample.hit.sprite) ++index;
+                if(index==candidateCount) continue;
+                // Require a visible chord at least twice this offset. This can
+                // conservatively reject tiny or partially obscured switches.
+                AndroidWorldTap inner;
+                if (!inner.scan(self, eye, angle, horizon, reach, screenX + 3*dx, screenY + 3*dy,
+                                candidate,candidates,candidateCount) || inner.hit.sprite != sample.hit.sprite) continue;
+                if (distanceSquared < bestDistanceSquared)
+                {
+                    selected = sample;
+                    bestDistanceSquared = distanceSquared;
+                    tied = false;
+                }
+                else if (selected.hit.sprite != sample.hit.sprite)
+                    tied = true;
+            }
+        }
+        if (tied || bestDistanceSquared > 2.f) return false;
+        hit = selected.hit;
+        distance = selected.distance;
+        rayX = selected.rayX;
+        rayY = selected.rayY;
+        return true;
+    }
+
+private:
+    template<class Candidate>
+    bool scan(int self, vec3_t eye, int angle, int horizon, int reach, float x, float y, Candidate candidate,
+              int16_t const *candidates = nullptr, int candidateCount = MAXSPRITES)
+    {
         int const sect = sprite[self].sectnum;
         int const width = windowxy2.x - windowxy1.x + 1;
         int const height = windowxy2.y - windowxy1.y + 1;
@@ -78,8 +141,9 @@ struct AndroidWorldTap
 
         int16_t changed[MAXSPRITES];
         int count = 0;
-        for (int i = 0; i < MAXSPRITES; ++i)
+        for (int index = 0; index < candidateCount; ++index)
         {
+            int const i = candidates ? candidates[index] : index;
             auto &s = sprite[i];
             if (s.statnum >= MAXSTATUS || s.sectnum < 0 || (s.cstat & 0x8100) ||
                 i == self || !s.xrepeat || !s.yrepeat ||

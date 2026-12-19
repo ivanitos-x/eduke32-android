@@ -986,6 +986,14 @@ int32_t         polymersearching;
 int32_t         culledface;
 
 // EXTERNAL FUNCTIONS
+#if defined(__ANDROID__) && DIAGNOSTICS
+static struct
+{
+    unsigned generation, candidates, sectors;
+    bool pass, sampler, counting;
+} mirrorProbe;
+#endif
+
 int32_t             polymer_init(void)
 {
     int32_t         i, j, t = AndroidProbeEnabled() ? timerGetTicks() : 0;
@@ -1028,6 +1036,9 @@ int32_t             polymer_init(void)
     buildgl_resetStateAccounting();
     // clean up existing stuff since it will be initialized again if we're re-entering here
     polymer_uninit();
+#if defined(__ANDROID__) && DIAGNOSTICS
+    mirrorProbe = {mirrorProbe.generation + 1, 0, 0, false, false, false};
+#endif
 
     Bmemset(&prsectors[0], 0, sizeof(prsectors));
     Bmemset(&prwalls[0], 0, sizeof(prwalls));
@@ -2399,6 +2410,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     int32_t         gx, gy, gz, px, py, pz;
     float           coeff;
 
+    auto *const parentModelview = curmodelviewmatrix;
     curmodelviewmatrix = localmodelviewmatrix;
     glGetFloatv(GL_MODELVIEW_MATRIX, localmodelviewmatrix);
     glGetFloatv(GL_PROJECTION_MATRIX, localprojectionmatrix);
@@ -2477,6 +2489,9 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         uint64_t const sectorUpdated = measureView ? timerGetNanoTicks() : 0;
         if (measureView) sectorUpdateTicks += sectorUpdated - sectorStart;
 #endif
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (depth && mirrorProbe.counting) ++mirrorProbe.sectors;
+#endif
         polymer_drawsector(sectorqueue[front], FALSE);
 #if defined(__ANDROID__) && DIAGNOSTICS
         if (measureView) sectorDrawTicks += timerGetNanoTicks() - sectorUpdated;
@@ -2498,6 +2513,26 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         i = sec->wallnum-1;
         while (i >= 0)
         {
+#if defined(__ANDROID__) && DIAGNOSTICS
+            if (!depth && !mirrorProbe.pass && AndroidProbeEnabled())
+            {
+                int const w = sec->wallptr + i;
+                if (wall[w].overpicnum == 560 && (wall[w].cstat & 32))
+                {
+                    bool const facing = wallFacesView(w);
+                    bool const inFrustum = wall[w].nextsector >= 0 &&
+                        polymer_planeinfrustum(prwalls[w]->mask, frustum);
+                    unsigned const state = (wall[w].nextsector >= 0) | (unsigned(facing) << 1) |
+                        (unsigned(inFrustum) << 2) | (unsigned(bool(overridematerial & (1 << PR_BIT_MIRROR_MAP))) << 3);
+                    if (!(mirrorProbe.candidates & (1u << state)))
+                    {
+                        mirrorProbe.candidates |= 1u << state;
+                        LOG_F(INFO, "Polymer mirror init=%u candidate wall=%d neighbor=%d facing=%d frustum=%d material=%d",
+                              mirrorProbe.generation, w, wall[w].nextsector, int(facing), int(inFrustum), int(state >> 3));
+                    }
+                }
+            }
+#endif
             if ((wall[sec->wallptr + i].nextsector >= 0) &&
                 (wallFacesView(sec->wallptr + i)) &&
                 (polymer_planeinfrustum(prwalls[sec->wallptr + i]->mask, frustum)))
@@ -2732,15 +2767,48 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         uint64_t const profilePortalViewBegin = measureView ? timerGetNanoTicks() : 0;
 #endif
         GLint parentFramebuffer = 0;
+        auto *const parentSkyModelview = curskymodelviewmatrix;
+        auto const parentViewAngle = viewangle;
+        auto const parentGlobalAngle = qglobalang;
         glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &parentFramebuffer);
 #ifdef __ANDROID__
         glFlush();
 #endif
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, prrts[0].fbo);
+#if defined(__ANDROID__) && DIAGNOSTICS
+        bool const reportMirrorPass = AndroidProbeEnabled() && !mirrorProbe.pass;
+        bool sampleMirror = false;
+        GLubyte mirrorBefore[5][4] = {};
+        int mirrorSampleX[5] = {}, mirrorSampleY[5] = {};
+        if (reportMirrorPass)
+        {
+            mirrorProbe.pass = true;
+            mirrorProbe.counting = true;
+            mirrorProbe.sectors = 0;
+            auto const status = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
+            sampleMirror = status == GL_FRAMEBUFFER_COMPLETE_EXT && prrts[0].xdim > 0 && prrts[0].ydim > 0;
+            LOG_F(INFO, "Polymer reflection init=%u wall=%d sector=%d fboStatus=0x%x target=%dx%d view=%dx%d",
+                  mirrorProbe.generation, mirrorlist[i].wallnum, mirrorlist[i].sectnum, unsigned(status),
+                  prrts[0].xdim, prrts[0].ydim, xdim, ydim);
+        }
+#endif
         glPushAttrib(GL_VIEWPORT_BIT);
         glViewport(windowxy1.x, ydim-(windowxy2.y+1),windowxy2.x-windowxy1.x+1, windowxy2.y-windowxy1.y+1);
 
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (sampleMirror)
+        {
+            static constexpr int columns[] = {2,1,3,1,3}, rows[] = {2,1,1,3,3};
+            int const width = windowxy2.x - windowxy1.x + 1, height = windowxy2.y - windowxy1.y + 1;
+            for (int sample = 0; sample < 5; ++sample)
+            {
+                mirrorSampleX[sample] = clamp(windowxy1.x + width*columns[sample]/4, 0, prrts[0].xdim-1);
+                mirrorSampleY[sample] = clamp(ydim-windowxy2.y-1 + height*rows[sample]/4, 0, prrts[0].ydim-1);
+                glReadPixels(mirrorSampleX[sample], mirrorSampleY[sample], 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, mirrorBefore[sample]);
+            }
+        }
+#endif
 
         Bmemcpy(localskymodelviewmatrix, curskymodelviewmatrix, sizeof(GLfloat) * 16);
         curskymodelviewmatrix = localskymodelviewmatrix;
@@ -2795,9 +2863,31 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         if (measureView) profilePortalDraw += timerGetNanoTicks() - profilePortalViewBegin;
 #endif
         depth--;
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (reportMirrorPass)
+        {
+            mirrorProbe.counting = false;
+            LOG_F(INFO, "Polymer reflection init=%u submitted sectors=%u", mirrorProbe.generation, mirrorProbe.sectors);
+        }
+        if (sampleMirror)
+        {
+            int changed = 0, nonblack = 0;
+            for (int sample = 0; sample < 5; ++sample)
+            {
+                GLubyte pixel[4] = {};
+                glReadPixels(mirrorSampleX[sample], mirrorSampleY[sample], 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+                changed += Bmemcmp(pixel, mirrorBefore[sample], 3) != 0;
+                nonblack += (pixel[0] | pixel[1] | pixel[2]) != 0;
+            }
+            LOG_F(INFO, "Polymer reflection init=%u FBO samples changed=%d/5 nonblack=%d/5", mirrorProbe.generation, changed, nonblack);
+        }
+#endif
 
         cursectormasks = localsectormasks;
         cursectormaskcount = localsectormaskcount;
+        curskymodelviewmatrix = parentSkyModelview;
+        viewangle = parentViewAngle;
+        set_globalang(parentGlobalAngle);
 
         set_globalpos(gx, gy, gz);
 
@@ -2812,6 +2902,27 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 #endif
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, parentFramebuffer);
 
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (reportMirrorPass)
+        {
+            GLint viewport[4], framebuffer, depthFunction;
+            GLboolean colorMask[4], depthMask;
+            GLfloat modelview[16];
+            glGetIntegerv(GL_VIEWPORT, viewport);
+            glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &framebuffer);
+            glGetIntegerv(GL_DEPTH_FUNC, &depthFunction);
+            glGetBooleanv(GL_COLOR_WRITEMASK, colorMask);
+            glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+            glGetFloatv(GL_MODELVIEW_MATRIX, modelview);
+            float matrixDelta = 0.f;
+            for (int element = 0; element < 16; ++element)
+                matrixDelta = max(matrixDelta, fabsf(modelview[element] - curmodelviewmatrix[element]));
+            LOG_F(INFO, "Polymer mirror init=%u compose fbo=%d/%d viewport=%d,%d %dx%d modelDelta=%.6f rgba=%d%d%d%d depthWrite=%d depthTest=%d func=0x%x",
+                  mirrorProbe.generation, framebuffer, parentFramebuffer, viewport[0], viewport[1], viewport[2], viewport[3],
+                  matrixDelta, colorMask[0], colorMask[1], colorMask[2], colorMask[3], depthMask,
+                  int(glIsEnabled(GL_DEPTH_TEST)), unsigned(depthFunction));
+        }
+#endif
         mirrorlist[i].plane->material.mirrormap = prrts[0].color;
         polymer_drawplane(mirrorlist[i].plane);
         mirrorlist[i].plane->material.mirrormap = 0;
@@ -2885,6 +2996,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         renderDrawMasks();
         buildgl_setEnabled(GL_CULL_FACE);
     }
+    curmodelviewmatrix = parentModelview;
 }
 
 static void         polymer_emptybuckets(void)
@@ -6519,6 +6631,28 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
 #ifdef __ANDROID__
         GLfloat const mirrorScale[2]={1.f/prrts[0].xdim,1.f/prrts[0].ydim};
         PR_SET_VEC2(prprogram.uniform_mirrorScale, androidMirrorScale, 256, mirrorScale);
+#if DIAGNOSTICS
+        if (!mirrorProbe.sampler && AndroidProbeEnabled())
+        {
+            mirrorProbe.sampler = true;
+            GLint actualProgram, active, boundTexture, sampler = -1;
+            GLfloat actualScale[2] = {};
+            glGetIntegerv(GL_CURRENT_PROGRAM, &actualProgram);
+            glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+            GLenum const textureUnit = GL_TEXTURE0 + texunit;
+            if (unsigned(active) != textureUnit) glActiveTexture(textureUnit);
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &boundTexture);
+            if (unsigned(active) != textureUnit) glActiveTexture(active);
+            if (prprogram.uniform_mirrorMap >= 0)
+                glGetUniformiv(prprogram.handle, prprogram.uniform_mirrorMap, &sampler);
+            if (prprogram.uniform_mirrorScale >= 0)
+                glGetUniformfv(prprogram.handle, prprogram.uniform_mirrorScale, actualScale);
+            LOG_F(INFO, "Polymer mirror init=%u shader=%d/%u active=%d/%d texture=%d/%u unit=%d/%d scale=%.7f,%.7f samplerInit=%d",
+                  mirrorProbe.generation, actualProgram, unsigned(prprogram.handle), active-GL_TEXTURE0,
+                  int(gl.currentActiveTexture)-GL_TEXTURE0, boundTexture, unsigned(material->mirrormap),
+                  sampler, texunit, actualScale[0], actualScale[1], int(initializeSamplers));
+        }
+#endif
 #endif
 
         texunit++;
