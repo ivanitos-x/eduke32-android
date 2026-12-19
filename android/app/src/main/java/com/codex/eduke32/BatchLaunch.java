@@ -81,6 +81,9 @@ final class BatchLaunch {
         return read(source,root,game,true);
     }
     static BatchLaunch read(String source,File root,GamePreset game,boolean mp3)throws IOException{
+        return parse(source,root,game,mp3,false);
+    }
+    static BatchLaunch parse(String source,File root,GamePreset game,boolean mp3,boolean editing)throws IOException{
         BatchLaunch result=new BatchLaunch();
         boolean found=false;
         if(source.length()>65536)throw new IOException("Script too large");
@@ -119,6 +122,7 @@ final class BatchLaunch {
             result.catalogs.put(flag,catalog);
             if(!mp3 && flag.equals("-music"))
                 catalog.names.values().removeIf(n->n.toLowerCase(Locale.ROOT).endsWith(".mp3"));
+            if(!editing && flag.equals("-d") && value.isEmpty())throw new IOException("-d needs a demo path");
             if(value.isEmpty()){result.warnings.add(flag+" needs a file");continue;}
             String lower=value.toLowerCase(Locale.ROOT);
             if(flag.equals("-music") && lower.endsWith(".mp3") && (!mp3 || game==GamePreset.NBLOOD)){
@@ -126,6 +130,8 @@ final class BatchLaunch {
                 continue;
             }
             String resolved=catalog.resolve(root,value);
+            if(!editing && resolved==null && flag.equals("-d"))
+                throw new IOException("Demo unavailable or incompatible: "+value);
             if(resolved==null){result.warnings.add("Unavailable or incompatible "+flag+" file: "+value);continue;}
             if(definition(flag)){
                 result.args.add(flag+resolved);
@@ -138,10 +144,10 @@ final class BatchLaunch {
             }else result.args.add("-d"+resolved);
         }
         Routing route=new Routing(result.args.toArray(new String[0]));
-        if(route.track!=null && route.track.toLowerCase(Locale.ROOT).endsWith(".mp3") && route.bank!=null){
+        if(route.track!=null && !route.track.toLowerCase(Locale.ROOT).endsWith(".mid") && route.bank!=null){
             int bank=result.args.indexOf("-midibank");
             result.args.subList(bank,bank+2).clear();
-            result.warnings.add("MIDI bank does not apply to MP3");
+            result.warnings.add("MIDI bank only applies to MIDI tracks");
         }
         if(result.maps!=null){
             result.maps=MapCatalog.load(root,game,result.mounts);
@@ -176,9 +182,9 @@ final class BatchLaunch {
             String key=option(raw);
             if(!key.isEmpty() && !repeatable(key) && !seen.add(key))throw new IOException("Duplicate "+key);
             if(flag.equals("-debug")){ debug=true; continue; }
+            if(flag.equals("-forcegl")){warnings.add("-forcegl is a Windows driver override and is ignored on Android");continue;}
             if(!audio(flag) && !flag.equals("-d") && !flag.equals("-map") && game!=GamePreset.DUKE3D && game!=GamePreset.BLOODCM)
                 throw new IOException("Unsupported for "+game.title+": "+raw);
-            if(flag.equals("-forcegl")){args.add(flag);continue;}
             String value="";
             if(!Arrays.asList(FLAGS).contains(flag)){
                 if(!flag.matches("-[jghx].+"))throw new IOException("Unknown option: "+raw);
@@ -207,8 +213,8 @@ final class BatchLaunch {
                     if(flag.equals("-d") && !MapCatalog.demoType(game,lower))
                         throw new IOException("Incompatible demo format for "+game.title);
                     if(flag.equals("-midibank") && !lower.endsWith(".sf2"))throw new IOException("Expected a SoundFont .sf2");
-                    if(flag.equals("-music") && !lower.endsWith(".mid") && !lower.endsWith(".mp3"))
-                        throw new IOException("Expected a MIDI or MP3 track");
+                    if(flag.equals("-music") && !lower.endsWith(".mid") && !lower.endsWith(".mp3") && !lower.endsWith(".ogg"))
+                        throw new IOException("Expected a MIDI, Ogg Vorbis or MP3 track");
                     if(game==GamePreset.EXHUMED && lower.endsWith(".mid"))throw new IOException("Exhumed supports MP3 tracks only");
                 }
                 requested.put(flag,value);

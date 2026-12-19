@@ -3385,6 +3385,32 @@ void P_CheckSectors(int playerNum)
          isanearoperator(sector[wall[tap.hit.wall].nextsector].lotag)));
     bool const sectorTap = tap.useCurrentSector(directWall,
         currentTapSector >= 0 && isanunderoperator(sector[currentTapSector].lotag));
+    int16_t tapNearSector = -1, tapNearWall = -1, tapNearSprite = -1;
+    int32_t tapNearDist = 0;
+    if (tapped && !sectorTap && !directWall && tap.hit.sprite < 0)
+    {
+        int const bearing = getangle(tap.rayX, tap.rayY);
+        for (int const zOffset : { 0, ZOFFSET3, ZOFFSET2 })
+        {
+            vec3_t origin = pPlayer->pos;
+            origin.z += zOffset;
+            // NearTag can traverse a portal without checking its vertical
+            // opening or blocking flags. Limit the probe to its first blocker.
+            int const dx = sintable[(bearing + 512) & 2047], dy = sintable[bearing & 2047];
+            hitdata_t blocker;
+            hitscan(&origin, currentTapSector, dx, dy, 0, &blocker, CLIPMASK1 | 1);
+            int64_t const distance = ((int64_t(blocker.x) - origin.x) * dx +
+                                      (int64_t(blocker.y) - origin.y) * dy) >> 14;
+            int const reach = blocker.sect < 0 ? 1280 : int(clamp<int64_t>(distance + 1, 0, 1280));
+            if (!reach) continue;
+            neartag(origin.x, origin.y, origin.z, currentTapSector, bearing,
+                    &tapNearSector, &tapNearWall, &tapNearSprite, &tapNearDist, reach, 1, our_neartag_blacklist);
+            if (tapNearDist >= 0 && tapNearDist < 1280 &&
+                (tapNearSprite >= 0 || tapNearWall >= 0 || tapNearSector >= 0)) break;
+            tapNearSector = tapNearWall = tapNearSprite = -1;
+        }
+    }
+    bool const tapNearTag = tapNearSector >= 0 || tapNearWall >= 0 || tapNearSprite >= 0;
     if (tapped || sectorTap)
     {
         int const i = sectorTap ? -1 : tap.hit.sprite;
@@ -3414,7 +3440,7 @@ void P_CheckSectors(int playerNum)
             }
             if (!sprite[i].lotag) return;
         }
-        else if (!sectorTap && !directWall)
+        else if (!sectorTap && !directWall && !tapNearTag)
             return;
         g_player[playerNum].input.bits |= BIT(SK_OPEN);
     }
@@ -3485,7 +3511,14 @@ void P_CheckSectors(int playerNum)
         int const intang = fix16_to_int(pPlayer->oq16ang);
 
 #ifdef __ANDROID__
-        if (tapped || sectorTap)
+        if (tapNearTag)
+        {
+            nearSprite = tapNearSprite;
+            nearWall = tapNearWall;
+            nearSector = tapNearSector;
+            nearDist = tapNearDist;
+        }
+        else if (tapped || sectorTap)
         {
             nearSprite = sectorTap ? -1 : tap.hit.sprite;
             nearWall = sectorTap ? -1 : tap.hit.wall;

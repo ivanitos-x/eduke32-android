@@ -1,0 +1,29 @@
+--- a/source/rr/src/sounds.cpp
++++ b/source/rr/src/sounds.cpp
+@@ -310,4 +310,12 @@
+         return S_PlayMusicFile(path, loop, file) == 0;
+     });
++}
++#endif
++
++#ifdef __ANDROID__
++void S_PlayRequestedDemoMusic()
++{
++    // A null fallback name limits this to an explicit session track.
++    S_TryMP3(nullptr, 1);
+ }
+ #endif
+--- a/source/rr/src/demo.cpp
++++ b/source/rr/src/demo.cpp
+@@ -682,4 +682,11 @@
+ #if KRANDDEBUG
+         krd_enable(2);
++#endif
++#ifdef __ANDROID__
++        if (explicitDemo && g_demo_profile == 0)
++        {
++            extern void S_PlayRequestedDemoMusic();
++            S_PlayRequestedDemoMusic();
++        }
+ #endif
+         if (g_demo_profile < 0)

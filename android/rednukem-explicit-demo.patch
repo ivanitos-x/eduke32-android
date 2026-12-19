@@ -1,0 +1,68 @@
+--- a/source/rr/src/demo.cpp
++++ b/source/rr/src/demo.cpp
+@@ -127,6 +127,7 @@
+     g_demo_recFilePtr = kopen4loadfrommod(demofnptr, g_loadFromGroupOnly);
+     if (g_demo_recFilePtr == -1)
+     {
++        if (demofnptr == g_firstDemoFile) return 0;
+         // Check for legacy demo
+         Bsprintf(demofn, LDEMOFN_FMT, g_whichDemo);
+         demofnptr = demofn;
+@@ -632,6 +633,7 @@
+         krd_print("krandplay.log");
+ #endif
+ 
++    bool const explicitDemo = g_firstDemoFile[0] && g_whichDemo == 1;
+     in_menu = g_player[myconnectindex].ps->gm&MODE_MENU;
+ 
+     pub = NUMPAGES;
+@@ -641,6 +643,15 @@
+ 
+     if (!g_netServer && ud.multimode < 2)
+         foundemo = G_OpenDemoRead(g_whichDemo);
++
++    if (explicitDemo)
++    {
++        if (!foundemo)
++            G_GameExit("Cannot play requested demo.");
++        g_demo_exitAfter = 1;
++        in_menu = 0;
++        g_player[myconnectindex].ps->gm &= ~MODE_MENU;
++    }
+ 
+     if (foundemo == 0)
+     {
+@@ -688,7 +699,7 @@
+         }
+     }
+ 
+-    if (foundemo == 0 || in_menu || I_CheckAllInput() || numplayers > 1)
++    if (!explicitDemo && (foundemo == 0 || in_menu || I_CheckAllInput() || numplayers > 1))
+     {
+         FX_StopAllSounds();
+         S_ClearSoundLocks();
+@@ -1142,6 +1153,8 @@
+ 
+     Demo_FinishProfile();
+ 
++    if (explicitDemo) G_GameExit(" ");
++
+     // if we're in the menu, try next demo immediately
+     if (g_player[myconnectindex].ps->gm&MODE_MENU)
+         goto RECHECK;
+--- a/source/rr/src/game.cpp
++++ b/source/rr/src/game.cpp
+@@ -8660,7 +8660,12 @@
+             Net_WaitForEverybody();
+         }
+         else// if (g_networkMode != NET_DEDICATED_SERVER)
+-            G_DisplayLogo();
++        {
++            if (g_firstDemoFile[0])
++                Demo_PlayFirst(0, 1);
++            else
++                G_DisplayLogo();
++        }
+ 
+         //if (g_networkMode != NET_DEDICATED_SERVER)
+         {

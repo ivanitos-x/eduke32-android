@@ -75,6 +75,9 @@ int32_t pr_overridespecular   = 0;
 float   pr_parallaxbias       = 0.0f;
 float   pr_parallaxscale      = 0.1f;
 int32_t pr_shadowcount        = PR_DEFAULT_SHADOW_COUNT;
+#if DUKE_DEMO_PROBE
+unsigned demoLightBindings, demoShadowBindings;
+#endif
 int32_t pr_shadowdetail       = PR_DEFAULT_SHADOW_DETAIL;
 int32_t pr_shadowfiltering    = 1;
 int32_t pr_shadows            = PR_DEFAULT_SHADOWS;
@@ -2728,6 +2731,11 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 #if defined(POLYMER_FRAME_PROFILE) && DIAGNOSTICS
         uint64_t const profilePortalViewBegin = measureView ? timerGetNanoTicks() : 0;
 #endif
+        GLint parentFramebuffer = 0;
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &parentFramebuffer);
+#ifdef __ANDROID__
+        glFlush();
+#endif
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, prrts[0].fbo);
         glPushAttrib(GL_VIEWPORT_BIT);
         glViewport(windowxy1.x, ydim-(windowxy2.y+1),windowxy2.x-windowxy1.x+1, windowxy2.y-windowxy1.y+1);
@@ -2799,7 +2807,10 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         glPopMatrix();
 
         glPopAttrib();
-        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+#ifdef __ANDROID__
+        glFlush();
+#endif
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, parentFramebuffer);
 
         mirrorlist[i].plane->material.mirrormap = prrts[0].color;
         polymer_drawplane(mirrorlist[i].plane);
@@ -6539,6 +6550,9 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
     // PR_BIT_POINT_LIGHT
     if (programbits & (1 << PR_BIT_POINT_LIGHT))
     {
+#if DUKE_DEMO_PROBE
+        ++demoLightBindings;
+#endif
 #if defined(__ANDROID__) && DIAGNOSTICS
         if (androidLightTrace.collecting) androidLightTrace.bind(lights[curlight], curlight);
 #endif
@@ -6600,6 +6614,9 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
                 // PR_BIT_SHADOW_MAP
                 if (programbits & (1 << PR_BIT_SHADOW_MAP))
                 {
+#if DUKE_DEMO_PROBE
+                    ++demoShadowBindings;
+#endif
                     polymer_bindmaterialtexture(texunit, prrts[prlights[lights[curlight]].rtindex].target, prrts[prlights[lights[curlight]].rtindex].z, PTH_DEPTH_SAMPLER);
 
                     PR_SET_SAMPLER(prprogram.uniform_shadowMap, texunit);

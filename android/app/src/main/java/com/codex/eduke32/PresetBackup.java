@@ -26,8 +26,11 @@ final class PresetBackup {
         this.activity = activity;
         settings = activity.getSharedPreferences("launcher_settings", Activity.MODE_PRIVATE);
         File documents = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
-        seed=org.libsdl.app.BuildConfig.DEBUG ? new File(documents,"EDuke32/Presets/presets.json") : null;
-        String directory = activity.getPackageName().equals("com.codex.eduke32") ? "Presets" : "Presets-debug";
+        String packageName = activity.getPackageName();
+        boolean standardDebug = packageName.equals("com.codex.eduke32.debug");
+        seed=standardDebug ? new File(documents,"EDuke32/Presets/presets.json") : null;
+        String directory = packageName.equals("com.codex.eduke32") ? "Presets"
+                : standardDebug ? "Presets-debug" : "Presets-"+packageName;
         file = new AtomicFile(new File(new File(new File(documents, "EDuke32"), directory), "presets.json"));
     }
 

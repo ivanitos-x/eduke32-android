@@ -39,8 +39,7 @@ try {
     # Use the same current Polymer object as the main Android and Rednukem builds.
     $link = Get-Content -LiteralPath "$migration/exhumed-combined.rsp" -Raw
     $link = Use-CurrentPolymer -Link $link -Commands $commands
-    $bootstrap = Join-Path (Split-Path $commands) 'CMakeFiles/main.dir/main.cpp.o'
-    if (!(Test-Path -LiteralPath $bootstrap)) { throw 'Build the Android bootstrap first.' }
+    $bootstrap = Get-CurrentAdapterBootstrap -Commands $commands -Stage $stage
     $link = $link.Replace('"' + "$migration/combined-bootstrap.o" + '"',
                            '"' + $bootstrap.Replace('\', '/') + '"')
     $outputIndex = [array]::IndexOf($flags, '-o')

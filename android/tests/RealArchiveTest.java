@@ -21,16 +21,26 @@ public class RealArchiveTest {
                 for(String item:h.items)check(item.regionMatches(true,0,"e3",0,2));
             }else check(BatchLaunch.read(cmd,root,GamePreset.DUKE3D).warnings.isEmpty());
         }
-        File dir=Files.createTempDirectory(Paths.get(args[1]),"save").toFile();
+    }
+    static void checkBatchRecovery(Path scratch)throws Exception {
+        File dir=Files.createTempDirectory(scratch,"save").toFile();
         File recovery=Files.createDirectory(dir.toPath().resolve("Documents")).toFile();
-        File f=new File(dir,"x.bat"), backup=new File(recovery,"x.bat.previous");
+        File f=new File(dir,"x.bat"), backup=new File(StorageText.batchBackups(dir,recovery),"x.bat");
         StorageText.saveBatch(f,"old",recovery);
         StorageText.saveBatch(f,"new",recovery);
-        check(!backup.exists() && StorageText.read(f).equals("new"));
-        StorageText.write(backup,"previous");
-        try{StorageText.saveBatch(f,"lost",recovery);throw new AssertionError();}
+        check(StorageText.read(backup).equals("new") && StorageText.read(f).equals("new"));
+        File unavailable=new File(dir,"unavailable Documents");
+        StorageText.write(unavailable,"storage unavailable");
+        try{StorageText.saveBatch(f,"lost",unavailable);throw new AssertionError();}
         catch(IOException expected){}
-        check(StorageText.read(backup).equals("previous") && StorageText.read(f).equals("new"));
+        try{StorageText.saveBatch(f,new String(new char[65537]),recovery);throw new AssertionError();}
+        catch(IOException expected){}
+        check(StorageText.read(backup).equals("new") && StorageText.read(f).equals("new"));
+        check(f.delete());
+        StorageText.restoreBatch(f,recovery);
+        check(StorageText.read(f).equals("new"));
+        try{StorageText.restoreBatch(f,recovery);throw new AssertionError();}
+        catch(IOException expected){}
     }
     static void check(boolean ok){if(!ok)throw new AssertionError();}
 }

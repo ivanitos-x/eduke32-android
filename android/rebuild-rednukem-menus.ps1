@@ -16,7 +16,7 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
     New-Item -ItemType Directory -Force $stageRelative | Out-Null
     $stage = (Resolve-Path $stageRelative).Path.Replace('\', '/')
-    $sources = 'sector', 'menus', 'game', 'screens', 'screentext', 'sounds', 'savegame', 'playmve', 'premap'
+    $sources = 'sector', 'menus', 'game', 'screens', 'screentext', 'sounds', 'savegame', 'playmve', 'premap', 'demo'
     foreach ($source in $sources) {
         $contents = [IO.File]::ReadAllText("$rednukemSource/$source.cpp").Replace("`r`n", "`n")
         [IO.File]::WriteAllText("$stage/$source.cpp", $contents)
@@ -25,7 +25,7 @@ try {
     [IO.File]::WriteAllText("$stage/in_android.cpp", $inputSource)
     Copy-Item -LiteralPath "$migration/in_android.h" -Destination "$stage/in_android.h" -Force
     $sources += 'in_android'
-    foreach ($patch in 'rednukem-shared-menus.patch', 'rednukem-automap.patch', 'rednukem-death-prompt.patch', 'rednukem-death-camera.patch', 'rednukem-menu-navigation.patch', 'rednukem-menu-runtime.patch', 'rednukem-menu-video.patch', 'rednukem-menu-controls.patch', 'rednukem-menu-refresh.patch', 'rednukem-menu-inline.patch', 'rednukem-menu-video-settings.patch', 'rednukem-menu-fps.patch', 'rednukem-polymer-reset.patch', 'rednukem-mp3.patch', 'rednukem-mve.patch', 'rednukem-load-trace.patch', 'rednukem-android-options.patch', 'rednukem-demo-hud.patch', 'rednukem-live-video.patch', 'rednukem-load-phases.patch', 'rednukem-runtime-settings.patch', 'rednukem-music-toggle.patch', 'rednukem-world-tap.patch', 'rednukem-player-shadow.patch') {
+    foreach ($patch in 'rednukem-shared-menus.patch', 'rednukem-automap.patch', 'rednukem-death-prompt.patch', 'rednukem-death-camera.patch', 'rednukem-menu-navigation.patch', 'rednukem-menu-runtime.patch', 'rednukem-menu-video.patch', 'rednukem-menu-controls.patch', 'rednukem-menu-refresh.patch', 'rednukem-menu-inline.patch', 'rednukem-menu-video-settings.patch', 'rednukem-menu-fps.patch', 'rednukem-polymer-reset.patch', 'rednukem-mp3.patch', 'rednukem-mve.patch', 'rednukem-load-trace.patch', 'rednukem-android-options.patch', 'rednukem-demo-hud.patch', 'rednukem-live-video.patch', 'rednukem-load-phases.patch', 'rednukem-runtime-settings.patch', 'rednukem-music-toggle.patch', 'rednukem-world-tap.patch', 'rednukem-player-shadow.patch', 'rednukem-explicit-demo.patch', 'rednukem-demo-music.patch') {
         git apply --ignore-space-change -p4 "--directory=$stageRelative" "android/$patch"
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
     }
@@ -60,8 +60,7 @@ try {
 
     # Reuse the existing game objects and the Polymer object from the current Android build.
     $link = Get-Content -LiteralPath "$migration/redneck-polymer-sky.rsp" -Raw
-    $bootstrap = Join-Path (Split-Path $commands) 'CMakeFiles/main.dir/main.cpp.o'
-    if (!(Test-Path -LiteralPath $bootstrap)) { throw 'Build the Android bootstrap first.' }
+    $bootstrap = Get-CurrentAdapterBootstrap -Commands $commands -Stage $stage
     $link = $link.Replace('"' + "$migration/combined-bootstrap.o" + '"',
                            '"' + $bootstrap.Replace('\', '/') + '"')
     $link = Use-CurrentPolymer -Link $link -Commands $commands

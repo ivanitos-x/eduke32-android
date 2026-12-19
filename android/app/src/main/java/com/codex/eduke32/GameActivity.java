@@ -24,6 +24,21 @@ import android.window.OnBackInvokedDispatcher;
 import org.libsdl.app.SDLActivity;
 
 public final class GameActivity extends SDLActivity {
+    private PolymerProbe probe;
+
+    // Called synchronously by Duke's render thread. The native buffer expires on return.
+    private boolean probeFrame(java.nio.ByteBuffer pixels, int width, int height, int frame, int lights, int shadows) {
+        if (!org.libsdl.app.BuildConfig.DEBUG) return false;
+        try {
+            if (frame == 0) probe = new PolymerProbe(getFilesDir());
+            probe.write(pixels, width, height, frame, lights, shadows);
+            return true;
+        } catch (Exception failure) {
+            android.util.Log.e("PolymerProbe", "Export failed", failure);
+            if (probe != null) probe.close();
+            return false;
+        }
+    }
     private static final int ACTION_FIRE = 0;
     private static final int ACTION_JUMP = 1;
     private static final int ACTION_USE = 2;
