@@ -5,21 +5,77 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.zip.*;
 
-/** Read only directory records. Construct on a worker, never extract an entry. */
+/** Read directory records and bounded format headers on a worker. No files are extracted. */
 final class MapCatalog {
     static final int LIMIT=8192;
     final NavigableMap<String,String> names=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Map<String,String> zip=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Map<String,String> loose=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private int archives;
-    private static boolean valid(String path) {
-        return path.getBytes(StandardCharsets.UTF_8).length<240 && path.toLowerCase(Locale.ROOT).endsWith(".map")
+    private String kind="-map";
+    private GamePreset game;
+    private boolean dos;
+    final Map<String,String> sources=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    private final Map<String,String> looseSource=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    private final Map<String,String> zipSource=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    static boolean demoType(GamePreset game,String lower){
+        switch(game){
+            case NBLOOD:return lower.endsWith(".dem");
+            case EXHUMED:return lower.endsWith(".vcr");
+            case BLOODCM:return lower.endsWith(".edm");
+            default:return lower.endsWith(".edm") || lower.endsWith(".dmo");
+        }
+    }
+    private boolean valid(String path) {
+        String lower=path.toLowerCase(Locale.ROOT);
+        boolean match;
+        switch(kind){
+            case "-d": match=demoType(game,lower) && (!lower.endsWith(".dmo") || dos);break;
+            case "-music": match=game!=GamePreset.EXHUMED && lower.endsWith(".mid")
+                    || game!=GamePreset.NBLOOD && lower.endsWith(".mp3");break;
+            case "-midibank": match=game!=GamePreset.EXHUMED && lower.endsWith(".sf2");break;
+            default: match=lower.endsWith(".map");
+        }
+        return match && path.getBytes(StandardCharsets.UTF_8).length<240
                 && !path.startsWith("-") && !path.startsWith("/") && !path.contains("\\")
                 && !path.matches("(?s).*[\\p{Cntrl}\"&|<>^!%:].*")
                 && !Arrays.asList(path.split("/")).contains("..");
     }
-    private static void add(Map<String,String> to,String name) {
-        if(valid(name) && (to.size()<LIMIT || to.containsKey(name))) to.put(name,name);
+    // Inspect a bounded prefix only. The engine still checks the full payload,
+    // CON version and level availability at playback.
+    private boolean compatible(String name,DataInput input,long size)throws IOException{
+        String n=name.toLowerCase(Locale.ROOT);
+        if(kind.equals("-map"))return size>0;
+        int need=n.endsWith(".dmo")?675:n.endsWith(".edm")?36:n.endsWith(".dem")?38:12;
+        if(size<need)return false;
+        byte[] h=new byte[need];
+        input.readFully(h);
+        if(n.endsWith(".dem")){
+            int version=(h[4]&255)+256*(h[5]&255);
+            return size>38 && u32(h,10)>0 && u32(h,14)==1
+                    && (u32(h,0)==0x1a4d4544 && version==0x115 || u32(h,0)==0x1a4d4445 && version==109);
+        }
+        if(n.endsWith(".vcr"))return size>=128 && h[0]>=1 && h[0]<=20;
+        if(n.endsWith(".dmo")){
+            long ticks=u32(h,0);
+            return ticks>0 && ticks<=3600*30 && size>675 && h[4]==(game==GamePreset.REDNECK?108:117)
+                && (h[5]&255)<7 && (h[6]&255)<64 && h[7]>=1 && h[7]<=4 && h[10]==1 && h[11]==0 && h[546]==0;
+        }
+        if(n.endsWith(".edm")){
+            int version=(h[14]&255)+256*(h[15]&255);
+            int base=game==GamePreset.REDNECK?342:348;
+            return text(h,0,11).equals("E32SAVEGAME") && h[11]==1 && h[12]==7
+                    && h[13]==8 && version>=base && version<=base+2 && u32(h,28)>0 && u32(h,32)>0;
+        }
+        if(n.endsWith(".mid"))return text(h,0,4).equals("MThd");
+        if(n.endsWith(".sf2"))return text(h,0,4).equals("RIFF") && text(h,8,4).equals("sfbk");
+        return text(h,0,3).equals("ID3") || (h[0]&255)==255 && (h[1]&0xe6)==0xe2;
+    }
+    private void add(Map<String,String> to,String name,String origin,boolean ok) {
+        if(!valid(name) || to.size()>=LIMIT && !to.containsKey(name))return;
+        // A broken higher-priority file also shadows older entries.
+        to.put(name,ok?name:null);
+        (to==loose?looseSource:to==zip?zipSource:sources).put(name,origin);
     }
     private static String text(byte[] b,int start,int len){
         int end=start;
@@ -40,7 +96,12 @@ final class MapCatalog {
                     Enumeration<? extends ZipEntry> entries=z.entries();
                     for(int i=0;i<65536 && entries.hasMoreElements();i++){
                         ZipEntry e=entries.nextElement();
-                        if(!e.isDirectory() && e.getSize()>0 && (e.getMethod()==ZipEntry.STORED || e.getMethod()==ZipEntry.DEFLATED))add(zip,e.getName());
+                        if(!valid(e.getName()) || e.isDirectory())continue;
+                        if(e.getMethod()!=ZipEntry.STORED && e.getMethod()!=ZipEntry.DEFLATED)continue;
+                        if(kind.equals("-map"))add(zip,e.getName(),f.getName(),e.getSize()>0);
+                        else try(DataInputStream stream=new DataInputStream(z.getInputStream(e))){
+                            add(zip,e.getName(),f.getName(),compatible(e.getName(),stream,e.getSize()));
+                        }
                     }
                 }
                 return;
@@ -60,20 +121,25 @@ final class MapCatalog {
                 for(int i=0;i<dir.length;i++)dir[i]^=(byte)((key+i)>>1);
             }
             long data=16+dir.length;
-            List<String> found=new ArrayList<>();
+            Map<String,Boolean> found=new LinkedHashMap<>();
             for(int i=0;i<dir.length;i+=stride){
                 if(blood){
                     long size=u32(dir,i+20);
-                    if(size>0 && u32(dir,i+16)+size<=length && text(dir,i+33,3).equalsIgnoreCase("MAP"))
-                        found.add(text(dir,i+36,8)+".MAP");
+                    String type=kind.equals("-music")?"MID":"MAP";
+                    if(size>0 && u32(dir,i+16)+size<=length && text(dir,i+33,3).equalsIgnoreCase(type))
+                        found.put(text(dir,i+36,8)+"."+type,true);
                 }else{
                     long size=u32(dir,i+12);
                     data+=size;
                     if(data>length)return;
-                    if(size>0)found.add(text(dir,i,12));
+                    String name=text(dir,i,12);
+                    if(valid(name)){
+                        if(!kind.equals("-map"))in.seek(data-size);
+                        found.put(name,compatible(name,in,size));
+                    }
                 }
             }
-            for(String name:found)add(names,name);
+            for(Map.Entry<String,Boolean> e:found.entrySet())add(names,e.getKey(),f.getName(),e.getValue());
         }
     }
     private void mount(File root,File f,boolean blood){
@@ -87,12 +153,28 @@ final class MapCatalog {
         for(File f:files){
             String name=f.getName();
             if(valid(name) && f.isFile() && f.canRead()){
-                try { if(BatchLaunch.scoped(root,name).length()>0)add(loose,name); }
+                try { looseFile(root,name); }
                 catch(IOException ignored){}
             }
             if(name.equalsIgnoreCase(main))mount(root,f,blood);
         }
         if(mods)groups(root,files);
+    }
+    String resolve(File root,String name)throws IOException{
+        if(name==null || name.isEmpty() || !valid(name))return null;
+        if(name.indexOf('/')>=0 && !names.containsKey(name)){
+            looseFile(root,name);
+            return loose.get(name);
+        }
+        return names.get(name);
+    }
+    void looseFile(File root,String name)throws IOException{
+        if(!valid(name))return;
+        File f=BatchLaunch.scoped(root,name);
+        if(f==null || !f.isFile() || !f.canRead())return;
+        try(RandomAccessFile data=new RandomAccessFile(f,"r")){
+            add(loose,name,"Loose file",compatible(name,data,data.length()));
+        }
     }
     private void groups(File root,File[] files){
         for(String ext:new String[]{".grp",".zip",".pk3",".pk4"})
@@ -120,11 +202,17 @@ final class MapCatalog {
         return false;
     }
     static MapCatalog load(File root,GamePreset game,List<String> args)throws IOException{
+        return load(root,game,args,"-map",false);
+    }
+    static MapCatalog load(File root,GamePreset game,List<String> args,String kind,boolean script)throws IOException{
         MapCatalog result=new MapCatalog();
+        result.kind=kind;
+        result.game=game;
+        result.dos=game==GamePreset.REDNECK || game==GamePreset.DUKE3D && !script;
         if(root==null)return result;
         String main;
         switch(game){
-            case NBLOOD: main="BLOOD.RFF";break;
+            case NBLOOD: main=kind.equals("-music")?"SOUNDS.RFF":"BLOOD.RFF";break;
             case EXHUMED: main="STUFF.DAT";break;
             case REDNECK: main="REDNECK.GRP";break;
             case BLOODCM: main="BloodCM.grp";break;
@@ -152,8 +240,16 @@ final class MapCatalog {
                 if(auto)result.autoload(root,"autoload/"+arg.substring(2));
             }
         }
+        if(kind.equals("-music")){
+            File music=BatchLaunch.scoped(root,"music");
+            File[] tracks=music.listFiles();
+            if(tracks!=null)for(File track:tracks)result.looseFile(root,"music/"+track.getName());
+        }
+        result.sources.putAll(result.zipSource);
+        result.sources.putAll(result.looseSource);
         result.names.putAll(result.zip);
         result.names.putAll(result.loose);
+        result.names.values().removeAll(Collections.singleton(null));
         return result;
     }
 }

@@ -362,7 +362,14 @@ public final class LauncherActivity extends Activity {
         return "args:"+preset.id+":"+custom;
     }
 
+    private final java.util.Map<String,String> sessionEdits=new java.util.HashMap<>();
+    private String runningAudioKey;
+    private boolean mp3Enabled(){
+        return getSharedPreferences("runtime_options", MODE_PRIVATE).getBoolean("mp3",true);
+    }
     private String launchText(File root) throws java.io.IOException {
+        String temporary=sessionEdits.get(argumentKey());
+        if(temporary!=null)return temporary;
         android.content.SharedPreferences prefs=getSharedPreferences("launcher_settings",MODE_PRIVATE);
         String text=prefs.getString(argumentKey(),null);
         if(text!=null)return text;
@@ -383,6 +390,7 @@ public final class LauncherActivity extends Activity {
     }
 
     private void chooseBatch(){
+        clearFinishedAudio();
         final File root=resourceRoot();
         final GamePreset game=preset;
         final String key=argumentKey();
@@ -406,17 +414,28 @@ public final class LauncherActivity extends Activity {
                 if(selectionUpdate[0]!=null)selectionUpdate[0].run();
             }
         };
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        input.setHorizontallyScrolling(false);
         input.setGravity(Gravity.TOP);
+        input.setVerticalScrollBarEnabled(true);
         input.setBackgroundColor(0xff1a222d);
         input.setPadding(pad,pad/2,pad,pad/2);
         input.setTextSize(15);
         input.setTypeface(android.graphics.Typeface.MONOSPACE);
-        panel.addView(input,new LinearLayout.LayoutParams(-1,0,0.34f));
+        input.setLines(2);
+        LinearLayout.LayoutParams editorSize=new LinearLayout.LayoutParams(-1,input.getLineHeight()*2+pad+4);
+        editorSize.setMargins(0,pad/2,0,pad/2);
+        panel.addView(input,editorSize);
         android.widget.ScrollView scroll=new android.widget.ScrollView(this);
         LinearLayout body=new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(body);
-        panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,0.66f));
+        panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
         LinearLayout choices=new LinearLayout(this);
         choices.setOrientation(LinearLayout.VERTICAL);
         body.addView(choices);
@@ -439,7 +458,15 @@ public final class LauncherActivity extends Activity {
         }
         buttons[2].setOnClickListener(v->dialog.dismiss());
         buttons[3].setOnClickListener(v->{
-            getSharedPreferences("launcher_settings",MODE_PRIVATE).edit().putString(key,input.getText().toString()).apply();
+            String value=input.getText().toString();
+            if(BatchLaunch.sessionAudio(value)){
+                if(key.equals(runningAudioKey))runningAudioKey=null;
+                sessionEdits.put(key,value);
+                Toast.makeText(this,"Session arguments applied. Save As to keep a BAT copy.",Toast.LENGTH_SHORT).show();
+            }else{
+                sessionEdits.remove(key);
+                getSharedPreferences("launcher_settings",MODE_PRIVATE).edit().putString(key,value).apply();
+            }
             syncPresetBackup();
             dialog.dismiss();
         });
@@ -485,7 +512,7 @@ public final class LauncherActivity extends Activity {
             int end=input.getSelectionStart();
             if(end<0 || worker.isShutdown())return;
             worker.execute(()->{
-                ArgumentHints hints=new ArgumentHints(text,end,root,game,org.libsdl.app.BuildConfig.DIAGNOSTICS);
+                ArgumentHints hints=new ArgumentHints(text,end,root,game,org.libsdl.app.BuildConfig.DIAGNOSTICS,mp3Enabled());
                 runOnUiThread(()->{
                     if(ticket!=revision[0] || !dialog.isShowing())return;
                     int color=hints.error?0xffff5656:hints.warning?0xffffbd33:0xfff4f6f8;
@@ -498,10 +525,12 @@ public final class LauncherActivity extends Activity {
                     choices.removeAllViews();
                     for(String item:hints.items){
                         TextView option=new TextView(this);
-                        option.setText(item);
+                        option.setText(hints.label(item));
                         option.setTextColor(0xff70b3ff);
-                        option.setTextSize(16);
-                        option.setPadding(pad,pad,pad,pad);
+                        option.setTextSize(14);
+                        option.setPadding(pad,pad/2,pad,pad/2);
+                        option.setMinHeight(Math.round(36*density));
+                        option.setGravity(Gravity.CENTER_VERTICAL);
                         option.setBackgroundColor(choices.getChildCount()%2==0?0xff1a222d:0xff151b23);
                         option.setOnClickListener(v->{
                             if(ticket!=revision[0])return;
@@ -534,7 +563,28 @@ public final class LauncherActivity extends Activity {
         window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xff101216));
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         int width=getWindow().getDecorView().getWidth(),height=getWindow().getDecorView().getHeight();
-        window.setLayout(Math.min((int)(width*.95f),Math.round(740*density)),(int)(height*.91f));
+        int dialogWidth=Math.min((int)(width*.88f),Math.round(480*density));
+        int dialogHeight=Math.min((int)(height*.76f),Math.round(310*density));
+        window.setLayout(dialogWidth,dialogHeight);
+        // Only the visible window changes the height. Suggestions never measure the dialog.
+        panel.getViewTreeObserver().addOnGlobalLayoutListener(()->{
+            android.graphics.Rect frame=new android.graphics.Rect();
+            panel.getWindowVisibleDisplayFrame(frame);
+            if(frame.height()<=0)return;
+            int available=Math.min(dialogHeight,frame.height()-pad);
+            boolean tight=available<210*density;
+            int inset=tight?pad/3:pad;
+            if(panel.getPaddingTop()!=inset){
+                title.setVisibility(tight?View.GONE:View.VISIBLE);
+                panel.setPadding(pad,inset,pad,inset);
+                editorSize.height=input.getLineHeight()*2+(tight?4:pad+4);
+                input.setPadding(pad,tight?0:pad/2,pad,tight?0:pad/2);
+                editorSize.setMargins(0,tight?0:pad/2,0,tight?0:pad/2);
+                input.setLayoutParams(editorSize);
+            }
+            if(available>0 && window.getAttributes().height!=available)
+                window.setLayout(dialogWidth,available);
+        });
         update.run();
     }
     private void saveBatch(File root,String[] names,String source){
@@ -598,14 +648,23 @@ public final class LauncherActivity extends Activity {
             if (GameSession.consumeRetry(this, plan.request)) {
                 switching = true;
                 waitForExit(plan, GameSession.pid(this), android.os.SystemClock.elapsedRealtime()+10000);
+                return;
             }
         }
+        clearFinishedAudio();
     }
     @Override protected void onPause() { resumed=false; super.onPause(); }
+    private void clearFinishedAudio(){
+        if(runningAudioKey!=null && GameSession.pid(this)==0){
+            sessionEdits.remove(runningAudioKey);
+            runningAudioKey=null;
+        }
+    }
     private void launchError(String message) { Toast.makeText(this,message,Toast.LENGTH_LONG).show(); }
 
     private final class LaunchPlan {
         final String request = java.util.UUID.randomUUID().toString();
+        final String presetKey=argumentKey();
         final GamePreset game = preset;
         final String folder = readGameDir();
         final File profile = game == GamePreset.NBLOOD && folder != null
@@ -649,6 +708,7 @@ public final class LauncherActivity extends Activity {
     }
 
     private void launchPreset(RendererMode renderer, boolean emergency) {
+        clearFinishedAudio();
         if (switching) return;
         final File root=resourceRoot();
         final GamePreset game=preset;
@@ -659,7 +719,7 @@ public final class LauncherActivity extends Activity {
         switching=true;
         new Thread(()->{
             try{
-                BatchLaunch parsed=emergency?new BatchLaunch():BatchLaunch.read(source,root,game);
+                BatchLaunch parsed=emergency?new BatchLaunch():BatchLaunch.read(source,root,game,mp3Enabled());
                 runOnUiThread(()->{
                     switching=false;
                     if(!resumed || isDestroyed() || game!=preset || !key.equals(argumentKey()) || !root.equals(resourceRoot()))return;
@@ -672,6 +732,8 @@ public final class LauncherActivity extends Activity {
 
     private void dispatchParsed(LaunchPlan plan) throws java.io.IOException {
         plan.validate();
+        if(!plan.parsed.warnings.isEmpty())
+            Toast.makeText(this,"Skipped: "+android.text.TextUtils.join(" · ",plan.parsed.warnings),Toast.LENGTH_LONG).show();
         RendererMode renderer=plan.renderer;
         int pid=GameSession.pid(this);
         GameSession.Live live=GameSession.read(this,pid);
@@ -774,6 +836,11 @@ public final class LauncherActivity extends Activity {
             dispatched=plan;
             switching=true;
             startActivity(intent);
+            if(!plan.emergency){
+                if(runningAudioKey!=null && !runningAudioKey.equals(plan.presetKey))
+                    sessionEdits.remove(runningAudioKey);
+                runningAudioKey=sessionEdits.containsKey(plan.presetKey)?plan.presetKey:null;
+            }
             DiagnosticApp.phase(plan.request,"Launcher.startActivity_returned");
 
         } catch(Exception e) { dispatched=null; switching=false; launchError(e.getMessage()); }

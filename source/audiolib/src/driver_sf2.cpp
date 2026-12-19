@@ -158,7 +158,14 @@ int SF2Drv_MIDI_Init(midifuncs* const funcs)
     }
 
 #ifdef __ANDROID__
-    int const loaded = SF2_LoadBank(filename[0] ? filename : "GeneralUser GS SoftSynth v1.44.sf2");
+    // The session bank never enters SF2_BankFile or a saved cvar.
+    auto const bank = getenv("EDUKE_SESSION_BANK");
+    int loaded = bank ? SF2_LoadBank(bank) : SF2_Error;
+    if (loaded != SF2_Ok)
+    {
+        if (bank) LOG_F(WARNING, "Session SoundFont unavailable, using configured MIDI bank");
+        loaded = SF2_LoadBank(filename[0] ? filename : "GeneralUser GS SoftSynth v1.44.sf2");
+    }
 #else
     int const loaded = SF2_LoadBank(filename);
 #endif

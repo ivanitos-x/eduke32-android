@@ -6,13 +6,35 @@ import java.util.regex.*;
 
 /** Static import only. No process, environment or shell access. */
 final class BatchLaunch {
-    static final String[] FLAGS={"-map","-d","-j","-game_dir","-g","-h","-x","-forcegl","-debug"};
+    static final String[] FLAGS={"-map","-d","-midibank","-music","-j","-game_dir","-g","-h","-x","-forcegl","-debug"};
     final List<String> args=new ArrayList<>();
     final List<String> warnings=new ArrayList<>();
     private final Map<String,String> vars=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     boolean debug;
     MapCatalog maps;
     String map;
+    private boolean script;
+    private final Map<String,String> requested=new LinkedHashMap<>();
+    final Map<String,MapCatalog> catalogs=new HashMap<>();
+
+    static boolean audio(String flag){return "-music".equals(flag) || "-midibank".equals(flag);}
+    static boolean sessionAudio(String text){
+        return Pattern.compile("(?i)(?:^|[\\s\"])-(music|midibank)(?=[\\s\"]|$)").matcher(text).find();
+    }
+
+    // Shared options are a prefix in the validated identity, stripped before SDL.
+    static final class Routing {
+        String bank,track;
+        final String[] nativeArgs;
+        Routing(String[] args){
+            int i=0;
+            while(i+1<args.length && audio(args[i])){
+                if(args[i].equals("-music"))track=args[i+1];else bank=args[i+1];
+                i+=2;
+            }
+            nativeArgs=Arrays.copyOfRange(args,i,args.length);
+        }
+    }
     private final List<String> mounts=new ArrayList<>();
     private String cwd="";
 
@@ -55,6 +77,9 @@ final class BatchLaunch {
     }
 
     static BatchLaunch read(String source,File root,GamePreset game) throws IOException {
+        return read(source,root,game,true);
+    }
+    static BatchLaunch read(String source,File root,GamePreset game,boolean mp3)throws IOException{
         BatchLaunch result=new BatchLaunch();
         boolean found=false;
         if(source.length()>65536)throw new IOException("Script too large");
@@ -87,6 +112,34 @@ final class BatchLaunch {
             result.validate(words,root,game);
         }
         if(!found)throw new IOException("Expected eduke32");
+        for(Map.Entry<String,String> request:result.requested.entrySet()){
+            String flag=request.getKey(), value=request.getValue();
+            MapCatalog catalog=MapCatalog.load(root,game,result.mounts,flag,result.script);
+            result.catalogs.put(flag,catalog);
+            if(!mp3 && flag.equals("-music"))
+                catalog.names.values().removeIf(n->n.toLowerCase(Locale.ROOT).endsWith(".mp3"));
+            if(value.isEmpty()){result.warnings.add(flag+" needs a file");continue;}
+            String lower=value.toLowerCase(Locale.ROOT);
+            if(flag.equals("-music") && lower.endsWith(".mp3") && (!mp3 || game==GamePreset.NBLOOD)){
+                result.warnings.add(game==GamePreset.NBLOOD?"NBlood has no MP3 decoder":"MP3 playback is disabled");
+                continue;
+            }
+            String resolved=catalog.resolve(root,value);
+            if(resolved==null){result.warnings.add("Unavailable or incompatible "+flag+" file: "+value);continue;}
+            if(audio(flag)){
+                result.args.add(0,resolved);
+                result.args.add(0,flag);
+            }else if(game==GamePreset.NBLOOD || game==GamePreset.EXHUMED){
+                result.args.add("-playback");
+                result.args.add(resolved);
+            }else result.args.add("-d"+resolved);
+        }
+        Routing route=new Routing(result.args.toArray(new String[0]));
+        if(route.track!=null && route.track.toLowerCase(Locale.ROOT).endsWith(".mp3") && route.bank!=null){
+            int bank=result.args.indexOf("-midibank");
+            result.args.subList(bank,bank+2).clear();
+            result.warnings.add("MIDI bank does not apply to MP3");
+        }
         if(result.maps!=null){
             result.maps=MapCatalog.load(root,game,result.mounts);
             String resolved=result.map==null?null:result.maps.names.get(result.map);
@@ -96,7 +149,11 @@ final class BatchLaunch {
                         && result.map.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<240)resolved=result.map;
             }
             if(resolved==null)result.warnings.add(result.map==null?"-map needs a map":"Unavailable map: "+result.map);
-            else {result.args.add("-map");result.args.add(resolved);}
+            else {
+                if(result.requested.containsKey("-d") && !result.requested.get("-d").isEmpty())
+                    throw new IOException("Choose either a demo or a map");
+                result.args.add("-map");result.args.add(resolved);
+            }
         }
         return result;
     }
@@ -105,7 +162,7 @@ final class BatchLaunch {
         for(int i=0;i<words.size();i++){
             String raw=words.get(i), flag=raw.toLowerCase(Locale.ROOT);
             if(flag.equals("-debug")){ debug=true; continue; }
-            if(!flag.equals("-map") && game!=GamePreset.DUKE3D && game!=GamePreset.BLOODCM)
+            if(!audio(flag) && !flag.equals("-d") && !flag.equals("-map") && game!=GamePreset.DUKE3D && game!=GamePreset.BLOODCM)
                 throw new IOException("Unsupported for "+game.title+": "+raw);
             if(flag.equals("-forcegl")){args.add(flag);continue;}
             String value="";
@@ -114,6 +171,25 @@ final class BatchLaunch {
                 value=raw.substring(2);
                 flag=flag.substring(0,2);
             } else if(i+1<words.size() && !words.get(i+1).startsWith("-"))value=words.get(++i);
+            if(audio(flag) || flag.equals("-d")){
+                if(requested.containsKey(flag))throw new IOException("Duplicate "+flag);
+                if(flag.equals("-midibank") && game==GamePreset.EXHUMED)
+                    throw new IOException("Exhumed uses CD audio, not a MIDI bank");
+                if(!value.isEmpty()){
+                    scoped(root,value);
+                    value=cwd+value;
+                    scoped(root,value);
+                    String lower=value.toLowerCase(Locale.ROOT);
+                    if(flag.equals("-d") && !MapCatalog.demoType(game,lower))
+                        throw new IOException("Incompatible demo format for "+game.title);
+                    if(flag.equals("-midibank") && !lower.endsWith(".sf2"))throw new IOException("Expected a SoundFont .sf2");
+                    if(flag.equals("-music") && !lower.endsWith(".mid") && !lower.endsWith(".mp3"))
+                        throw new IOException("Expected a MIDI or MP3 track");
+                    if(game==GamePreset.EXHUMED && lower.endsWith(".mid"))throw new IOException("Exhumed supports MP3 tracks only");
+                }
+                requested.put(flag,value);
+                continue;
+            }
             if(flag.equals("-map")){
                 if(maps!=null)throw new IOException("Only one map per launch");
                 maps=new MapCatalog();
@@ -129,20 +205,11 @@ final class BatchLaunch {
             value=cwd+value;
             File file=scoped(root,value);
             boolean dir=flag.equals("-j")||flag.equals("-game_dir");
-            if(flag.equals("-d")){
-                String lower=value.toLowerCase(Locale.ROOT);
-                if(lower.endsWith(".dmo") && game!=GamePreset.DUKE3D)
-                    throw new IOException("DOS demos require Duke Nukem 3D");
-                if(!lower.endsWith(".dmo") && !lower.endsWith(".edm"))
-                    throw new IOException("Expected .edm or Duke .dmo");
-                // Native VFS also searches mounted game archives.
-                args.add("-d"+value);
-                continue;
-            }
             if(file==null || !(dir?file.isDirectory():file.isFile())){
                 warnings.add("Unavailable: "+value);
                 continue;
             }
+            if(flag.equals("-x"))script=true;
             if(dir || flag.equals("-g")){
                 if(flag.equals("-game_dir")){mounts.add(flag);mounts.add(value);}
                 else mounts.add(flag+value);

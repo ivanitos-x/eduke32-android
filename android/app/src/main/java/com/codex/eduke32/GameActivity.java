@@ -587,6 +587,11 @@ public final class GameActivity extends SDLActivity {
                 +" requested renderer="+getIntent().getStringExtra("session_renderer"));
         android.util.Log.i("EDuke32","Validated launch preset="+getIntent().getStringExtra("game_preset"));
         try {
+            BatchLaunch.Routing routing=new BatchLaunch.Routing(getIntent().getStringArrayExtra("game_arguments"));
+            try {
+                if(routing.bank!=null)android.system.Os.setenv("EDUKE_SESSION_BANK",routing.bank,true);
+                if(routing.track!=null)android.system.Os.setenv("EDUKE_SESSION_TRACK",routing.track,true);
+            } catch(android.system.ErrnoException e){throw new IllegalStateException("Session audio unavailable",e);}
             super.loadLibraries();
             worldOptions = getSharedPreferences("runtime_options", MODE_PRIVATE).getInt("world", 0);
             nativeRuntimeOptions(diagnosticsEnabled, getSharedPreferences("runtime_options", MODE_PRIVATE)
@@ -622,7 +627,7 @@ public final class GameActivity extends SDLActivity {
             if(getIntent().getBooleanExtra("emergency_start",false))args.add("-androidsafe");
         }
         String[] gameArgs=getIntent().getStringArrayExtra("game_arguments");
-        if(gameArgs!=null)java.util.Collections.addAll(args,gameArgs);
+        if(gameArgs!=null)java.util.Collections.addAll(args,new BatchLaunch.Routing(gameArgs).nativeArgs);
         return args.toArray(new String[0]);
     }
 
