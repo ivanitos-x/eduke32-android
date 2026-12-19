@@ -95,14 +95,14 @@ struct DosDemoInput
 };
 #pragma pack(pop)
 
-static bool Demo_OpenDos(int demoNumber)
+static bool Demo_OpenDos(int demoNumber, const char *requested = nullptr)
 {
-    if (!DUKE || numplayers != 1 || g_firstDemoFile[0] || g_scriptNamePtr || g_addonNum)
+    if (!DUKE || numplayers != 1 || (!requested && g_firstDemoFile[0]) || g_scriptNamePtr || g_addonNum)
         return false;
 
     char name[14];
     Bsnprintf(name, sizeof(name), "demo%d.dmo", demoNumber);
-    auto file = kopen4loadfrommod(name, 1);
+    auto file = kopen4loadfrommod(requested ? requested : name, requested ? g_loadFromGroupOnly : 1);
     if (file == buildvfs_kfd_invalid)
         return false;
 
@@ -165,6 +165,15 @@ static int32_t G_OpenDemoRead(int32_t g_whichDemo) // 0 = mine
     {
         Bsprintf(demofn, DEMOFN_FMT, g_whichDemo);
         demofnptr = demofn;
+    }
+
+    if (demofnptr == g_firstDemoFile && Bstrlen(demofnptr) >= 4 &&
+        !Bstrcasecmp(demofnptr + Bstrlen(demofnptr) - 4, ".dmo"))
+    {
+        bool const opened = Demo_OpenDos(g_whichDemo, demofnptr);
+        if (!opened)
+            LOG_F(ERROR, "Missing or incompatible DOS demo: %s", demofnptr);
+        return opened;
     }
 
     g_demo_recFilePtr = kopen4loadfrommod(demofnptr, g_loadFromGroupOnly);
