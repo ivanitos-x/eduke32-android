@@ -735,7 +735,7 @@ public final class LauncherActivity extends Activity {
         } catch (Exception ignored) {
             versionName = "unknown";
         }
-        appVersion.setText("Android port · v" + versionName);
+        appVersion.setText("Android port · v" + versionName + (org.libsdl.app.BuildConfig.DEBUG ? " · DEBUG" : " · RELEASE"));
         appVersion.setTextSize(12);
         appVersion.setTextColor(textSecondary);
         content.addView(appVersion, new LinearLayout.LayoutParams(-1, -2));
