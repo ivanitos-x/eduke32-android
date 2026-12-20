@@ -46,6 +46,9 @@ constexpr int32_t PR_DEFAULT_SHADOW_DETAIL = 4;
 extern int32_t      pr_normalmapping;
 extern int32_t      pr_specularmapping;
 extern int32_t      pr_shadows;
+#ifdef __ANDROID__
+extern int32_t pr_playerShadow;
+#endif
 extern int32_t      pr_shadowcount;
 extern int32_t      pr_shadowdetail;
 extern int32_t      pr_shadowfiltering;
@@ -397,6 +400,9 @@ void    polymer_setaspect(int32_t);
 void    polymer_glinit(void);
 void    polymer_resetlights(void);
 void    polymer_loadboard(void);
+#ifdef __ANDROID__
+void    polymer_invalidateMirrorSector(int16_t sectnum);
+#endif
 int32_t polymer_printtext256(int32_t xpos, int32_t ypos, int16_t col, int16_t backcol, const char *name, char fontsize);
 void    polymer_fillpolygon(int32_t npoints);
 void    polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t daang, int32_t dahoriz, int16_t dacursectnum);

@@ -217,8 +217,8 @@ foreach(source build/src/palette mact/src/control audiolib/src/driver_sdl audiol
         {
             a2 = tap.hit.sprite;
             a3 = sprite[a2].extra;
-            if (sprite[a2].statnum == kStatItem) CheckSelectedPickup(pPlayer, a2);
-            else if (a3 > 0 && xsprite[a3].Push) hit = 3;
+            if (a3 > 0 && a3 < kMaxXSprites && xsprite[a3].Push) hit = 3;
+            else if (sprite[a2].statnum == kStatItem) CheckSelectedPickup(pPlayer, a2);
         }
         else if (tap.hit.wall >= 0)
         {
@@ -508,6 +508,7 @@ void PolymerRORCallback]=] source_contents "${source_contents}")
     elseif(source_name STREQUAL "levels")
         string(REPLACE "void levelLoadDefaults(void)" "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_cryptic.inc\"\nvoid levelLoadDefaults(void)" source_contents "${source_contents}")
         string(REPLACE "gEpisodeCount = i;" "gEpisodeCount = i;\n    appendCryptic();" source_contents "${source_contents}")
+        string(REPLACE "void levelAddUserMap(const char *pzMap)\n{" "void levelAddUserMap(const char *pzMap)\n{\n    if (selectCrypticMap(pzMap)) return;" source_contents "${source_contents}")
     elseif(source_name STREQUAL "loadsave")
         string(REPLACE "    InitSectorFX();" "    extern void androidEpisodeArt(const GAMEOPTIONS &);\n    androidEpisodeArt(gGameOptions);\n    InitSectorFX();" source_contents "${source_contents}")
     elseif(source_name STREQUAL "sound")
@@ -565,6 +566,16 @@ void NBloodForgetLightSlots()
         string(REPLACE "/*ANDROID_DECORATION_LIGHTS*/" "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_decorations.inc\"" source_contents "${source_contents}")
         string(REPLACE "/*ANDROID_MOVING_LIGHTS*/" "${android_lights}" source_contents "${source_contents}")
     elseif(source_name STREQUAL "demo")
+        string(REPLACE "    if (!CGameMenuMgr::m_bActive)\n    {\n        gGameMenuMgr.Push(&menuMain, -1);"
+            "    if (androidMenuDemo && !CGameMenuMgr::m_bActive)\n    {\n        gGameMenuMgr.Push(&menuMain, -1);" source_contents "${source_contents}")
+        string(REPLACE "                    if (nDemosFound > 1)" [=[
+                    if (!androidMenuDemo)
+                    {
+                        Close();
+                        gQuitGame = true;
+                        return;
+                    }
+                    if (nDemosFound > 1)]=] source_contents "${source_contents}")
         string(REPLACE "bool CDemo::SetupPlayback(const char *pzFile)\n{" [=[
 bool androidMenuDemo = false;
 bool CDemo::SetupPlayback(const char *pzFile)
@@ -686,6 +697,21 @@ void viewDrawScreen(void)
         if (nTilt]=] source_contents "${source_contents}")
         endif()
     elseif(source_name STREQUAL "blood")
+        # Parse options before mounting resources, open explicit demos only after mounting.
+        string(REPLACE "bool bNoDemo = false;" "static const char *androidPlaybackPath = nullptr;\nbool bNoDemo = false;" source_contents "${source_contents}")
+        string(REPLACE "gDemo.SetupPlayback(OptArgv[0]);" "androidPlaybackPath = OptArgv[0];" source_contents "${source_contents}")
+        string(REPLACE "    gDemo.LoadDemoInfo();" "    if (!androidPlaybackPath) gDemo.LoadDemoInfo();" source_contents "${source_contents}")
+        string(REPLACE "    if (!bQuickStart)\n        credLogosDos();" "    if (!bQuickStart && !androidPlaybackPath)\n        credLogosDos();" source_contents "${source_contents}")
+        string(REPLACE "    UpdateNetworkMenus();\n    if (!gDemo.at0" [=[    UpdateNetworkMenus();
+    if (androidPlaybackPath)
+    {
+        if (bAddUserMap || bNoDemo || gGameOptions.nGameType != kGameTypeSinglePlayer ||
+            !gDemo.SetupPlayback(androidPlaybackPath))
+            ThrowError("Cannot play requested demo: %s", androidPlaybackPath);
+        gGameMenuMgr.Deactivate();
+        LOG_F(INFO, "Explicit demo opened: %s", androidPlaybackPath);
+    }
+    else if (!gDemo.at0]=] source_contents "${source_contents}")
         string(REPLACE "    if (dbLoadMap(pOpt" "    extern void androidEpisodeArt(const GAMEOPTIONS &);\n    androidEpisodeArt(*pOpt);\n    if (dbLoadMap(pOpt" source_contents "${source_contents}")
         string(REPLACE "    if (gDoQuickSave)" [=[
     extern int NBloodTakeQuickAction();
@@ -843,6 +869,8 @@ if(NBLOOD_POLYMER_PROBE)
     set(polymost_source "${blood_root}/build/src/polymost.cpp")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${polymost_source}")
     file(READ "${polymost_source}" polymost_contents)
+    string(REPLACE [=[{ "r_pr_shadows",]=] [=[{ "r_pr_playershadow", "cast first-person player shadow", (void *) &pr_playerShadow, CVAR_BOOL, 0, 1 },
+        { "r_pr_shadows",]=] polymost_contents "${polymost_contents}")
     string(REPLACE "((!glinfo.bufferstorage) || (!glinfo.sync))"
         "(!glinfo.bufferstorage || !glinfo.sync || !glIsSync || !glDeleteSync || !glFenceSync || !glClientWaitSync || !glBufferStorage || !glMapBufferRange)"
         polymost_contents "${polymost_contents}")

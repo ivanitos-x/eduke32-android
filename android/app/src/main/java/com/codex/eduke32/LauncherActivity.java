@@ -17,6 +17,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -304,8 +305,10 @@ public class LauncherActivity extends Activity {
             if (!folder.isAbsolute() || !folder.isDirectory())
                 throw new java.io.IOException("The saved game folder is missing");
             String batch = entry.optString("batch");
-            if (!batch.isEmpty() && (!batch.equals(new File(batch).getName()) || !new File(folder, batch).isFile()))
-                throw new java.io.IOException("The saved launch script is missing");
+            if (!batch.isEmpty()) {
+                if (!batch.equals(new File(batch).getName())) throw new java.io.IOException("Invalid saved BAT name");
+                readBatch(folder,batch);
+            }
             DirectGameStorage.checkWritable(folder);
             rememberBuiltInPreset(base);
             DirectGameStorage.bind(this, base, folder);
@@ -364,6 +367,8 @@ public class LauncherActivity extends Activity {
 
     private final java.util.Map<String,String> sessionEdits=new java.util.HashMap<>();
     private String runningAudioKey;
+    private Runnable flushOpenDraft;
+    private File argumentDraft(){return new File(getFilesDir(),"launch-arguments.draft");}
     private boolean mp3Enabled(){
         return getSharedPreferences("runtime_options", MODE_PRIVATE).getBoolean("mp3",true);
     }
@@ -379,6 +384,10 @@ public class LauncherActivity extends Activity {
 
     private String readBatch(File root,String name)throws java.io.IOException {
         File file=BatchLaunch.scoped(root,name);
+        if(file!=null && !file.exists() && presetBackup!=null){
+            File backups=StorageText.batchBackups(root,presetBackup.recoveryDirectory());
+            file=BatchLaunch.scoped(backups,name);
+        }
         if(file==null || !file.isFile() || file.length()>65536)
             throw new java.io.IOException("Missing or oversized script");
         return StorageText.read(file);
@@ -451,6 +460,22 @@ public class LauncherActivity extends Activity {
         input.setTextSize(15);
         input.setTypeface(android.graphics.Typeface.MONOSPACE);
         input.setLines(2);
+        boolean[] draftDirty={false};
+        Runnable flushDraft=()->{
+            if(!draftDirty[0])return;
+            try {
+                StorageText.writeDraft(argumentDraft(),key,input.getText().toString());
+                draftDirty[0]=false;
+            } catch(java.io.IOException e){input.setError(e.getMessage());}
+        };
+        Runnable finishSave=()->{
+            try {
+                if(StorageText.readDraft(argumentDraft(),key)!=null)
+                    java.nio.file.Files.deleteIfExists(argumentDraft().toPath());
+                draftDirty[0]=false;
+            } catch(java.io.IOException e){launchError(e.getMessage());}
+            dialog.dismiss();
+        };
         LinearLayout.LayoutParams editorSize=new LinearLayout.LayoutParams(-1,input.getLineHeight()*2+pad+4);
         editorSize.setMargins(0,pad/2,0,pad/2);
         panel.addView(input,editorSize);
@@ -509,7 +534,7 @@ public class LauncherActivity extends Activity {
         actions.setClipToOutline(true);
         panel.addView(actions);
         android.widget.Button[] buttons=new android.widget.Button[4];
-        String[] labels={"Load BAT","Save As","Cancel","Apply"};
+        String[] labels={"Load BAT","Save As","Close","Apply"};
         for(int i=0;i<4;i++){
             android.widget.Button button=buttons[i]=new android.widget.Button(this);
             button.setText(labels[i]);
@@ -523,6 +548,8 @@ public class LauncherActivity extends Activity {
         buttons[2].setOnClickListener(v->dialog.dismiss());
         buttons[3].setOnClickListener(v->{
             String value=input.getText().toString();
+            flushDraft.run();
+            if(draftDirty[0])return;
             if(BatchLaunch.sessionAudio(value)){
                 if(key.equals(runningAudioKey))runningAudioKey=null;
                 sessionEdits.put(key,value);
@@ -540,11 +567,19 @@ public class LauncherActivity extends Activity {
                 String titleText=load?"Load BAT":"Save As";
                 try {
                     String[] names=BatchLaunch.scripts(root);
-                    if(!load){saveBatch(root,names,input.getText().toString());return;}
+                    if(!load){saveBatch(root,names,input.getText().toString(),finishSave);return;}
+                    File backups=StorageText.batchBackups(root,presetBackup.recoveryDirectory());
+                    if(backups.isDirectory()){
+                        batchDialog().setTitle(titleText)
+                                .setItems(names,(d,i)->loadBatchIntoEditor(root,names[i],input))
+                                .setNeutralButton("Restore BAT",(d,w)->restoreBatch(root,backups,input))
+                                .setNegativeButton("Close",null).show();
+                        return;
+                    }
                     if(names.length==0){
                         batchDialog().setTitle(titleText)
                                 .setMessage("No .bat files in this preset folder. Use Save As to create one.")
-                                .setPositiveButton("Save As",(d,w)->saveBatch(root,names,input.getText().toString()))
+                                .setPositiveButton("Save As",(d,w)->saveBatch(root,names,input.getText().toString(),finishSave))
                                 .setNegativeButton("Close",null).show();
                         return;
                     }
@@ -565,7 +600,10 @@ public class LauncherActivity extends Activity {
                 }
             });
         }
-        try {input.setText(launchText(root));}
+        try {
+            String draft=StorageText.readDraft(argumentDraft(),key);
+            input.setText(draft==null?launchText(root):draft);
+        }
         catch(Exception e){input.setText("");help.setText(e.getMessage());}
         input.setSelection(input.length());
         java.util.concurrent.ExecutorService worker=new java.util.concurrent.ThreadPoolExecutor(
@@ -650,10 +688,25 @@ public class LauncherActivity extends Activity {
         input.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int a,int b,int c){}
             public void onTextChanged(CharSequence s,int a,int b,int c){}
-            public void afterTextChanged(android.text.Editable s){update.run();}
+            public void afterTextChanged(android.text.Editable s){
+                draftDirty[0]=true;
+                input.removeCallbacks(flushDraft);
+                input.postDelayed(flushDraft,250);
+                update.run();
+            }
         });
         selectionUpdate[0]=update;
-        dialog.setOnDismissListener(d->{selectionUpdate[0]=null;revision[0]++;input.removeCallbacks(drawFlags);input.removeCallbacks(refresh);worker.shutdownNow();});
+        flushOpenDraft=flushDraft;
+        dialog.setOnDismissListener(d->{
+            input.removeCallbacks(flushDraft);
+            flushDraft.run();
+            if(flushOpenDraft==flushDraft)flushOpenDraft=null;
+            selectionUpdate[0]=null;
+            revision[0]++;
+            input.removeCallbacks(drawFlags);
+            input.removeCallbacks(refresh);
+            worker.shutdownNow();
+        });
         dialog.setContentView(panel);
         dialog.show();
         Window window=dialog.getWindow();
@@ -697,7 +750,27 @@ public class LauncherActivity extends Activity {
             }
         };
     }
-    private void saveBatch(File root,String[] names,String source){
+    private void loadBatchIntoEditor(File root,String name,android.widget.EditText input){
+        try {
+            input.setText(readBatch(root,name));
+            input.setSelection(input.length());
+        } catch(Exception e){ launchError(e.getMessage()); }
+    }
+
+    private void restoreBatch(File root,File backups,android.widget.EditText input){
+        try {
+            String[] names=BatchLaunch.scripts(backups);
+            batchDialog().setTitle("Restore BAT").setItems(names,(d,i)->{
+                try {
+                    File target=BatchLaunch.scoped(root,names[i]);
+                    StorageText.restoreBatch(target,presetBackup.recoveryDirectory());
+                    loadBatchIntoEditor(root,names[i],input);
+                } catch(Exception e){ launchError(e.getMessage()); }
+            }).setNegativeButton("Cancel",null).show();
+        } catch(Exception e){ launchError(e.getMessage()); }
+    }
+
+    private void saveBatch(File root,String[] names,String source,Runnable finishSave){
         LinearLayout panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         android.widget.EditText name=new android.widget.EditText(this);
@@ -726,13 +799,32 @@ public class LauncherActivity extends Activity {
                     if(!BatchLaunch.scoped(root,n).equals(new File(root.getCanonicalFile(),n)))
                         throw new java.io.IOException("Linked file");
                     StorageText.saveBatch(target,source,presetBackup.recoveryDirectory());
+                    selectSavedBatch(n);
                     dialog.dismiss();
+                    finishSave.run();
                 }catch(Exception e){name.setError(e.getMessage());}
             };
             if(target.exists())batchDialog().setMessage("Overwrite "+n+"?")
                     .setPositiveButton("Overwrite",(d,w)->write.run()).setNegativeButton("Cancel",null).show();
             else write.run();
         });
+    }
+
+    private void selectSavedBatch(String name)throws org.json.JSONException {
+        org.json.JSONObject presets=customPresets();
+        String active=activeCustomPreset(presets);
+        String key=argumentKey();
+        android.content.SharedPreferences.Editor settings=getSharedPreferences("launcher_settings",MODE_PRIVATE).edit()
+                .putString(preset.id+"_batch",name).remove(key);
+        if(active.isEmpty()) settings.putString(preset.id+"_builtin_batch",name);
+        else {
+            presets.getJSONObject(active).put("batch",name);
+            settings.putString("custom_presets",presets.toString());
+        }
+        settings.apply();
+        sessionEdits.remove(key);
+        if(key.equals(runningAudioKey))runningAudioKey=null;
+        syncPresetBackup();
     }
     private RendererMode selectedRenderer() {
         android.content.SharedPreferences settings=getSharedPreferences("launcher_settings",MODE_PRIVATE);
@@ -744,10 +836,12 @@ public class LauncherActivity extends Activity {
 
     private boolean switching;
     private boolean resumed;
+    private LauncherSnowView launcherSnow;
     private LaunchPlan dispatched;
     @Override protected void onResume() {
         super.onResume();
         resumed=true;
+        if (launcherSnow != null) launcherSnow.setRunning(true);
         if (presetBackup != null && !backupAccessPending && pendingDirectPreset == null) checkPresetBackup();
         // A singleInstance task can still be alive during a PID visibility race.
         // Only retry a handoff acknowledged by that task for our exact request.
@@ -763,7 +857,12 @@ public class LauncherActivity extends Activity {
         }
         clearFinishedAudio();
     }
-    @Override protected void onPause() { resumed=false; super.onPause(); }
+    @Override protected void onPause() {
+        if(flushOpenDraft!=null)flushOpenDraft.run();
+        resumed=false;
+        if (launcherSnow != null) launcherSnow.setRunning(false);
+        super.onPause();
+    }
     private void clearFinishedAudio(){
         if(runningAudioKey!=null && GameSession.pid(this)==0){
             sessionEdits.remove(runningAudioKey);
@@ -826,6 +925,7 @@ public class LauncherActivity extends Activity {
         launchPreset(renderer,emergency,null);
     }
     private void launchPreset(RendererMode renderer, boolean emergency,String demo) {
+        if(flushOpenDraft!=null)flushOpenDraft.run();
         clearFinishedAudio();
         if (switching) return;
         final File root=resourceRoot();
@@ -956,7 +1056,7 @@ public class LauncherActivity extends Activity {
             dispatched=plan;
             switching=true;
             startActivity(intent);
-            if(!plan.emergency){
+            if(!plan.emergency && !plan.injected){
                 if(runningAudioKey!=null && !runningAudioKey.equals(plan.presetKey))
                     sessionEdits.remove(runningAudioKey);
                 runningAudioKey=sessionEdits.containsKey(plan.presetKey)?plan.presetKey:null;
@@ -1066,8 +1166,10 @@ public class LauncherActivity extends Activity {
                 Matrix rotation = new Matrix();
                 rotation.postRotate(90f);
                 Bitmap rotated = Bitmap.createBitmap(source, 0, 0, source.getWidth(), source.getHeight(), rotation, true);
-                banner.setImageBitmap(rotated);
-                source.recycle();
+                Bitmap artwork = LauncherSnowView.withFestiveHat(rotated);
+                banner.setImageBitmap(artwork);
+                if (artwork != rotated) rotated.recycle();
+                if (source != rotated) source.recycle();
             }
         } catch (Exception ignored) { }
         }
@@ -1213,8 +1315,20 @@ public class LauncherActivity extends Activity {
         launch.setOnClickListener(view -> launchPreset(selectedRenderer()));
         styleLauncherButton(launch, accent, textPrimary, density);
         footer.addView(launch, new LinearLayout.LayoutParams(-1, (int) (58 * density)));
-        root.addView(footer, new LinearLayout.LayoutParams(-1, -2));
-        setContentView(root);
+        FrameLayout footerStack = new FrameLayout(this);
+        footerStack.addView(footer, new FrameLayout.LayoutParams(-1, -2));
+        int snowbankHeight = Math.round(16f * density);
+        footerStack.addView(LauncherSnowView.snowbank(this),
+                new FrameLayout.LayoutParams(-1, snowbankHeight, Gravity.BOTTOM));
+        root.addView(footerStack, new LinearLayout.LayoutParams(-1, -2));
+        if (launcherSnow != null) launcherSnow.setRunning(false);
+        FrameLayout stack = new FrameLayout(this);
+        stack.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        launcherSnow = new LauncherSnowView(this);
+        stack.addView(launcherSnow, new FrameLayout.LayoutParams(-1, -1));
+        launcherSnow.setRunning(resumed);
+        // Actual Dialog windows render above this activity, not inside it.
+        setContentView(stack);
     }
 
     private boolean writeRendererConfig(RendererMode renderer) {

@@ -21,6 +21,7 @@ extern "C" double AndroidGetDisplayRefreshRate(void)
 #include <SDL_system.h>
 
 #include "android_host.h"
+#ifndef EDUKE_ANDROID_LEGACY_ADAPTER
 #include "demo.h"
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -46,6 +47,7 @@ Java_com_codex_eduke32_GameActivity_nativeDemoPreview(JNIEnv *, jclass, jint tic
 {
     Demo_AndroidPreview(tick);
 }
+#endif
 #include "compat.h"
 #include "in_android.h"
 #ifdef POLYMER

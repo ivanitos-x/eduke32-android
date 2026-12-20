@@ -394,7 +394,8 @@ void APIENTRY_GL4ES gl4es_glDeleteTextures(GLsizei n, const GLuint *textures) {
                         glstate->actual_tex2d[a] = 0;
                         found = 1;
                     }
-                    if(found)
+                    // Deleting a lower unit must not drop deferred binds on higher units.
+                    if(found && glstate->bound_changed < a+1)
                         glstate->bound_changed = a+1;
                 }
                 gles_glDeleteTextures(1, &tex->glname);

@@ -28,6 +28,43 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "screens.h"
 
 #include "vfs.h"
+#if DUKE_DEMO_PROBE
+#include <jni.h>
+#include <SDL_system.h>
+#include <vector>
+extern unsigned demoLightBindings, demoShadowBindings;
+
+// Debug-only, single-use test requested in the app's private files directory.
+static bool Demo_TakeProbe()
+{
+    char path[BMAX_PATH];
+    auto const dir = SDL_AndroidGetInternalStoragePath();
+    return dir && snprintf(path, sizeof(path), "%s/polymer-probe.request", dir) < int(sizeof(path))
+        && remove(path) == 0;
+}
+
+static bool Demo_EncodeFrame(int frame)
+{
+    auto env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
+    if (!env || env->PushLocalFrame(8) < 0) return false;
+    auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    auto method = activity ? env->GetMethodID(env->GetObjectClass(activity), "probeFrame", "(Ljava/nio/ByteBuffer;IIIII)Z") : nullptr;
+    bool ok = false;
+    if (method && xdim > 0 && ydim > 0)
+    {
+        std::vector<uint8_t> pixels(size_t(xdim)*ydim*4);
+        videoBeginDrawing();
+        glReadPixels(0, 0, xdim, ydim, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        videoEndDrawing();
+        auto data = env->NewDirectByteBuffer(pixels.data(), pixels.size());
+        if (data && glGetError() == GL_NO_ERROR)
+            ok = env->CallBooleanMethod(activity, method, data, xdim, ydim, frame, int(demoLightBindings), int(demoShadowBindings));
+    }
+    if (env->ExceptionCheck()) { env->ExceptionDescribe(); env->ExceptionClear(); ok = false; }
+    env->PopLocalFrame(nullptr);
+    return ok;
+}
+#endif
 
 #ifdef __ANDROID__
 #include <atomic>
@@ -602,6 +639,9 @@ int32_t G_PlaybackDemo(void)
 #ifdef __ANDROID__
     DemoUiScope demoUiScope;
     bool directDemo = false;
+#if DUKE_DEMO_PROBE
+    int probeFrame = -1;
+#endif
     char directDemoPath[BMAX_PATH]{};
     int restartSeek = 0, restartPaused = 0, seekPreview = 0;
 #endif
@@ -643,6 +683,10 @@ RECHECK:
     if (!g_netServer && ud.multimode < 2)
         foundemo = G_OpenDemoRead(g_whichDemo);
 
+#ifdef __ANDROID__
+    if (explicitDemo && !foundemo)
+        G_GameExit("Cannot play requested demo.");
+#endif
     if (foundemo == 0)
     {
         ud.recstat = 0;
@@ -717,6 +761,9 @@ RECHECK:
         }
         if (g_demo_paused) S_PauseSounds(true);
         LOG_F(INFO, "Explicit demo started without menu");
+#if DUKE_DEMO_PROBE
+        if (Demo_TakeProbe()) probeFrame = 0;
+#endif
     }
     else
 #endif
@@ -848,6 +895,15 @@ RECHECK:
             if (g_demo_stopProfile)
                 Demo_FinishProfile();
 
+#if DUKE_DEMO_PROBE
+            if (probeFrame >= 0)
+            {
+                static_assert(TICRATE == 120 && TICSPERFRAME == 4, "Unexpected Duke clock");
+                if (!directDemo || g_demo_goalCnt || g_demo_paused || videoGetRenderMode() != REND_POLYMER)
+                    G_GameExit("Polymer demo probe interrupted");
+                totalclock = TICSPERFRAME + probeFrame * 2;
+            }
+#endif
             while (totalclock >= (lockclock+TICSPERFRAME)
                 //                   || (ud.reccnt > REALGAMETICSPERSEC*2 && ud.pause_on)
                 || (g_demo_goalCnt>0 && g_demo_cnt<g_demo_goalCnt))
@@ -1032,6 +1088,22 @@ nextdemo_nomenu:
         if (Demo_IsProfiling())
             totalclock += TICSPERFRAME;
 
+#if DUKE_DEMO_PROBE
+        if (probeFrame >= 0)
+        {
+            // One new simulation state per pair, two independent world draws.
+            if (!foundemo || lockclock != (1 + probeFrame / 2) * TICSPERFRAME)
+                G_GameExit("Unexpected demo simulation clock");
+            int const ratio = (probeFrame & 1) * 32768;
+            demoLightBindings = demoShadowBindings = 0;
+            G_DrawRooms(screenpeek, ratio);
+            G_DisplayRest(ratio);
+            if (videoGetRenderMode() != REND_POLYMER || !Demo_EncodeFrame(probeFrame))
+                G_GameExit("Polymer demo frame failed");
+            if (++probeFrame == 60) G_GameExit();
+            continue;
+        }
+#endif
         if (engineFPSLimit((g_player[myconnectindex].ps->gm & MODE_MENU) == MODE_MENU))
         {
             G_HandleLocalKeys();

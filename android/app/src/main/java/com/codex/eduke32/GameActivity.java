@@ -24,6 +24,21 @@ import android.window.OnBackInvokedDispatcher;
 import org.libsdl.app.SDLActivity;
 
 public final class GameActivity extends SDLActivity {
+    private PolymerProbe probe;
+
+    // Called synchronously by Duke's render thread. The native buffer expires on return.
+    private boolean probeFrame(java.nio.ByteBuffer pixels, int width, int height, int frame, int lights, int shadows) {
+        if (!org.libsdl.app.BuildConfig.DEBUG) return false;
+        try {
+            if (frame == 0) probe = new PolymerProbe(getFilesDir());
+            probe.write(pixels, width, height, frame, lights, shadows);
+            return true;
+        } catch (Exception failure) {
+            android.util.Log.e("PolymerProbe", "Export failed", failure);
+            if (probe != null) probe.close();
+            return false;
+        }
+    }
     private static final int ACTION_FIRE = 0;
     private static final int ACTION_JUMP = 1;
     private static final int ACTION_USE = 2;
@@ -42,7 +57,7 @@ public final class GameActivity extends SDLActivity {
     private OnBackInvokedCallback systemBackCallback;
 
     private static native void nativeRuntimeOptions(boolean diagnostics, boolean mp3, int options);
-    private static native void nativeWorldTap(float x, float y);
+    private static native void nativeWorldTap(float x, float y, float capX, float capY);
     private volatile int worldOptions;
     private boolean interactive() { return (worldOptions & 4) != 0; }
     private boolean hideUse() { return interactive() && (worldOptions & 8) == 0; }
@@ -792,8 +807,10 @@ public final class GameActivity extends SDLActivity {
                 if (dx*dx + dy*dy > slop*slop) { tapId = -1; return; }
             }
             if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                if (activity.interactive() && hitButton(event.getX(),event.getY()) < 0)
-                    nativeWorldTap(p.x/getWidth(), p.y/getHeight());
+                if (activity.interactive() && hitButton(event.getX(),event.getY()) < 0) {
+                    float capPixels=12f*getResources().getDisplayMetrics().density;
+                    nativeWorldTap(p.x/getWidth(), p.y/getHeight(),capPixels/getWidth(),capPixels/getHeight());
+                }
                 tapId = -1;
             }
         }
@@ -859,7 +876,7 @@ public final class GameActivity extends SDLActivity {
         }
         private void cancelPointers() {
             tapId = -1;
-            if (activity.interactive()) nativeWorldTap(-1,-1);
+            if (activity.interactive()) nativeWorldTap(-1,-1,0,0);
             mapPanPointer = -1;
             mapRotationActive = false;
             keyPointers.clear();

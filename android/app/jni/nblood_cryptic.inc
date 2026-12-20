@@ -74,6 +74,26 @@ static void appendCryptic()
     crypticEpisode = gEpisodeCount++;
 }
 
+// The User Map picker and -map feed the same level entry point.
+static bool selectCrypticMap(const char *path)
+{
+    if (crypticEpisode < 0 || !path || gGameOptions.nGameType != kGameTypeSinglePlayer) return false;
+    if (path[0] == '.' && path[1] == '/') path += 2;
+    if (strpbrk(path, "/\\:")) return false;
+    auto const dot = strrchr(path, '.');
+    if (dot && Bstrcasecmp(dot, ".map")) return false;
+    size_t const length = dot ? size_t(dot - path) : strlen(path);
+    auto const &episode = gEpisodeInfo[crypticEpisode];
+    for (int level = 0; level < episode.nLevels; ++level)
+    {
+        auto const name = episode.levelsInfo[level].Filename;
+        if (strlen(name) != length || Bstrncasecmp(name, path, length)) continue;
+        levelSetupOptions(crypticEpisode, level);
+        return true;
+    }
+    return false;
+}
+
 void androidEpisodeArt(const GAMEOPTIONS &opt)
 {
     bool cryptic = crypticEpisode >= 0 && opt.nEpisode == crypticEpisode &&
