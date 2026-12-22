@@ -39,6 +39,13 @@
 
 #ifdef __ANDROID__
 # include <android/log.h>
+# ifdef EDUKE_ANDROID_VOIDSW
+#  include <EGL/egl.h>
+#  include <atomic>
+extern void SW_StartupTrace(const char *, ...);
+static std::atomic<bool> swInvalidateTextures{false};
+static std::atomic<bool> swContextReplaced{false};
+# endif
 # include "android_touch_input.h"
 # include <jni.h>
 #elif defined __APPLE__
@@ -96,6 +103,16 @@ static int sdl_minimized;
 #if SDL_MAJOR_VERSION >= 2
 static SDL_Window *sdl_window;
 static SDL_GLContext sdl_context;
+#ifdef EDUKE_ANDROID_VOIDSW
+// SDL can deliver lifecycle notifications on the Activity thread. The GL owner
+// is the SDL thread, after event pumping has rebound the Android drawable.
+static bool swGLCurrent()
+{
+    return sdl_window && sdl_context && SDL_GL_GetCurrentWindow() == sdl_window &&
+           SDL_GL_GetCurrentContext() == sdl_context && eglGetCurrentDisplay() != EGL_NO_DISPLAY &&
+           eglGetCurrentContext() != EGL_NO_CONTEXT && eglGetCurrentSurface(EGL_DRAW) != EGL_NO_SURFACE;
+}
+#endif
 static int vsync_unsupported;
 #endif
 
@@ -401,7 +418,9 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
             return 0;
 #endif
         case SDL_APP_LOWMEMORY:
-#ifdef USE_OPENGL
+#ifdef EDUKE_ANDROID_VOIDSW
+            swInvalidateTextures.store(true);
+#elif defined(USE_OPENGL)
             gltexinvalidatetype(INVALIDATE_ALL);
 #endif
             return 0;
@@ -411,7 +430,9 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
             if (AndroidProbeEnabled()) LOG_F(INFO, "Android app entering background; game paused.");
             return 0;
         case SDL_APP_DIDENTERBACKGROUND:
-#ifdef USE_OPENGL
+#ifdef EDUKE_ANDROID_VOIDSW
+            swInvalidateTextures.store(true);
+#elif defined(USE_OPENGL)
             gltexinvalidatetype(INVALIDATE_ALL);
 #endif
             // tear down video?
@@ -427,6 +448,9 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
             if (AndroidProbeEnabled()) LOG_F(INFO, "Android app resumed; waiting for renderer refresh.");
             return 0;
         case SDL_RENDER_DEVICE_RESET:
+#ifdef EDUKE_ANDROID_VOIDSW
+            swContextReplaced.store(true);
+#endif
             mobile_video_reset_pending = 1;
             LOG_F(WARNING, "Android OpenGL context was recreated; rebuilding renderer resources.");
             return 1;
@@ -2015,8 +2039,23 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
                                           g_windowPosValid ? g_windowPos.y : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(display), x, y,
                                         SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | borderless);
 
+#ifdef EDUKE_ANDROID_VOIDSW
+        SW_StartupTrace("SDL window=%d requested=%dx%d bpp=%d", !!sdl_window, x, y, c);
+#endif
         if (sdl_window)
             sdl_context = SDL_GL_CreateContext(sdl_window);
+#ifdef EDUKE_ANDROID_VOIDSW
+        SW_StartupTrace("SDL context=%d EGL current=%d", !!sdl_context, swGLCurrent());
+        if (sdl_context && !swGLCurrent())
+        {
+            if (SDL_GL_MakeCurrent(sdl_window, sdl_context) != 0 || !swGLCurrent())
+            {
+                SW_StartupTrace("SDL could not bind EGL drawable");
+                destroy_window_resources();
+                return -1;
+            }
+        }
+#endif
 
         if (!sdl_window || !sdl_context)
         {
@@ -2032,6 +2071,9 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
         }
 
 #if defined(__ANDROID__) && defined(EDUKE32_GLES)
+#ifdef EDUKE_ANDROID_VOIDSW
+        SW_StartupTrace("GL4ES load begin");
+#endif
         if (!AndroidLoadGL4ES(gladLoadGLLoader))
         {
             SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "Could not load GL4ES OpenGL functions");
@@ -2041,6 +2083,9 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
         gladLoadGLES2Loader(SDL_GL_GetProcAddress);
 #else
         gladLoadGLLoader(SDL_GL_GetProcAddress);
+#endif
+#ifdef EDUKE_ANDROID_VOIDSW
+        SW_StartupTrace("GL4ES load done version=%d.%d nogl=%d", GLVersion.major, GLVersion.minor, nogl);
 #endif
         if (GLVersion.major < 2)
         {
@@ -2221,6 +2266,9 @@ void videoShowFrame(int32_t w)
 #ifdef __ANDROID__
     AndroidPublishTouchMode();
     if (mobile_halted || !appactive) return;
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (!nogl && !swGLCurrent()) return;
+#endif
     if (bpp == 8
 #ifdef USE_OPENGL
         && nogl
@@ -2278,6 +2326,11 @@ void videoShowFrame(int32_t w)
         }
         else
         {
+#ifdef EDUKE_ANDROID_VOIDSW
+            static bool firstBlit = true;
+            if (firstBlit) SW_StartupTrace("Classic first GLES palette blit %dx%d", xdim, ydim);
+            firstBlit = false;
+#endif
             glsurface_blitBuffer();
         }
 #if SDL_MAJOR_VERSION >= 2
@@ -2320,7 +2373,15 @@ void videoShowFrame(int32_t w)
 #ifdef __ANDROID__
             androidTracePresent();
 #endif
+#ifdef EDUKE_ANDROID_VOIDSW
+            static int submitted = 0;
+            if (!submitted) SW_StartupTrace("first SDL swap begin");
+#endif
             SDL_GL_SwapWindow(sdl_window);
+#ifdef EDUKE_ANDROID_VOIDSW
+            if (submitted < 30 && (++submitted == 1 || submitted == 30))
+                SW_StartupTrace("SDL swap complete frame=%d", submitted);
+#endif
 #else
             SDL_GL_SwapBuffers();
 #endif
@@ -3107,6 +3168,24 @@ int32_t handleevents(void)
     }
 
     rv = handleevents_pollsdl();
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (!nogl && sdl_window && !mobile_halted && appactive && !sdl_minimized &&
+        SDL_GL_GetCurrentWindow() == sdl_window && SDL_GL_GetCurrentContext())
+    {
+        if (swContextReplaced.exchange(false))
+        {
+            // SDL owns the replacement. Never destroy the old handle or delete
+            // its palette objects using object names in the new context.
+            sdl_context = SDL_GL_GetCurrentContext();
+            extern void SW_ForgetLostPaletteGL();
+            SW_ForgetLostPaletteGL();
+            mobile_video_reset_pending = 1;
+            SW_StartupTrace("SDL replaced EGL context");
+        }
+        if (swGLCurrent() && swInvalidateTextures.exchange(false) && bpp > 8)
+            gltexinvalidatetype(INVALIDATE_ALL);
+    }
+#endif
 #ifdef __ANDROID__
     androidRestoreSurface();
 #endif

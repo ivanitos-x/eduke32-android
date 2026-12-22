@@ -11822,52 +11822,90 @@ int32_t saveboard(const char *filename, const vec3_t *dapos, int16_t daang, int1
 
 #define YSAVES ((xdim*MAXSPRITES)>>7)
 
-static void videoAllocateBuffers(void)
+static void videoSetScratchDimensions()
+{
+    horizlookup  = lookups;
+    horizlookup2 = lookups + (ydim << 2);
+    horizycent   = (ydim << 2) >> 1;
+    ysavecnt = YSAVES;
+    nodesperline = tabledivide32_noinline(YSAVES, ydim);
+}
+
+#ifdef __ANDROID__
+static vec2_t videoScratchSize;
+static bool videoCaptureView;
+#endif
+
+static void videoAllocateScratch(int32_t width, int32_t height)
 {
     int32_t i;
     // Needed for the game's TILT_SETVIEWTOTILE_320.
-    const int32_t clamped_ydim = max(ydim, 320);
+    const int32_t clamped_ydim = max(height, 320);
 
     struct
     {
         void **ptr;
         size_t size;
     } dynarray[] = {
-          { (void **)&smost, YSAVES * sizeof(int16_t) },
-          { (void **)&umost, xdim * sizeof(int16_t) },
-          { (void **)&dmost, xdim * sizeof(int16_t) },
-          { (void **)&startumost, xdim * sizeof(int16_t) },
-          { (void **)&startdmost, xdim * sizeof(int16_t) },
-          { (void **)&bakumost, xdim * sizeof(int16_t) },
-          { (void **)&bakdmost, xdim * sizeof(int16_t) },
-          { (void **)&uplc, xdim * sizeof(int16_t) },
-          { (void **)&dplc, xdim * sizeof(int16_t) },
-          { (void **)&uwall, xdim * sizeof(int16_t) },
-          { (void **)&dwall, xdim * sizeof(int16_t) },
-          { (void **)&swplc, xdim * sizeof(int32_t) },
-          { (void **)&lplc, xdim * sizeof(int32_t) },
-          { (void **)&swall, xdim * sizeof(int32_t) },
+          { (void **)&smost, ((width * MAXSPRITES) >> 7) * sizeof(int16_t) },
+          { (void **)&umost, width * sizeof(int16_t) },
+          { (void **)&dmost, width * sizeof(int16_t) },
+          { (void **)&startumost, width * sizeof(int16_t) },
+          { (void **)&startdmost, width * sizeof(int16_t) },
+          { (void **)&bakumost, width * sizeof(int16_t) },
+          { (void **)&bakdmost, width * sizeof(int16_t) },
+          { (void **)&uplc, width * sizeof(int16_t) },
+          { (void **)&dplc, width * sizeof(int16_t) },
+          { (void **)&uwall, width * sizeof(int16_t) },
+          { (void **)&dwall, width * sizeof(int16_t) },
+          { (void **)&swplc, width * sizeof(int32_t) },
+          { (void **)&lplc, width * sizeof(int32_t) },
+          { (void **)&swall, width * sizeof(int32_t) },
 #ifdef HIGH_PRECISION_SPRITE
-          { (void **)&swallf, xdim * sizeof(float) },
+          { (void **)&swallf, width * sizeof(float) },
 #endif
-          { (void **)&lwall, (xdim + 4) * sizeof(int32_t) },
-          { (void **)&radarang2, xdim * sizeof(int32_t) },
+          { (void **)&lwall, (width + 4) * sizeof(int32_t) },
+          { (void **)&radarang2, width * sizeof(int32_t) },
           { (void **)&dotp1, clamped_ydim * sizeof(intptr_t) },
           { (void **)&dotp2, clamped_ydim * sizeof(intptr_t) },
           { (void **)&lastx, clamped_ydim * sizeof(int32_t) },
-          { (void **)&mirrorBuffer, (size_t) (xdim * ydim)},
-          { (void **)&lookups, (ydim << 2) * (sizeof(lookups[0]) << 1) },
+          { (void **)&mirrorBuffer, size_t(width) * height },
+          { (void **)&lookups, (height << 2) * (sizeof(lookups[0]) << 1) },
       };
 
     for (i = 0; i < (signed)ARRAY_SIZE(dynarray); i++)
         *dynarray[i].ptr = Xrealloc(*dynarray[i].ptr, dynarray[i].size);
 
-    horizlookup  = lookups;
-    horizlookup2 = lookups + (ydim << 2);
-    horizycent   = (ydim << 2) >> 1;
+#ifdef __ANDROID__
+    videoScratchSize = { width, height };
+#endif
+}
 
-    ysavecnt = YSAVES;
-    nodesperline = tabledivide32_noinline(YSAVES, ydim);
+#ifdef __ANDROID__
+// Change Build's render coordinates without reconfiguring SDL's drawable or GL context.
+void videoSetCaptureView(int32_t width, int32_t height, int32_t stride, bool active)
+{
+    if (width > videoScratchSize.x || height > videoScratchSize.y)
+        videoAllocateScratch(max(width, videoScratchSize.x), max(height, videoScratchSize.y));
+    videoCaptureView = active;
+    xdim = width;
+    ydim = height;
+#ifdef USE_OPENGL
+    fxdim = float(width);
+    fydim = float(height);
+    polymost2d = 0;
+#endif
+    bytesperline = stride;
+    calc_ylookup(stride, height);
+    videoSetScratchDimensions();
+    oxyaspect = oxdimen = oviewingrange = -1;
+}
+#endif
+
+static void videoAllocateBuffers(void)
+{
+    videoAllocateScratch(xdim, ydim);
+    videoSetScratchDimensions();
 
 #ifdef RENDERTYPESDL
     if (videoGetRenderMode() == REND_CLASSIC)
@@ -13829,7 +13867,11 @@ void videoSetCorrectedAspect()
         const int32_t xd = setaspect_new_use_dimen ? xdimen : xdim;
         const int32_t yd = setaspect_new_use_dimen ? ydimen : ydim;
 
-        if (fullscreen && !setaspect_new_use_dimen)
+        if (fullscreen && !setaspect_new_use_dimen
+#ifdef __ANDROID__
+            && !videoCaptureView
+#endif
+        )
         {
             const int32_t screenw = r_screenxy/100;
             const int32_t screenh = r_screenxy%100;
@@ -14169,7 +14211,11 @@ void renderRestoreTarget(void)
     if (setviewcnt <= 0) return;
     setviewcnt--;
 
-    offscreenrendering = (setviewcnt>0);
+    offscreenrendering = (setviewcnt > 0
+#ifdef __ANDROID__
+                          || videoCaptureView
+#endif
+    );
 #ifdef USE_OPENGL
     if (setviewcnt == 0)
     {

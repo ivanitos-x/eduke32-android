@@ -47,6 +47,10 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "_config.h"
 
 #include "renderlayer.h"
+#ifdef EDUKE_ANDROID_VOIDSW
+#include "polymer.h"
+extern SWBOOL LocationInfo;
+#endif
 
 #if defined RENDERTYPESDL && defined SDL_TARGET && SDL_TARGET > 1
 # include "sdl_inc.h"
@@ -381,7 +385,11 @@ void CONFIG_SetDefaults(void)
         ud_setup.ScreenHeight = 768;
     }
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    ud_setup.ScreenBPP = 8;
+#else
     ud_setup.ScreenBPP = 32;
+#endif
     FXToggle = 1;
     MusicToggle = 1;
     FXDevice = 0;
@@ -701,7 +709,26 @@ int32_t CONFIG_ReadSetup(void)
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "ScreenWidth",&ud_setup.ScreenWidth);
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "ScreenHeight",&ud_setup.ScreenHeight);
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "ScreenBPP", &ud_setup.ScreenBPP);
+#ifdef EDUKE_ANDROID_VOIDSW
+    int32_t usePolymer = 0;
+    SCRIPT_GetNumber(scripthandle, "Screen Setup", "Polymer", &usePolymer);
+    if (ud_setup.ScreenBPP != 32) ud_setup.ScreenBPP = 8;
+    glrendmode = ud_setup.ScreenBPP == 32 && usePolymer ? REND_POLYMER : REND_POLYMOST;
+    auto loadOption=[&](const char *name,int32_t &value,int lo,int hi) {
+        int32_t v=value; SCRIPT_GetNumber(scripthandle,"Screen Setup",name,&v); value=clamp(v,lo,hi);
+    };
+    loadOption("YShearing",r_yshearing,0,1);
+    loadOption("PolymerLights",pr_lighting,0,2);
+    loadOption("PolymerLightCount",r_pr_maxlightpasses,1,PR_MAXPLANELIGHTS);
+    loadOption("PolymerShadows",pr_shadows,0,1);
+    loadOption("PolymerShadowCount",pr_shadowcount,1,64);
+    loadOption("PolymerShadowResolution",pr_shadowdetail,0,6);
+    int32_t fpsCounter=LocationInfo;loadOption("FPSCounter",fpsCounter,0,1);LocationInfo=fpsCounter;
+    int32_t maxFps=r_maxfps;SCRIPT_GetNumber(scripthandle,"Screen Setup","MaxFPS",&maxFps);
+    if(maxFps==-2 || maxFps==-1 || (maxFps>=30 && maxFps<=1000)) r_maxfps=maxFps;
+#else
     if (ud_setup.ScreenBPP < 8) ud_setup.ScreenBPP = 8;
+#endif
 
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "MaxRefreshFreq", (int32_t *)&maxrefreshfreq);
 
@@ -799,6 +826,18 @@ void CONFIG_WriteSetup(void)
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenHeight",ud_setup.ScreenHeight,FALSE,FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenMode",ud_setup.ScreenMode,FALSE,FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenBPP",ud_setup.ScreenBPP,FALSE,FALSE);
+#ifdef EDUKE_ANDROID_VOIDSW
+    SCRIPT_PutNumber(scripthandle, "Screen Setup", "Polymer", videoGetRenderMode() == REND_POLYMER, FALSE, FALSE);
+    auto saveOption=[&](const char *name,int32_t value) {SCRIPT_PutNumber(scripthandle,"Screen Setup",name,value,FALSE,FALSE);};
+    saveOption("YShearing",r_yshearing);
+    saveOption("PolymerLights",pr_lighting);
+    saveOption("PolymerLightCount",r_pr_maxlightpasses);
+    saveOption("PolymerShadows",pr_shadows);
+    saveOption("PolymerShadowCount",pr_shadowcount);
+    saveOption("PolymerShadowResolution",pr_shadowdetail);
+    saveOption("FPSCounter",LocationInfo!=0);
+    saveOption("MaxFPS",r_maxfps);
+#endif
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "MaxRefreshFreq",maxrefreshfreq,FALSE,FALSE);
 
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "GLTextureMode",gltexfiltermode,FALSE,FALSE);

@@ -1387,6 +1387,11 @@ static void prelevel(int g)
     G_SetupRotfixedSprites();
     G_SetupLightSwitches();
     G_SetupSpecialWalls();
+#if defined(__ANDROID__) && defined(POLYMER)
+    if (videoGetRenderMode() == REND_POLYMER)
+        for (int i = 0; i < g_mirrorCount; ++i)
+            polymer_invalidateMirrorSector(g_mirrorSector[i]);
+#endif
 }
 
 

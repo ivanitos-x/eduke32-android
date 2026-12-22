@@ -944,26 +944,20 @@ void CONFIG_SaveAndroidTouchSettings(void)
         LOG_F(WARNING, "Cannot save Android touch settings: %s", strerror(errno));
 }
 
+#include "android_core_input.h"
 void CONFIG_LoadAndroidTouchSettings(void)
 {
     char const *path = getenv("EDUKE32_TOUCH_SETTINGS");
     if (!path) return;
-    FILE *file = fopen(path, "r");
-    if (!file)
-    {
-        // Import the effective values from the previous per-game setup once.
-        if (errno == ENOENT) CONFIG_SaveAndroidTouchSettings();
-        return;
-    }
-    float pitch, yaw, move, strafe;
-    int const count = fscanf(file, "%f %f %f %f", &pitch, &yaw, &move, &strafe);
-    fclose(file);
-    auto const valid = [](float value) { return value >= 1.f && value <= 9.f; };
-    if (count != 4 || !valid(pitch) || !valid(yaw) || !valid(move) || !valid(strafe))
+    CoreInput::Settings values;
+    auto const status = CoreInput::loadSettings(path, values);
+    if (status == CoreInput::Load::Missing) { CONFIG_SaveAndroidTouchSettings(); return; }
+    if (status != CoreInput::Load::Ready)
     {
         LOG_F(WARNING, "Ignoring invalid Android touch settings");
         return;
     }
+    auto const [pitch, yaw, move, strafe] = values;
     droidinput.pitch_sens = pitch;
     droidinput.yaw_sens = yaw;
     droidinput.forward_sens = move;

@@ -12,9 +12,8 @@ $nbloodCheckout = 'C:/path/to/pinned/NBlood'
 .\android\gradlew.bat -p android "-PnbloodSourceDir=$nbloodCheckout" assembleDebug
 ```
 
-The debug build enables the Blood preset in the separate package
-`com.codex.eduke32.nbloodtest`. To build the same preset alongside the other
-games in the standard `com.codex.eduke32` package, use the release build:
+Complete packages require the pinned checkout. The Debug package is
+`com.codex.eduke32.debug`. The Release package is `com.codex.eduke32`:
 
 ```powershell
 .\android\gradlew.bat -p android "-PnbloodSourceDir=$nbloodCheckout" assembleRelease
@@ -37,6 +36,3 @@ A clean checkout needs ARM64 `libredneck.so` and `libexhumed.so` in
 two `lib/arm64-v8a/` entries from the verified Android 0.9.8 APK for this
 integration baseline. Packaging checks the final APK for all enabled engines
 and the shared SDL, menu, and C++ libraries.
-
-Pass `-PnbloodTestPackage=true` to build the release variant under
-`com.codex.eduke32.nbloodtest` for side-by-side testing.

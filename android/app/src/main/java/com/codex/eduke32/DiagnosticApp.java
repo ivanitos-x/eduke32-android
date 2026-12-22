@@ -141,7 +141,7 @@ public final class DiagnosticApp extends Application {
             out.println("\n=== Latest launch attempt "+latest+" ===");
             for(String source:new String[]{"launcher-startup.txt","game-startup.txt"})
                 appendAttempt(out,new File(directory,source),latest);
-            GameDiagnostics.Session session=GameDiagnostics.append(context,out);
+            GameDiagnostics.Session session=GameDiagnostics.append(context,out,latest);
             if (session!=null) appendWarnings(context,out,session);
             File[] diagnostics=new File(context.getFilesDir(),"diagnostics").listFiles();
             if(diagnostics!=null) {

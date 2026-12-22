@@ -17,6 +17,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -49,6 +50,7 @@ public class LauncherActivity extends Activity {
 
     private File baseConfigDir() { return new File(getFilesDir(), ".config/eduke32"); }
     private File presetConfigDir() {
+        if (preset == GamePreset.SHADOWWARRIOR) return new File(baseConfigDir(), "presets/shadowwarrior");
         File direct=DirectGameStorage.selected(this,preset);
         if (direct != null && preset == GamePreset.NBLOOD) return new File(direct, "nblood-android");
         if(direct!=null)return direct;
@@ -90,7 +92,8 @@ public class LauncherActivity extends Activity {
             String detail = option == GamePreset.NBLOOD ? "Original Blood 1.21" :
                     option == GamePreset.BLOODCM ? "Blood Crossmatching" :
                     option == GamePreset.REDNECK ? "Redneck and Rides Again" :
-                    option == GamePreset.EXHUMED ? "PCExhumed DOS game data" : "Original game & Duke mods";
+                    option == GamePreset.EXHUMED ? "PCExhumed DOS game data" :
+                    option == GamePreset.SHADOWWARRIOR ? "Original Shadow Warrior SW.GRP" : "Original game & Duke mods";
             addLauncherAction(panel, selected ? "✓" : option == GamePreset.BLOODCM ? "BCM" : "D3D",
                     option.title, selected ? "Selected · " + detail : detail, () -> {
                         if (!selectBuiltInPreset(option)) return;
@@ -304,9 +307,12 @@ public class LauncherActivity extends Activity {
             if (!folder.isAbsolute() || !folder.isDirectory())
                 throw new java.io.IOException("The saved game folder is missing");
             String batch = entry.optString("batch");
-            if (!batch.isEmpty() && (!batch.equals(new File(batch).getName()) || !new File(folder, batch).isFile()))
-                throw new java.io.IOException("The saved launch script is missing");
-            DirectGameStorage.checkWritable(folder);
+            if (!batch.isEmpty()) {
+                if (!batch.equals(new File(batch).getName())) throw new java.io.IOException("Invalid saved BAT name");
+                readBatch(folder,batch);
+            }
+            if (base == GamePreset.SHADOWWARRIOR) DirectGameStorage.checkReadable(folder);
+            else DirectGameStorage.checkWritable(folder);
             rememberBuiltInPreset(base);
             DirectGameStorage.bind(this, base, folder);
             getSharedPreferences("launcher_settings", MODE_PRIVATE).edit()
@@ -364,6 +370,8 @@ public class LauncherActivity extends Activity {
 
     private final java.util.Map<String,String> sessionEdits=new java.util.HashMap<>();
     private String runningAudioKey;
+    private Runnable flushOpenDraft;
+    private File argumentDraft(){return new File(getFilesDir(),"launch-arguments.draft");}
     private boolean mp3Enabled(){
         return getSharedPreferences("runtime_options", MODE_PRIVATE).getBoolean("mp3",true);
     }
@@ -379,6 +387,10 @@ public class LauncherActivity extends Activity {
 
     private String readBatch(File root,String name)throws java.io.IOException {
         File file=BatchLaunch.scoped(root,name);
+        if(file!=null && !file.exists() && presetBackup!=null){
+            File backups=StorageText.batchBackups(root,presetBackup.recoveryDirectory());
+            file=BatchLaunch.scoped(backups,name);
+        }
         if(file==null || !file.isFile() || file.length()>65536)
             throw new java.io.IOException("Missing or oversized script");
         return StorageText.read(file);
@@ -451,6 +463,22 @@ public class LauncherActivity extends Activity {
         input.setTextSize(15);
         input.setTypeface(android.graphics.Typeface.MONOSPACE);
         input.setLines(2);
+        boolean[] draftDirty={false};
+        Runnable flushDraft=()->{
+            if(!draftDirty[0])return;
+            try {
+                StorageText.writeDraft(argumentDraft(),key,input.getText().toString());
+                draftDirty[0]=false;
+            } catch(java.io.IOException e){input.setError(e.getMessage());}
+        };
+        Runnable finishSave=()->{
+            try {
+                if(StorageText.readDraft(argumentDraft(),key)!=null)
+                    java.nio.file.Files.deleteIfExists(argumentDraft().toPath());
+                draftDirty[0]=false;
+            } catch(java.io.IOException e){launchError(e.getMessage());}
+            dialog.dismiss();
+        };
         LinearLayout.LayoutParams editorSize=new LinearLayout.LayoutParams(-1,input.getLineHeight()*2+pad+4);
         editorSize.setMargins(0,pad/2,0,pad/2);
         panel.addView(input,editorSize);
@@ -509,7 +537,7 @@ public class LauncherActivity extends Activity {
         actions.setClipToOutline(true);
         panel.addView(actions);
         android.widget.Button[] buttons=new android.widget.Button[4];
-        String[] labels={"Load BAT","Save As","Cancel","Apply"};
+        String[] labels={"Load BAT","Save As","Close","Apply"};
         for(int i=0;i<4;i++){
             android.widget.Button button=buttons[i]=new android.widget.Button(this);
             button.setText(labels[i]);
@@ -523,6 +551,8 @@ public class LauncherActivity extends Activity {
         buttons[2].setOnClickListener(v->dialog.dismiss());
         buttons[3].setOnClickListener(v->{
             String value=input.getText().toString();
+            flushDraft.run();
+            if(draftDirty[0])return;
             if(BatchLaunch.sessionAudio(value)){
                 if(key.equals(runningAudioKey))runningAudioKey=null;
                 sessionEdits.put(key,value);
@@ -540,11 +570,19 @@ public class LauncherActivity extends Activity {
                 String titleText=load?"Load BAT":"Save As";
                 try {
                     String[] names=BatchLaunch.scripts(root);
-                    if(!load){saveBatch(root,names,input.getText().toString());return;}
+                    if(!load){saveBatch(root,names,input.getText().toString(),finishSave);return;}
+                    File backups=StorageText.batchBackups(root,presetBackup.recoveryDirectory());
+                    if(backups.isDirectory()){
+                        batchDialog().setTitle(titleText)
+                                .setItems(names,(d,i)->loadBatchIntoEditor(root,names[i],input))
+                                .setNeutralButton("Restore BAT",(d,w)->restoreBatch(root,backups,input))
+                                .setNegativeButton("Close",null).show();
+                        return;
+                    }
                     if(names.length==0){
                         batchDialog().setTitle(titleText)
                                 .setMessage("No .bat files in this preset folder. Use Save As to create one.")
-                                .setPositiveButton("Save As",(d,w)->saveBatch(root,names,input.getText().toString()))
+                                .setPositiveButton("Save As",(d,w)->saveBatch(root,names,input.getText().toString(),finishSave))
                                 .setNegativeButton("Close",null).show();
                         return;
                     }
@@ -565,7 +603,10 @@ public class LauncherActivity extends Activity {
                 }
             });
         }
-        try {input.setText(launchText(root));}
+        try {
+            String draft=StorageText.readDraft(argumentDraft(),key);
+            input.setText(draft==null?launchText(root):draft);
+        }
         catch(Exception e){input.setText("");help.setText(e.getMessage());}
         input.setSelection(input.length());
         java.util.concurrent.ExecutorService worker=new java.util.concurrent.ThreadPoolExecutor(
@@ -650,10 +691,25 @@ public class LauncherActivity extends Activity {
         input.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int a,int b,int c){}
             public void onTextChanged(CharSequence s,int a,int b,int c){}
-            public void afterTextChanged(android.text.Editable s){update.run();}
+            public void afterTextChanged(android.text.Editable s){
+                draftDirty[0]=true;
+                input.removeCallbacks(flushDraft);
+                input.postDelayed(flushDraft,250);
+                update.run();
+            }
         });
         selectionUpdate[0]=update;
-        dialog.setOnDismissListener(d->{selectionUpdate[0]=null;revision[0]++;input.removeCallbacks(drawFlags);input.removeCallbacks(refresh);worker.shutdownNow();});
+        flushOpenDraft=flushDraft;
+        dialog.setOnDismissListener(d->{
+            input.removeCallbacks(flushDraft);
+            flushDraft.run();
+            if(flushOpenDraft==flushDraft)flushOpenDraft=null;
+            selectionUpdate[0]=null;
+            revision[0]++;
+            input.removeCallbacks(drawFlags);
+            input.removeCallbacks(refresh);
+            worker.shutdownNow();
+        });
         dialog.setContentView(panel);
         dialog.show();
         Window window=dialog.getWindow();
@@ -697,7 +753,27 @@ public class LauncherActivity extends Activity {
             }
         };
     }
-    private void saveBatch(File root,String[] names,String source){
+    private void loadBatchIntoEditor(File root,String name,android.widget.EditText input){
+        try {
+            input.setText(readBatch(root,name));
+            input.setSelection(input.length());
+        } catch(Exception e){ launchError(e.getMessage()); }
+    }
+
+    private void restoreBatch(File root,File backups,android.widget.EditText input){
+        try {
+            String[] names=BatchLaunch.scripts(backups);
+            batchDialog().setTitle("Restore BAT").setItems(names,(d,i)->{
+                try {
+                    File target=BatchLaunch.scoped(root,names[i]);
+                    StorageText.restoreBatch(target,presetBackup.recoveryDirectory());
+                    loadBatchIntoEditor(root,names[i],input);
+                } catch(Exception e){ launchError(e.getMessage()); }
+            }).setNegativeButton("Cancel",null).show();
+        } catch(Exception e){ launchError(e.getMessage()); }
+    }
+
+    private void saveBatch(File root,String[] names,String source,Runnable finishSave){
         LinearLayout panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         android.widget.EditText name=new android.widget.EditText(this);
@@ -726,7 +802,9 @@ public class LauncherActivity extends Activity {
                     if(!BatchLaunch.scoped(root,n).equals(new File(root.getCanonicalFile(),n)))
                         throw new java.io.IOException("Linked file");
                     StorageText.saveBatch(target,source,presetBackup.recoveryDirectory());
+                    selectSavedBatch(n);
                     dialog.dismiss();
+                    finishSave.run();
                 }catch(Exception e){name.setError(e.getMessage());}
             };
             if(target.exists())batchDialog().setMessage("Overwrite "+n+"?")
@@ -734,20 +812,41 @@ public class LauncherActivity extends Activity {
             else write.run();
         });
     }
+
+    private void selectSavedBatch(String name)throws org.json.JSONException {
+        org.json.JSONObject presets=customPresets();
+        String active=activeCustomPreset(presets);
+        String key=argumentKey();
+        android.content.SharedPreferences.Editor settings=getSharedPreferences("launcher_settings",MODE_PRIVATE).edit()
+                .putString(preset.id+"_batch",name).remove(key);
+        if(active.isEmpty()) settings.putString(preset.id+"_builtin_batch",name);
+        else {
+            presets.getJSONObject(active).put("batch",name);
+            settings.putString("custom_presets",presets.toString());
+        }
+        settings.apply();
+        sessionEdits.remove(key);
+        if(key.equals(runningAudioKey))runningAudioKey=null;
+        syncPresetBackup();
+    }
     private RendererMode selectedRenderer() {
         android.content.SharedPreferences settings=getSharedPreferences("launcher_settings",MODE_PRIVATE);
         String key=preset.rendererKey+"_mode";
-        return settings.contains(key)?RendererMode.fromId(settings.getString(key,"classic"))
+        RendererMode saved=settings.contains(key)?RendererMode.fromId(settings.getString(key,"classic"))
                 :(settings.getBoolean(preset.rendererKey,false)?RendererMode.POLYMER:RendererMode.CLASSIC);
+        return preset==GamePreset.SHADOWWARRIOR && saved==RendererMode.POLYMOST_16
+                ? RendererMode.CLASSIC : saved;
     }
     private void launchPreset(RendererMode renderer) { launchPreset(renderer,false); }
 
     private boolean switching;
     private boolean resumed;
+    private LauncherSnowView launcherSnow;
     private LaunchPlan dispatched;
     @Override protected void onResume() {
         super.onResume();
         resumed=true;
+        if (launcherSnow != null) launcherSnow.setRunning(true);
         if (presetBackup != null && !backupAccessPending && pendingDirectPreset == null) checkPresetBackup();
         // A singleInstance task can still be alive during a PID visibility race.
         // Only retry a handoff acknowledged by that task for our exact request.
@@ -763,7 +862,12 @@ public class LauncherActivity extends Activity {
         }
         clearFinishedAudio();
     }
-    @Override protected void onPause() { resumed=false; super.onPause(); }
+    @Override protected void onPause() {
+        if(flushOpenDraft!=null)flushOpenDraft.run();
+        resumed=false;
+        if (launcherSnow != null) launcherSnow.setRunning(false);
+        super.onPause();
+    }
     private void clearFinishedAudio(){
         if(runningAudioKey!=null && GameSession.pid(this)==0){
             sessionEdits.remove(runningAudioKey);
@@ -772,13 +876,30 @@ public class LauncherActivity extends Activity {
     }
     private void launchError(String message) { Toast.makeText(this,message,Toast.LENGTH_LONG).show(); }
 
+    private String addonKey(){return "addon:"+argumentKey()+":"+resourceRoot().getAbsolutePath();}
+    private AddonCatalog.Choice selectedAddon(){
+        return AddonCatalog.selected(AddonCatalog.find(preset,resourceRoot()),
+                getSharedPreferences("launcher_settings",MODE_PRIVATE).getString(addonKey(),"original"));
+    }
+    private void chooseAddon(){
+        java.util.List<AddonCatalog.Choice> choices=AddonCatalog.find(preset,resourceRoot());
+        if(choices.size()<2){launchError("No complete add-on found.");return;}
+        AddonCatalog.Choice current=AddonCatalog.selected(choices,getSharedPreferences("launcher_settings",MODE_PRIVATE).getString(addonKey(),"original"));
+        String[] labels=new String[choices.size()];for(int i=0;i<labels.length;i++)labels[i]=preset==GamePreset.NBLOOD&&choices.get(i).id.equals("original")?"Original game (BLOOD.INI)":choices.get(i).title;
+        String key=addonKey();
+        showLauncherChoices(preset==GamePreset.NBLOOD?"Campaign (INI)":"Add-on",labels,choices.indexOf(current),which->{
+            if(!key.equals(addonKey()))return;
+            getSharedPreferences("launcher_settings",MODE_PRIVATE).edit().putString(key,choices.get(which).id).apply();
+            showLauncher();
+        });
+    }
     private final class LaunchPlan {
         final String request = java.util.UUID.randomUUID().toString();
         final String presetKey=argumentKey();
         final GamePreset game = preset;
         final String folder = readGameDir();
-        final File profile = game == GamePreset.NBLOOD && folder != null
-                ? new File(folder,"nblood-android") : folder!=null ? new File(folder) : presetConfigDir();
+        final File profile;
+        final AddonCatalog.Choice addon;
         final String[] args;
         final boolean debug;
         final RendererMode renderer;
@@ -793,6 +914,12 @@ public class LauncherActivity extends Activity {
             this.source=source;
             this.renderer=renderer;
             this.emergency=emergency;
+            addon=(emergency||injected)?AddonCatalog.ORIGINAL:selectedAddon();
+            File baseProfile=game==GamePreset.SHADOWWARRIOR?presetConfigDir():
+                    game==GamePreset.NBLOOD&&folder!=null?new File(folder,"nblood-android"):
+                    folder!=null?new File(folder):presetConfigDir();
+            profile=game==GamePreset.SHADOWWARRIOR&&!addon.id.equals("original")?
+                    new File(baseProfile,"addons/"+addon.id):baseProfile;
             android.content.SharedPreferences prefs=getSharedPreferences("launcher_settings",MODE_PRIVATE);
             String custom=prefs.getString("active_custom_preset","");
             if (!available(game) || !game.id.equals(prefs.getString("game_preset","duke3d"))
@@ -802,10 +929,13 @@ public class LauncherActivity extends Activity {
                     || (game==GamePreset.BLOODCM && (folder==null || !isBloodCmFolder(new File(folder))))
                     || (game==GamePreset.DUKE3D && folder==null && !gameData.isFile()))
                 throw new java.io.IOException("Game data missing. Check the selected folder.");
-            if (folder!=null) DirectGameStorage.checkWritable(new File(folder));
+            if (folder != null) {
+                if (game == GamePreset.SHADOWWARRIOR) DirectGameStorage.checkReadable(new File(folder));
+                else DirectGameStorage.checkWritable(new File(folder));
+            }
             if (game==GamePreset.NBLOOD && profile.exists()) DirectGameStorage.checkWritable(profile);
             if(!injected && !emergency && !source.equals(launchText(resourceRoot())))throw new java.io.IOException("Launch arguments changed");
-            args=parsed.args.toArray(new String[0]);
+            args=AddonCatalog.args(addon,parsed.args);
             debug=parsed.debug && org.libsdl.app.BuildConfig.DIAGNOSTICS;
             org.json.JSONArray key=new org.json.JSONArray(java.util.Arrays.asList(
                     LaunchIdentity.fields(game.id,custom,folder,profile.getAbsolutePath(),emergency,debug,args)));
@@ -826,6 +956,7 @@ public class LauncherActivity extends Activity {
         launchPreset(renderer,emergency,null);
     }
     private void launchPreset(RendererMode renderer, boolean emergency,String demo) {
+        if(flushOpenDraft!=null)flushOpenDraft.run();
         clearFinishedAudio();
         if (switching) return;
         final File root=resourceRoot();
@@ -925,16 +1056,20 @@ public class LauncherActivity extends Activity {
             File direct=DirectGameStorage.selected(this,plan.game);
             if (direct == null && plan.folder != null) {
                 direct = new File(plan.folder);
-                DirectGameStorage.checkWritable(direct);
+                if (plan.game == GamePreset.SHADOWWARRIOR) DirectGameStorage.checkReadable(direct);
+                else DirectGameStorage.checkWritable(direct);
                 DirectGameStorage.bind(this, plan.game, direct);
-            } else if (direct != null) DirectGameStorage.checkWritable(direct);
-            if (plan.game == GamePreset.NBLOOD) {
+            } else if (direct != null) {
+                if (plan.game == GamePreset.SHADOWWARRIOR) DirectGameStorage.checkReadable(direct);
+                else DirectGameStorage.checkWritable(direct);
+            }
+            if (plan.game == GamePreset.NBLOOD || plan.game == GamePreset.SHADOWWARRIOR) {
                 File profile = plan.profile;
                 if (!profile.isDirectory() && !profile.mkdirs())
-                    throw new java.io.IOException("Could not create the NBlood profile");
+                    throw new java.io.IOException("Could not create the game profile");
                 DirectGameStorage.checkWritable(profile);
             }
-            if(!plan.emergency && !writeRendererConfig(plan.renderer))
+            if((!plan.emergency || plan.game == GamePreset.SHADOWWARRIOR) && !writeRendererConfig(plan.emergency ? RendererMode.CLASSIC : plan.renderer, plan.game==GamePreset.SHADOWWARRIOR?plan.profile:presetConfigDir()))
                 throw new java.io.IOException("Could not save renderer settings");
             Intent intent=new Intent(this,GameActivity.class);
             intent.putExtra("game_preset",plan.game.id);
@@ -949,6 +1084,8 @@ public class LauncherActivity extends Activity {
                 intent.putExtra("nblood_data_dir",plan.folder);
                 intent.putExtra("nblood_profile_dir",plan.profile.getAbsolutePath());
             }
+            if (plan.game == GamePreset.SHADOWWARRIOR)
+                intent.putExtra("shadowwarrior_profile_dir", plan.profile.getAbsolutePath());
             if (GameSession.pid(this)!=0) throw new java.io.IOException("Game session changed.");
             DiagnosticApp.phase(plan.request,"Launcher.dispatch renderer="+plan.renderer.id+" argc="+plan.args.length);
             GameSession.recordRequest(this,intent);
@@ -956,7 +1093,7 @@ public class LauncherActivity extends Activity {
             dispatched=plan;
             switching=true;
             startActivity(intent);
-            if(!plan.emergency){
+            if(!plan.emergency && !plan.injected){
                 if(runningAudioKey!=null && !runningAudioKey.equals(plan.presetKey))
                     sessionEdits.remove(runningAudioKey);
                 runningAudioKey=sessionEdits.containsKey(plan.presetKey)?plan.presetKey:null;
@@ -1034,10 +1171,12 @@ public class LauncherActivity extends Activity {
 
         Window window = getWindow();
         window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
-        window.setNavigationBarColor(background);
+        window.setNavigationBarColor(LauncherSnowView.BANK_BOTTOM_COLOR);
+        if(android.os.Build.VERSION.SDK_INT>=29)window.setNavigationBarContrastEnforced(false);
         window.getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                        | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+                        | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | (android.os.Build.VERSION.SDK_INT>=26?View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR:0));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1066,8 +1205,10 @@ public class LauncherActivity extends Activity {
                 Matrix rotation = new Matrix();
                 rotation.postRotate(90f);
                 Bitmap rotated = Bitmap.createBitmap(source, 0, 0, source.getWidth(), source.getHeight(), rotation, true);
-                banner.setImageBitmap(rotated);
-                source.recycle();
+                Bitmap artwork = LauncherSnowView.withFestiveHat(rotated);
+                banner.setImageBitmap(artwork);
+                if (artwork != rotated) rotated.recycle();
+                if (source != rotated) source.recycle();
             }
         } catch (Exception ignored) { }
         }
@@ -1078,12 +1219,19 @@ public class LauncherActivity extends Activity {
         content.setPadding(pad, (int) (15 * density), pad, pad);
         page.addView(content, new LinearLayout.LayoutParams(-1, -2));
 
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        content.addView(header, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout identity = new LinearLayout(this);
+        identity.setOrientation(LinearLayout.VERTICAL);
+        header.addView(identity, new LinearLayout.LayoutParams(0, -2, 1f));
+
         TextView title = new TextView(this);
         title.setText(preset == GamePreset.BLOODCM ? "BloodCM" : "EDuke32");
         title.setTextSize(27);
         title.setTextColor(textPrimary);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
-        content.addView(title, new LinearLayout.LayoutParams(-1, -2));
+        identity.addView(title, new LinearLayout.LayoutParams(-1, -2));
 
         TextView appVersion = new TextView(this);
         String versionName;
@@ -1095,11 +1243,23 @@ public class LauncherActivity extends Activity {
         appVersion.setText("Android port · v" + versionName + (org.libsdl.app.BuildConfig.DEBUG ? " · DEBUG" : " · RELEASE"));
         appVersion.setTextSize(12);
         appVersion.setTextColor(textSecondary);
-        content.addView(appVersion, new LinearLayout.LayoutParams(-1, -2));
+        identity.addView(appVersion, new LinearLayout.LayoutParams(-1, -2));
+
+        android.widget.ImageButton telegram = new android.widget.ImageButton(this);
+        android.util.TypedValue feedback = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, feedback, true))
+            telegram.setBackgroundResource(feedback.resourceId);
+        telegram.setImageResource(org.libsdl.app.R.drawable.ic_telegram_plane);
+        telegram.setScaleType(ImageView.ScaleType.CENTER);
+        telegram.setContentDescription("EDuke32 Android on Telegram");
+        telegram.setOnClickListener(view -> openTelegram());
+        int telegramTarget = (int) Math.ceil(48 * density);
+        header.addView(telegram, new LinearLayout.LayoutParams(telegramTarget, telegramTarget));
 
 
         String missingData = missingStandaloneData(preset, folder);
         boolean gameReady = preset == GamePreset.REDNECK || preset == GamePreset.EXHUMED || preset == GamePreset.NBLOOD
+                || preset == GamePreset.SHADOWWARRIOR
                 ? folder != null && missingData == null
                 : preset == GamePreset.BLOODCM
                 ? folder != null && isBloodCmFolder(new File(folder)) : gameData.isFile() || folder != null;
@@ -1111,7 +1271,8 @@ public class LauncherActivity extends Activity {
                 : "Select game data to get started");
         status.setTextSize(14);
         File directFolder=DirectGameStorage.selected(this,preset);
-        if(directFolder!=null)status.append("\nRead/write folder: "+directFolder.getAbsolutePath());
+        if(directFolder!=null)status.append((preset == GamePreset.SHADOWWARRIOR ? "\nData folder: " : "\nRead/write folder: ")
+                + directFolder.getAbsolutePath());
         status.setTextColor(gameReady ? 0xFFB7C4D3 : textSecondary);
         status.setPadding(0, (int) (5 * density), 0, (int) (9 * density));
         content.addView(status, new LinearLayout.LayoutParams(-1, -2));
@@ -1127,7 +1288,21 @@ public class LauncherActivity extends Activity {
         }
 
         addLauncherAction(content, "GAME", "Game preset", preset.title, () -> choosePreset(), surface, textPrimary, textSecondary, blue, density);
-        addLauncherAction(content, "MOD", "Game folder & mods", (preset == GamePreset.BLOODCM ? "Select the folder containing BloodCM.grp and blcons" : "Manage game files and custom content"), () -> chooseGameFolder(), surface, textPrimary, textSecondary, blue, density);
+        addLauncherAction(content, "MOD", preset == GamePreset.SHADOWWARRIOR ? "Game folder" : "Game folder & mods",
+                preset == GamePreset.SHADOWWARRIOR ? "Select or import your SW.GRP and optional SW.RTS"
+                        : preset == GamePreset.BLOODCM ? "Select the folder containing BloodCM.grp and blcons"
+                        : "Manage game files and custom content",
+                () -> {
+                    if (preset == GamePreset.SHADOWWARRIOR)
+                        showLauncherChoices("Shadow Warrior data", new String[]{"Use existing folder", "Import a copy"},
+                                -1, which -> { if (which == 0) chooseGameFolder(); else chooseImportedFolder(); });
+                    else chooseGameFolder();
+                }, surface, textPrimary, textSecondary, blue, density);
+        java.util.List<AddonCatalog.Choice> additions=AddonCatalog.find(preset,resourceRoot());
+        if(additions.size()>1) {
+            AddonCatalog.Choice chosen=AddonCatalog.selected(additions,getSharedPreferences("launcher_settings",MODE_PRIVATE).getString(addonKey(),"original"));
+            addLauncherAction(content,"ADD",preset==GamePreset.NBLOOD?"Campaign (INI)":"Add-on",preset==GamePreset.NBLOOD&&chosen.id.equals("original")?"Original game (BLOOD.INI)":chosen.title,this::chooseAddon,surface,textPrimary,textSecondary,blue,density);
+        }
         addLauncherAction(content,"BAT","Launch Arguments","Edit, load or save BAT",this::chooseBatch,surface,textPrimary,textSecondary,blue,density);
         addLauncherAction(content, "LOG", "Send log", "Share engine, Android and crash diagnostics", () -> shareLog(), surface, textPrimary, textSecondary, blue, density);
 
@@ -1166,10 +1341,11 @@ public class LauncherActivity extends Activity {
         rendererCard.addView(rendererArrow,new LinearLayout.LayoutParams(-2,-2));
         rendererCard.setContentDescription("Select renderer");
         rendererCard.setOnClickListener(view->{
-            RendererMode[] modes=RendererMode.values();
+            RendererMode[] modes=preset == GamePreset.SHADOWWARRIOR
+                    ? new RendererMode[] {RendererMode.CLASSIC, RendererMode.POLYMOST, RendererMode.POLYMER} : RendererMode.values();
             String[] labels=new String[modes.length];
             for(int i=0;i<modes.length;i++)labels[i]=modes[i].title;
-            showLauncherChoices("Renderer", labels, selectedRenderer().ordinal(), which -> {
+            showLauncherChoices("Renderer", labels, java.util.Arrays.asList(modes).indexOf(selectedRenderer()), which -> {
                         RendererMode chosen=modes[which];
                         launcherSettings.edit().putString(preset.rendererKey+"_mode",chosen.id).apply();
                         syncPresetBackup();
@@ -1213,12 +1389,39 @@ public class LauncherActivity extends Activity {
         launch.setOnClickListener(view -> launchPreset(selectedRenderer()));
         styleLauncherButton(launch, accent, textPrimary, density);
         footer.addView(launch, new LinearLayout.LayoutParams(-1, (int) (58 * density)));
-        root.addView(footer, new LinearLayout.LayoutParams(-1, -2));
-        setContentView(root);
+        FrameLayout footerStack = new FrameLayout(this);
+        footerStack.addView(footer, new FrameLayout.LayoutParams(-1, -2));
+        int snowbankHeight = Math.round(16f * density);
+        footerStack.addView(LauncherSnowView.snowbank(this),
+                new FrameLayout.LayoutParams(-1, snowbankHeight, Gravity.BOTTOM));
+        root.addView(footerStack, new LinearLayout.LayoutParams(-1, -2));
+        if (launcherSnow != null) launcherSnow.setRunning(false);
+        FrameLayout stack = new FrameLayout(this);
+        stack.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        launcherSnow = new LauncherSnowView(this);
+        stack.addView(launcherSnow, new FrameLayout.LayoutParams(-1, -1));
+        launcherSnow.setRunning(resumed);
+        // Actual Dialog windows render above this activity, not inside it.
+        setContentView(stack);
     }
 
-    private boolean writeRendererConfig(RendererMode renderer) {
-        File configDir = presetConfigDir();
+    private void openTelegram() {
+        android.net.Uri link = android.net.Uri.parse("https://t.me/duke3dandroid");
+        Intent view = new Intent(Intent.ACTION_VIEW, link);
+        try {
+            startActivity(view);
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            Intent browser = new Intent(Intent.ACTION_VIEW, link);
+            browser.setSelector(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER));
+            try {
+                startActivity(browser);
+            } catch (android.content.ActivityNotFoundException noBrowser) {
+                Toast.makeText(this, "No app can open the Telegram link", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private boolean writeRendererConfig(RendererMode renderer,File configDir) {
         if (!configDir.isDirectory() && !configDir.mkdirs()) return false;
         File configFile = new File(configDir, preset.configName);
         String config = "";
@@ -1270,6 +1473,7 @@ public class LauncherActivity extends Activity {
         String[] required;
         if (preset == GamePreset.REDNECK) required = new String[] {"REDNECK.GRP"};
         else if (preset == GamePreset.EXHUMED) required = new String[] {"STUFF.DAT", "DEMO.VCR", "BOOK.MOV"};
+        else if (preset == GamePreset.SHADOWWARRIOR) required = new String[] {"SW.GRP"};
         else if (preset == GamePreset.NBLOOD) {
             required = new String[24];
             String[] core = {"BLOOD.INI", "BLOOD.RFF", "GUI.RFF", "SOUNDS.RFF", "SURFACE.DAT", "VOXEL.DAT"};
@@ -1542,6 +1746,8 @@ public class LauncherActivity extends Activity {
 
     private void chooseImportedFolder() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        if (preset == GamePreset.SHADOWWARRIOR)
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(intent, PICK_GAME_FOLDER);
     }
 
@@ -1560,6 +1766,8 @@ public class LauncherActivity extends Activity {
                 String missing = missingStandaloneData(selected, root.getPath());
                 if (missing != null) throw new java.io.IOException("Missing Blood 1.21 data: " + missing);
             }
+            if (selected == GamePreset.SHADOWWARRIOR && missingStandaloneData(selected, root.getPath()) != null)
+                throw new java.io.IOException("Select a folder containing a readable SW.GRP");
             DirectGameStorage.bind(this,selected,root);
             getSharedPreferences("launcher_settings", MODE_PRIVATE).edit()
                     .putString("active_custom_preset", "")
@@ -1636,8 +1844,10 @@ public class LauncherActivity extends Activity {
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         if (requestCode == PICK_GAME_FOLDER || requestCode == PICK_SAVE_FOLDER) {
-            try {getContentResolver().takePersistableUriPermission(uri,data.getFlags()
-                    &(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION));}
+            int flags = requestCode == PICK_GAME_FOLDER && preset == GamePreset.SHADOWWARRIOR
+                    ? Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    : Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+            try {getContentResolver().takePersistableUriPermission(uri,data.getFlags() & flags);}
             catch(Exception error) {Toast.makeText(this,"Cannot retain folder access: "+error.getMessage(),Toast.LENGTH_LONG).show();return;}
             if(requestCode==PICK_GAME_FOLDER) importGameFolder(uri);
             else {
@@ -1674,10 +1884,12 @@ public class LauncherActivity extends Activity {
                 output.write(gameRoot.getAbsolutePath().getBytes("UTF-8"));
             }
             DirectGameStorage.marker(this,preset).delete();
-            String relative=importRoot.toURI().relativize(gameRoot.toURI()).getPath();
-            SaveFolderSync.bind(this,preset.id,treeUri,relative);
-            SaveFolderSync.restore(this,preset.id);
-            SaveFolderSync.schedule(this,preset.id);
+            if (preset != GamePreset.SHADOWWARRIOR) {
+                String relative=importRoot.toURI().relativize(gameRoot.toURI()).getPath();
+                SaveFolderSync.bind(this,preset.id,treeUri,relative);
+                SaveFolderSync.restore(this,preset.id);
+                SaveFolderSync.schedule(this,preset.id);
+            }
             showLauncher();
             Toast.makeText(this, "Game files copied. Using folder: " + gameRoot.getName(), Toast.LENGTH_LONG).show();
         } catch (Exception error) {
@@ -1706,6 +1918,9 @@ public class LauncherActivity extends Activity {
                     String nestedGrp = copyTree(treeUri, childId, child, relative + name + "/");
                     if (nestedGrp != null && anyGrp == null) anyGrp = nestedGrp;
                 } else {
+                    if (preset == GamePreset.SHADOWWARRIOR && !name.equalsIgnoreCase("SW.GRP")
+                            && !name.equalsIgnoreCase("SW.RTS")
+                            && !name.toLowerCase(Locale.ROOT).matches(".+[.](map|dmo|flac|ogg)")) continue;
                     Uri fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
                     try (InputStream input = getContentResolver().openInputStream(fileUri);
                          FileOutputStream output = new FileOutputStream(child)) {
@@ -1726,6 +1941,14 @@ public class LauncherActivity extends Activity {
         File[] children = root.listFiles();
         if (children == null) return null;
 
+        if (preset == GamePreset.SHADOWWARRIOR) {
+            if (missingStandaloneData(preset, root.getPath()) == null) return root;
+            for (File child : children) if (child.isDirectory()) {
+                File nested = findGameRoot(child);
+                if (nested != null) return nested;
+            }
+            return null;
+        }
 
         if (preset == GamePreset.BLOODCM) {
             if (isBloodCmFolder(root)) return root;

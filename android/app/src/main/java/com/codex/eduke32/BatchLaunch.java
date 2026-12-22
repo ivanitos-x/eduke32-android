@@ -81,7 +81,11 @@ final class BatchLaunch {
         return read(source,root,game,true);
     }
     static BatchLaunch read(String source,File root,GamePreset game,boolean mp3)throws IOException{
+        return parse(source,root,game,mp3,false);
+    }
+    static BatchLaunch parse(String source,File root,GamePreset game,boolean mp3,boolean editing)throws IOException{
         BatchLaunch result=new BatchLaunch();
+        if (game == GamePreset.SHADOWWARRIOR && source.trim().isEmpty()) return result;
         boolean found=false;
         if(source.length()>65536)throw new IOException("Script too large");
         for(String raw:source.replaceFirst("^\\uFEFF","").split("\\r?\\n")){
@@ -107,6 +111,7 @@ final class BatchLaunch {
                 scoped(root,result.cwd);
                 continue;
             }
+            if(game==GamePreset.SHADOWWARRIOR && exe.matches("(sw|voidsw)([.]exe)?"))exe="eduke32";
             if(!exe.matches("(\\./)?_?eduke32(\\.exe)?"))throw new IOException("Unsupported command: "+exe);
             if(found)throw new IOException("Multiple launches require a runner");
             found=true;
@@ -119,6 +124,7 @@ final class BatchLaunch {
             result.catalogs.put(flag,catalog);
             if(!mp3 && flag.equals("-music"))
                 catalog.names.values().removeIf(n->n.toLowerCase(Locale.ROOT).endsWith(".mp3"));
+            if(!editing && flag.equals("-d") && value.isEmpty())throw new IOException("-d needs a demo path");
             if(value.isEmpty()){result.warnings.add(flag+" needs a file");continue;}
             String lower=value.toLowerCase(Locale.ROOT);
             if(flag.equals("-music") && lower.endsWith(".mp3") && (!mp3 || game==GamePreset.NBLOOD)){
@@ -126,6 +132,8 @@ final class BatchLaunch {
                 continue;
             }
             String resolved=catalog.resolve(root,value);
+            if(!editing && resolved==null && flag.equals("-d"))
+                throw new IOException("Demo unavailable or incompatible: "+value);
             if(resolved==null){result.warnings.add("Unavailable or incompatible "+flag+" file: "+value);continue;}
             if(definition(flag)){
                 result.args.add(flag+resolved);
@@ -135,13 +143,13 @@ final class BatchLaunch {
             }else if(game==GamePreset.NBLOOD || game==GamePreset.EXHUMED){
                 result.args.add("-playback");
                 result.args.add(resolved);
-            }else result.args.add("-d"+resolved);
+            }else result.args.add((game==GamePreset.SHADOWWARRIOR?"-dp":"-d")+resolved);
         }
         Routing route=new Routing(result.args.toArray(new String[0]));
-        if(route.track!=null && route.track.toLowerCase(Locale.ROOT).endsWith(".mp3") && route.bank!=null){
+        if(route.track!=null && !route.track.toLowerCase(Locale.ROOT).endsWith(".mid") && route.bank!=null){
             int bank=result.args.indexOf("-midibank");
             result.args.subList(bank,bank+2).clear();
-            result.warnings.add("MIDI bank does not apply to MP3");
+            result.warnings.add("MIDI bank only applies to MIDI tracks");
         }
         if(result.maps!=null){
             result.maps=MapCatalog.load(root,game,result.mounts);
@@ -155,6 +163,7 @@ final class BatchLaunch {
             else {
                 if(result.requested.containsKey("-d") && !result.requested.get("-d").isEmpty())
                     throw new IOException("Choose either a demo or a map");
+                if(game==GamePreset.SHADOWWARRIOR && resolved.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>=16)throw new IOException("VoidSW map path must fit 15 bytes");
                 result.args.add("-map");result.args.add(resolved);
             }
         }
@@ -176,9 +185,9 @@ final class BatchLaunch {
             String key=option(raw);
             if(!key.isEmpty() && !repeatable(key) && !seen.add(key))throw new IOException("Duplicate "+key);
             if(flag.equals("-debug")){ debug=true; continue; }
+            if(flag.equals("-forcegl")){warnings.add("-forcegl is a Windows driver override and is ignored on Android");continue;}
             if(!audio(flag) && !flag.equals("-d") && !flag.equals("-map") && game!=GamePreset.DUKE3D && game!=GamePreset.BLOODCM)
                 throw new IOException("Unsupported for "+game.title+": "+raw);
-            if(flag.equals("-forcegl")){args.add(flag);continue;}
             String value="";
             if(!Arrays.asList(FLAGS).contains(flag)){
                 if(!flag.matches("-[jghx].+"))throw new IOException("Unknown option: "+raw);
@@ -197,6 +206,7 @@ final class BatchLaunch {
             }
             if(audio(flag) || flag.equals("-d")){
 
+                if(game==GamePreset.SHADOWWARRIOR && flag.equals("-midibank"))throw new IOException("VoidSW supports FLAC and OGG tracks");
                 if(flag.equals("-midibank") && game==GamePreset.EXHUMED)
                     throw new IOException("Exhumed uses CD audio, not a MIDI bank");
                 if(!value.isEmpty()){
@@ -207,8 +217,10 @@ final class BatchLaunch {
                     if(flag.equals("-d") && !MapCatalog.demoType(game,lower))
                         throw new IOException("Incompatible demo format for "+game.title);
                     if(flag.equals("-midibank") && !lower.endsWith(".sf2"))throw new IOException("Expected a SoundFont .sf2");
-                    if(flag.equals("-music") && !lower.endsWith(".mid") && !lower.endsWith(".mp3"))
-                        throw new IOException("Expected a MIDI or MP3 track");
+                    if(game==GamePreset.SHADOWWARRIOR && flag.equals("-music")){
+                        if(!lower.endsWith(".flac") && !lower.endsWith(".ogg") && !lower.endsWith(".mid"))throw new IOException("Expected FLAC, OGG or MIDI");
+                    }else if(flag.equals("-music") && !lower.endsWith(".mid") && !lower.endsWith(".mp3") && !lower.endsWith(".ogg"))
+                        throw new IOException("Expected a MIDI, Ogg Vorbis or MP3 track");
                     if(game==GamePreset.EXHUMED && lower.endsWith(".mid"))throw new IOException("Exhumed supports MP3 tracks only");
                 }
                 requested.put(flag,value);

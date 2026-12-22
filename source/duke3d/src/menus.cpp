@@ -22,6 +22,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "menus.h"
 
+#ifdef __ANDROID__
+#include <atomic>
+#endif
+
 #include "al_midi.h"
 #include "cheats.h"
 #include "cmdline.h"
@@ -1214,6 +1218,10 @@ static MenuEntry_t ME_POLYMER_LIGHTS = MAKE_MENUENTRY("Dynamic lights:", &MF_Red
 static MenuRangeInt32_t MEO_POLYMER_LIGHTPASSES = MAKE_MENURANGE(&r_pr_maxlightpasses, &MF_Redfont, 1, PR_MAXPLANELIGHTS, 1, PR_MAXPLANELIGHTS, DisplayTypeInteger);
 static MenuEntry_t ME_POLYMER_LIGHTPASSES = MAKE_MENUENTRY("Light cnt:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_POLYMER_LIGHTPASSES, RangeInt32);
 
+#ifdef __ANDROID__
+static MenuOption_t MEO_PLAYER_SHADOW = MAKE_MENUOPTION(&MF_Redfont, &MEOS_OffOn, &pr_playerShadow);
+static MenuEntry_t ME_PLAYER_SHADOW = MAKE_MENUENTRY("Player Shadow:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_PLAYER_SHADOW, Option);
+#endif
 static MenuOption_t MEO_POLYMER_SHADOWS = MAKE_MENUOPTION(&MF_Redfont, &MEOS_OffOn, &pr_shadows);
 static MenuEntry_t ME_POLYMER_SHADOWS = MAKE_MENUENTRY("Dynamic shadows:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_POLYMER_SHADOWS, Option);
 
@@ -1257,6 +1265,9 @@ static MenuEntry_t *MEL_RENDERERSETUP_POLYMER [] = {
     &ME_POLYMER_LIGHTS,
     &ME_POLYMER_LIGHTPASSES,
     &ME_POLYMER_SHADOWS,
+#ifdef __ANDROID__
+    &ME_PLAYER_SHADOW,
+#endif
     &ME_POLYMER_SHADOWCOUNT,
     &ME_POLYMER_SHADOWDETAIL,
 #ifdef __ANDROID__
@@ -1617,6 +1628,42 @@ static MenuEntry_t *MEL_NETJOIN[] = {
 #define MAKE_MENUMENU_CUSTOMSIZE(Title, Format, Entries) { Title, Format, Entries, 0, 0, 0, 0 }
 
 static MenuMenu_t M_MAIN = MAKE_MENUMENU( NoTitle, &MMF_Top_Main, MEL_MAIN );
+#ifdef __ANDROID__
+static int32_t DemoRendererValues[] = { REND_CLASSIC, REND_POLYMOST, REND_POLYMER };
+static int32_t DemoHeightValues[] = { 360, 720, 1080 };
+static int32_t DemoFpsValues[] = { 30, 60 };
+static int32_t DemoLengthValues[] = { 0, 60 };
+static char const *DemoRenderers[] = { "Classic", "Polymost", "Polymer" };
+static char const *DemoHeights[] = { "360p", "720p", "1080p" };
+static char const *DemoRates[] = { "30 fps", "60 fps" };
+static char const *DemoLengths[] = { "Full demo", "First minute" };
+static MenuOptionSet_t DemoRendererOptions = MAKE_MENUOPTIONSET(DemoRenderers, DemoRendererValues, 0x3);
+static MenuOptionSet_t DemoHeightOptions = MAKE_MENUOPTIONSET(DemoHeights, DemoHeightValues, 0x3);
+static MenuOptionSet_t DemoRateOptions = MAKE_MENUOPTIONSET(DemoRates, DemoFpsValues, 0x3);
+static MenuOptionSet_t DemoLengthOptions = MAKE_MENUOPTIONSET(DemoLengths, DemoLengthValues, 0x3);
+static MenuOption_t DemoRenderer = MAKE_MENUOPTION(&MF_Redfont, &DemoRendererOptions, &demoExportRenderer);
+static MenuOption_t DemoHeight = MAKE_MENUOPTION(&MF_Redfont, &DemoHeightOptions, &demoExportHeight);
+static MenuOption_t DemoRate = MAKE_MENUOPTION(&MF_Redfont, &DemoRateOptions, &demoExportFps);
+static MenuOption_t DemoLength = MAKE_MENUOPTION(&MF_Redfont, &DemoLengthOptions, &demoExportSeconds);
+static MenuOption_t DemoAudio = MAKE_MENUOPTION(&MF_Redfont, &MEOS_OffOn, &demoExportAudio);
+static MenuOption_t DemoFrame = MAKE_MENUOPTION(&MF_Redfont, &MEOS_OffOn, &demoExportFrame);
+static MenuEntry_t DemoRendererEntry = MAKE_MENUENTRY("Renderer:", &MF_Redfont, &MEF_BigOptionsRt, &DemoRenderer, Option);
+static MenuEntry_t DemoHeightEntry = MAKE_MENUENTRY("Resolution:", &MF_Redfont, &MEF_BigOptionsRt, &DemoHeight, Option);
+static MenuEntry_t DemoRateEntry = MAKE_MENUENTRY("Frame rate:", &MF_Redfont, &MEF_BigOptionsRt, &DemoRate, Option);
+static MenuEntry_t DemoLengthEntry = MAKE_MENUENTRY("Length:", &MF_Redfont, &MEF_BigOptionsRt, &DemoLength, Option);
+static MenuEntry_t DemoAudioEntry = MAKE_MENUENTRY("Audio:", &MF_Redfont, &MEF_BigOptionsRt, &DemoAudio, Option);
+static MenuEntry_t DemoFrameEntry = MAKE_MENUENTRY("REC FRAME:", &MF_Redfont, &MEF_BigOptionsRt, &DemoFrame, Option);
+static MenuLink_t DemoClose = { MENU_CLOSE, MA_None };
+static MenuLink_t DemoStart = { MENU_MAIN, MA_None };
+static MenuEntry_t DemoStartEntry = MAKE_MENUENTRY("Export MP4", &MF_Redfont, &MEF_BigOptionsRt, &DemoStart, Link);
+static MenuEntry_t DemoBackEntry = MAKE_MENUENTRY("Back", &MF_Redfont, &MEF_BigOptionsRt, &DemoClose, Link);
+static MenuEntry_t *DemoExportEntries[] = {
+    &DemoRendererEntry, &DemoHeightEntry, &DemoRateEntry, &DemoLengthEntry,
+    &DemoAudioEntry, &DemoFrameEntry, &DemoStartEntry, &DemoBackEntry,
+};
+static MenuMenu_t M_DEMO_EXPORT = MAKE_MENUMENU("Demo Export", &MMF_BigOptions, DemoExportEntries);
+#endif
+
 static MenuMenu_t M_MAIN_INGAME = MAKE_MENUMENU( NoTitle, &MMF_Top_Main, MEL_MAIN_INGAME );
 static MenuMenu_t M_EPISODE = MAKE_MENUMENU( "Select An Episode", &MMF_Top_Episode, MEL_EPISODE );
 static MenuMenu_t M_SKILL = MAKE_MENUMENU( "Select Skill", &MMF_Top_Skill, MEL_SKILL );
@@ -1814,6 +1861,9 @@ static Menu_t Menus[] = {
     { &M_NETOPTIONS, MENU_NETOPTIONS, MENU_NETWORK, MA_Return, Menu },
     { &M_USERMAP, MENU_NETUSERMAP, MENU_NETOPTIONS, MA_Return, FileSelect },
     { &M_NETJOIN, MENU_NETJOIN, MENU_NETWORK, MA_Return, Menu },
+#ifdef __ANDROID__
+    { &M_DEMO_EXPORT, MENU_DEMO_EXPORT, MENU_CLOSE, MA_None, Menu },
+#endif
 };
 
 static CONSTEXPR const uint16_t numMenus = ARRAY_SIZE(Menus);
@@ -3968,6 +4018,10 @@ That way you can compare the new and old values and potentially block the change
 */
 static void Menu_EntryLinkActivate(MenuEntry_t *entry)
 {
+#ifdef __ANDROID__
+    if (entry == &DemoStartEntry)
+        Demo_RequestExport();
+#endif
     switch (g_currentMenu)
     {
 #if defined(__ANDROID__) && defined(POLYMER)
@@ -5494,6 +5548,11 @@ int Menu_Change(MenuID_t cm)
 
     cm = VM_OnEventWithReturn(EVENT_CHANGEMENU, g_player[screenpeek].ps->i, screenpeek, cm);
 
+#ifdef __ANDROID__
+    if (Demo_ExportOwnsGame() && cm != MENU_MAIN)
+        return 1;
+#endif
+
     if (cm == MENU_PREVIOUS)
     {
         m_currentMenu = m_previousMenu;
@@ -5970,6 +6029,11 @@ static void Menu_RunInput_FileSelect_Select(MenuFileSelect_t *object);
 static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *currentry, int32_t state, const vec2_t origin, int actually_draw)
 {
     int32_t totalHeight = 0;
+#ifdef __ANDROID__
+    bool const interactive = !Demo_ExportOwnsGame();
+#else
+    constexpr bool interactive = true;
+#endif
 
     // RIP MenuGroup_t b. 2014-03-?? d. 2014-11-29
     {
@@ -6051,7 +6115,7 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
             int32_t x = menu->format->pos.x;
 
             uint8_t status = 0;
-            if (e == menu->currentEntry)
+            if (interactive && e == menu->currentEntry)
                 status |= MT_Selected;
             if (entry->flags & (MEF_Disabled|MEF_LookDisabled))
                 status |= MT_Disabled;
@@ -6105,7 +6169,8 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
                     case Spacer:
                         break;
                     case Dummy:
-                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
+                        if (MOUSEACTIVECONDITIONAL(interactive && state != 1 && cm == m_currentMenu
+                                                  && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
                         {
                             if (MOUSEWATCHPOINTCONDITIONAL(Menu_MouseOutsideBounds(&m_prevmousepos, mousex, mousey, mousewidth, height)))
                             {
@@ -6115,7 +6180,11 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
                         }
                         break;
                     case Link:
-                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
+                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu
+#ifdef __ANDROID__
+                                                  && !Demo_ExportOwnsGame()
+#endif
+                                                  && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
                         {
                             if (MOUSEWATCHPOINTCONDITIONAL(Menu_MouseOutsideBounds(&m_prevmousepos, mousex, mousey, mousewidth, height)))
                             {
@@ -6164,7 +6233,11 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
                         else
                             optiontextx -= optiontextsize.x;
 
-                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
+                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu
+#ifdef __ANDROID__
+                                                  && !Demo_ExportOwnsGame()
+#endif
+                                                  && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
                         {
                             if (MOUSEWATCHPOINTCONDITIONAL(Menu_MouseOutsideBounds(&m_prevmousepos, mousex, mousey, mousewidth, height)))
                             {
@@ -6218,7 +6291,11 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
                             columnx[1] -= columnTextSize[1].x;
                         }
 
-                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
+                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu
+#ifdef __ANDROID__
+                                                  && !Demo_ExportOwnsGame()
+#endif
+                                                  && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
                         {
                             if (MOUSEWATCHPOINTCONDITIONAL(Menu_MouseOutsideBounds(&m_prevmousepos, mousex, mousey, mousewidth, height)))
                             {
@@ -6316,7 +6393,11 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
                             Menu_Text(origin.x + x - (4<<16), origin.y + y_upper + y + ((height>>17)<<16) - menu->scrollPos, object->font, tempbuf, status, ydim_upper, ydim_lower);
                         }
 
-                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
+                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu
+#ifdef __ANDROID__
+                                                  && !Demo_ExportOwnsGame()
+#endif
+                                                  && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
                         {
                             if (MOUSEWATCHPOINTCONDITIONAL(Menu_MouseOutsideBounds(&m_prevmousepos, mousex, mousey, mousewidth, height)))
                             {
@@ -6338,7 +6419,7 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
                                 // region between the x-midline of the slidepoint at the extremes slides proportionally
                                 if (!Menu_MouseOutsideBounds(&m_mousepos, slideregionx, mousey, slideregionwidth, height))
                                 {
-                                    Menu_RunInput_EntryRangeInt32_MovementArbitrary(entry, object, roundscale(object->max - object->min, m_mousepos.x - slideregionx, slideregionwidth) + object->min);
+                                    Menu_RunInput_EntryRangeInt32_MovementArbitrary(entry, object, AndroidMenuSliderStepAt(m_mousepos.x, slideregionx, slideregionx+slideregionwidth, object->max-object->min) + object->min);
 
                                     m_mousecaught = 1;
                                 }
@@ -6416,7 +6497,11 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
                             Menu_Text(origin.x + x - (4<<16), origin.y + y_upper + y + ((height>>17)<<16) - menu->scrollPos, object->font, tempbuf, status, ydim_upper, ydim_lower);
                         }
 
-                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
+                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu
+#ifdef __ANDROID__
+                                                  && !Demo_ExportOwnsGame()
+#endif
+                                                  && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
                         {
                             if (MOUSEWATCHPOINTCONDITIONAL(Menu_MouseOutsideBounds(&m_prevmousepos, mousex, mousey, mousewidth, height)))
                             {
@@ -6438,7 +6523,7 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
                                 // region between the x-midline of the slidepoint at the extremes slides proportionally
                                 if (!Menu_MouseOutsideBounds(&m_mousepos, slideregionx, mousey, slideregionwidth, height))
                                 {
-                                    Menu_RunInput_EntryRangeFloat_MovementArbitrary(entry, object, (object->max - object->min) * (m_mousepos.x - slideregionx) / slideregionwidth + object->min);
+                                    Menu_RunInput_EntryRangeFloat_MovementArbitrary(entry, object, (object->max - object->min) * AndroidMenuSliderFraction(m_mousepos.x, slideregionx, slideregionx+slideregionwidth) + object->min);
 
                                     m_mousecaught = 1;
                                 }
@@ -6517,7 +6602,11 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
                             Menu_Text(origin.x + x - (4<<16), origin.y + y_upper + y + ((height>>17)<<16) - menu->scrollPos, object->font, tempbuf, status, ydim_upper, ydim_lower);
                         }
 
-                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
+                        if (MOUSEACTIVECONDITIONAL(state != 1 && cm == m_currentMenu
+#ifdef __ANDROID__
+                                                  && !Demo_ExportOwnsGame()
+#endif
+                                                  && !Menu_MouseOutsideBounds(&m_mousepos, mousex, mousey, mousewidth, height)))
                         {
                             if (MOUSEWATCHPOINTCONDITIONAL(Menu_MouseOutsideBounds(&m_prevmousepos, mousex, mousey, mousewidth, height)))
                             {
@@ -6539,7 +6628,7 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
                                 // region between the x-midline of the slidepoint at the extremes slides proportionally
                                 if (!Menu_MouseOutsideBounds(&m_mousepos, slideregionx, mousey, slideregionwidth, height))
                                 {
-                                    Menu_RunInput_EntryRangeDouble_MovementArbitrary(/*entry, */object, (object->max - object->min) * (m_mousepos.x - slideregionx) / slideregionwidth + object->min);
+                                    Menu_RunInput_EntryRangeDouble_MovementArbitrary(/*entry, */object, (object->max - object->min) * AndroidMenuSliderFraction(m_mousepos.x, slideregionx, slideregionx+slideregionwidth) + object->min);
 
                                     m_mousecaught = 1;
                                 }
@@ -6634,8 +6723,12 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
             }
 
             // prepare for the next line
+#ifdef __ANDROID__
+            y += AndroidMenuAdvanceRow(height, entry->getMarginBottom(), calculatedentryspacing);
+#else
             y += height;
             y += (!calculatedentryspacing || calculatedentryspacing > entry->getMarginBottom()) ? entry->getMarginBottom() : calculatedentryspacing;
+#endif
         }
 
         // draw indicators if applicable
@@ -7087,6 +7180,8 @@ static MenuEntry_t *Menu_RunInput_Menu_Movement(MenuMenu_t *menu, MenuMovement_t
 static void Menu_RunInput_EntryLink_Activate(MenuEntry_t *entry)
 {
 #ifdef __ANDROID__
+    if (Demo_ExportOwnsGame())
+        return;
     if (entry == &ME_TOUCHLAYOUT)
     {
         AndroidOpenControlLayout();
@@ -8256,6 +8351,118 @@ static void Menu_RunInput(Menu_t *cm)
 }
 
 // This function MUST NOT RECURSE. That is why Menu_Run is separate.
+#ifdef __ANDROID__
+static std::atomic<uint32_t> demoExportInsets{0};
+static bool demoCancelFocused = false;
+
+void Menu_SetDemoExportInsets(int right, int bottom)
+{
+    demoExportInsets = (uint32_t(clamp(right, 0, 1000)) << 16) | uint32_t(clamp(bottom, 0, 1000));
+}
+
+static constexpr int DemoPanelWidth = 86 << 16;
+static constexpr int DemoPanelHeight = 61 << 16;
+static constexpr int DemoCancelHeight = 23 << 16;
+
+static vec2_t Menu_DemoPanelOrigin()
+{
+    auto const insets = demoExportInsets.load();
+    int const width = max(scale(240 << 16, xdim, ydim), 320 << 16);
+    int const right = (160 << 16) + width / 2 - scale(width, insets >> 16, 1000) - (8 << 16);
+    int const bottom = divscale16((100 << 16) - scale(200 << 16, insets & 0xffff, 1000), rotatesprite_yxaspect)
+                     + (100 << 16) - rotatesprite_y_offset - (7 << 16);
+    return { right - DemoPanelWidth, bottom - DemoPanelHeight };
+}
+
+static void Menu_RunDemoExportInput(bool hasPointer)
+{
+    auto const pos = Menu_DemoPanelOrigin();
+    int const cancelY = pos.y + DemoPanelHeight - DemoCancelHeight;
+    bool const cancelTap = hasPointer && !m_mousecaught && g_mouseClickState == MOUSE_RELEASED
+        && !Menu_MouseOutsideBounds(&m_mousedownpos, pos.x, cancelY, DemoPanelWidth, DemoCancelHeight)
+        && !Menu_MouseOutsideBounds(&m_mousepos, pos.x, cancelY, DemoPanelWidth, DemoCancelHeight);
+    if (cancelTap)
+    {
+        Demo_CancelExport();
+    }
+    else if (I_ReturnTrigger() || I_EscapeTrigger())
+    {
+        demoCancelFocused = false;
+        I_ReturnTriggerClear();
+        I_EscapeTriggerClear();
+    }
+    else if (I_MenuRight() || I_MenuDown() || KB_KeyPressed(sc_Tab))
+    {
+        demoCancelFocused = true;
+        I_ClearLast();
+        KB_ClearKeyDown(sc_Tab);
+    }
+    else if (I_MenuLeft() || I_MenuUp())
+    {
+        demoCancelFocused = false;
+        I_ClearLast();
+    }
+    else if (I_AdvanceTrigger())
+    {
+        I_AdvanceTriggerClear();
+        if (demoCancelFocused)
+            Demo_CancelExport();
+    }
+    m_mousecaught = 1;
+}
+
+static void Menu_DrawDemoExportStatus()
+{
+    if (demoExportStatus == DemoExportStatus::Idle)
+        return;
+
+    auto const pos = Menu_DemoPanelOrigin();
+    int const x = pos.x + (6 << 16);
+    int const y = pos.y + (20 << 16);
+    Menu_BlackRectangle(pos.x, pos.y, DemoPanelWidth, DemoPanelHeight, 0);
+    char line[48];
+    if (Demo_ExportOwnsGame())
+        Menu_DrawCursorCommon(pos.x + (DemoPanelWidth >> 1), pos.y + (11 << 16), 32768,
+                              SPINNINGNUKEICON + ((timer120() >> 3) % 7));
+    switch (demoExportStatus)
+    {
+        case DemoExportStatus::Preparing:
+        {
+            int const dots = (timerGetTicks() / 350) % 4;
+            mminitext(x, y, "Your demo is", 0);
+            Bsnprintf(line, sizeof(line), "preparing%.*s", dots, "...");
+            mminitext(x, y + (7 << 16), line, 0);
+            break;
+        }
+        case DemoExportStatus::Rendering:
+        case DemoExportStatus::Saving:
+        {
+            Bsnprintf(line, sizeof(line), "%s %d%%",
+                      demoExportStatus == DemoExportStatus::Saving ? "Saving" : "Exporting", demoExportPercent);
+            mminitext(x, y, line, 0);
+            int const left = xdim_from_320_16(x);
+            int const width = xdim_from_320_16(pos.x + DemoPanelWidth - (6 << 16)) - left;
+            int const row = ydim_from_200_16(y + (11 << 16));
+            videoBeginDrawing();
+            renderDrawLine(left * 4096, row * 4096, (left + width) * 4096, row * 4096, whitecol);
+            if (demoExportPercent > 0)
+                for (int dy = 1; dy <= 3; ++dy)
+                    renderDrawLine(left * 4096, (row + dy) * 4096,
+                                   (left + width * demoExportPercent / 100) * 4096, (row + dy) * 4096, redcol);
+            videoEndDrawing();
+            break;
+        }
+        case DemoExportStatus::Saved: mminitext(x, y, "MP4 saved", 0); break;
+        case DemoExportStatus::Failed: mminitext(x, y, "Export failed", 0); break;
+        case DemoExportStatus::Cancelled: mminitext(x, y, "Export cancelled", 0); break;
+        default: return;
+    }
+    if (Demo_ExportOwnsGame())
+        Menu_Text(pos.x + (DemoPanelWidth >> 1), pos.y + DemoPanelHeight - (11 << 16), &MF_Redfont, "Cancel",
+                  MT_XCenter | MT_YCenter | (demoCancelFocused ? MT_Selected : 0), 0, ydim - 1);
+}
+#endif
+
 void M_DisplayMenus(void)
 {
     vec2_t origin = { 0, 0 }, previousOrigin = { 0, 0 };
@@ -8272,7 +8479,11 @@ void M_DisplayMenus(void)
         return;
     }
 
-    if (!Menu_IsTextInput(m_currentMenu) && KB_KeyPressed(sc_Q))
+    if (!Menu_IsTextInput(m_currentMenu) && KB_KeyPressed(sc_Q)
+#ifdef __ANDROID__
+        && !Demo_ExportOwnsGame()
+#endif
+    )
         Menu_AnimateChange(MENU_QUIT, MA_Advance);
 
     int32_t mousestatus = mouseReadAbs(&m_mousepos, &g_mouseAbs);
@@ -8285,7 +8496,21 @@ void M_DisplayMenus(void)
     if (mousestatus && g_mouseClickState == MOUSE_PRESSED)
         m_mousedownpos = m_mousepos;
 
+#ifdef __ANDROID__
+    if (Demo_ExportOwnsGame())
+        Menu_RunDemoExportInput(mousestatus != 0);
+    else
+    {
+        demoCancelFocused = false;
+        Menu_RunInput(m_currentMenu);
+    }
+#else
     Menu_RunInput(m_currentMenu);
+#endif
+
+    // Closing the demo menu exposes the undimmed preview in this same frame.
+    if (!(g_player[myconnectindex].ps->gm & MODE_MENU) && g_currentMenu == MENU_DEMO_EXPORT)
+        return;
 
     g_player[myconnectindex].ps->gm &= (0xff-MODE_TYPE);
     // g_player[myconnectindex].ps->fta = 0;
@@ -8380,6 +8605,11 @@ void M_DisplayMenus(void)
     }
     else
         Menu_Run(m_currentMenu, origin);
+
+#ifdef __ANDROID__
+    if (g_currentMenu == MENU_MAIN)
+        Menu_DrawDemoExportStatus();
+#endif
 
 #if !defined EDUKE32_TOUCH_DEVICES
     if (m_menuchange_watchpoint >= 3)

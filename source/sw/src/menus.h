@@ -29,6 +29,9 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #ifndef MENUS_PUBLIC_
 #define MENUS_PUBLIC_
+#ifdef EDUKE_ANDROID_VOIDSW
+void SW_ApplyAndroidRenderer();
+#endif
 
 #define MENU_SHADE_DEFAULT 0
 #define MENU_SHADE_INACTIVE 20

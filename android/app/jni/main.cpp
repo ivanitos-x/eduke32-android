@@ -1,3 +1,4 @@
+#include "android_menu_runtime.h"
 #include <cstdlib>
 #include <dirent.h>
 #include <strings.h>
@@ -21,7 +22,9 @@ extern "C" double AndroidGetDisplayRefreshRate(void)
 #include <SDL_system.h>
 
 #include "android_host.h"
+#ifndef EDUKE_ANDROID_LEGACY_ADAPTER
 #include "demo.h"
+#include "menus.h"
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_codex_eduke32_GameActivity_nativeDemoState(JNIEnv *, jclass)
@@ -46,6 +49,25 @@ Java_com_codex_eduke32_GameActivity_nativeDemoPreview(JNIEnv *, jclass, jint tic
 {
     Demo_AndroidPreview(tick);
 }
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_codex_eduke32_GameActivity_nativeDemoExportAction(JNIEnv *, jclass)
+{
+    Demo_AndroidExportAction();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_codex_eduke32_GameActivity_nativeDemoExportInsets(JNIEnv *, jclass, jint right, jint bottom)
+{
+    Menu_SetDemoExportInsets(right, bottom);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_codex_eduke32_GameActivity_nativeDemoExportCancelled(JNIEnv *, jclass)
+{
+    return Demo_AndroidExportCancelled();
+}
+#endif
 #include "compat.h"
 #include "in_android.h"
 #ifdef POLYMER
@@ -58,8 +80,47 @@ droidsysinfo_t droidinfo = { 48000, 1024, 1280, 720 };
 int ALSA_ClientID = 0;
 int ALSA_PortID = 0;
 
-static int mappedActions[16] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
-static uint8_t actionCounts[0x300];
+#include "android_core_input.h"
+static CoreInput::Bindings const bindings = {
+    {
+        gamefunc_Fire, gamefunc_Jump, gamefunc_Open, gamefunc_Crouch,
+        gamefunc_Inventory, gamefunc_Next_Weapon,
+#ifdef EDUKE_ANDROID_VOIDSW
+        gamefunc_Alt_Weapon_Mode,
+#else
+        gamefunc_Quick_Kick,
+#endif
+        MENU_SELECT, MENU_BACK, MENU_UP, MENU_DOWN, MENU_LEFT, MENU_RIGHT,
+        gamefunc_Inventory_Left, gamefunc_Inventory_Right, gamefunc_Map
+    },
+    {
+#ifdef EDUKE_ANDROID_VOIDSW
+        gamefunc_Fire, gamefunc_Alt_Weapon_Mode, gamefunc_Jump, gamefunc_Crouch, gamefunc_Open, gamefunc_Run,
+        -1, gamefunc_Next_Weapon, gamefunc_Previous_Weapon, -1,
+        gamefunc_Inventory, gamefunc_Inventory_Left, gamefunc_Inventory_Right, gamefunc_Med_Kit,
+        -1, gamefunc_Night_Vision, -1, -1, gamefunc_Map, gamefunc_Quick_Save, gamefunc_Quick_Load,
+#else
+        gamefunc_Fire, gamefunc_Alt_Fire, gamefunc_Jump, gamefunc_Crouch, gamefunc_Open, gamefunc_Run,
+        gamefunc_Quick_Kick, gamefunc_Next_Weapon, gamefunc_Previous_Weapon, gamefunc_Last_Weapon,
+        gamefunc_Inventory, gamefunc_Inventory_Left, gamefunc_Inventory_Right, gamefunc_MedKit,
+        gamefunc_Jetpack, gamefunc_NightVision, gamefunc_Steroids, gamefunc_Holo_Duke, gamefunc_Map,
+        gamefunc_Quick_Save, gamefunc_Quick_Load,
+#endif
+    },
+    { gamefunc_Move_Forward, gamefunc_Move_Backward, gamefunc_Strafe_Left, gamefunc_Strafe_Right },
+    MENU_DOWN, MENU_SELECT, MENU_BACK, NUMGAMEFUNCTIONS, AndroidAction
+};
+
+static CoreInput::Mode currentInputMode()
+{
+    int const mode = AndroidPublishedTouchMode();
+    if (mode == TOUCH_SCREEN_GAME) return CoreInput::Mode::Game;
+    if (mode == TOUCH_SCREEN_MENU || mode == TOUCH_SCREEN_MENU_NOBACK || mode == TOUCH_SCREEN_USERMAP)
+        return CoreInput::Mode::Menu;
+    return CoreInput::Mode::Other;
+}
+
+extern "C" void AndroidReleaseInputs() { CoreInput::release(bindings); }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_codex_eduke32_GameActivity_nativeGameFunctions(JNIEnv *env, jclass)
@@ -82,36 +143,12 @@ Java_com_codex_eduke32_GameActivity_nativeGameFunctions(JNIEnv *env, jclass)
 extern "C" JNIEXPORT void JNICALL
 Java_com_codex_eduke32_GameActivity_nativeCustomAction(JNIEnv *, jclass, jint action, jboolean down)
 {
-    static int const actions[] = {
-        gamefunc_Fire, gamefunc_Alt_Fire, gamefunc_Jump, gamefunc_Crouch, gamefunc_Open, gamefunc_Run,
-        gamefunc_Quick_Kick, gamefunc_Next_Weapon, gamefunc_Previous_Weapon, gamefunc_Last_Weapon,
-        gamefunc_Inventory, gamefunc_Inventory_Left, gamefunc_Inventory_Right, gamefunc_MedKit,
-        gamefunc_Jetpack, gamefunc_NightVision, gamefunc_Steroids, gamefunc_Holo_Duke, gamefunc_Map,
-        gamefunc_Quick_Save, gamefunc_Quick_Load,
-    };
-    int const mapped = action >= 256 ? action - 256
-                     : (unsigned)action < sizeof(actions) / sizeof(actions[0]) ? actions[action] : -1;
-    if ((unsigned)mapped >= NUMGAMEFUNCTIONS) return;
-    auto &count = actionCounts[mapped];
-    if (down)
-    {
-        if (AndroidPublishedTouchMode() == TOUCH_SCREEN_GAME && count++ == 0)
-            AndroidAction(1, mapped);
-    }
-    else if (count && --count == 0)
-        AndroidAction(0, mapped);
+    CoreInput::route(bindings, currentInputMode(), action, down, true);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_codex_eduke32_GameActivity_nativeAction(JNIEnv *, jclass, jint action, jboolean down)
 {
-    static int const actions[] = {
-        gamefunc_Fire, gamefunc_Jump, gamefunc_Open, gamefunc_Crouch,
-        gamefunc_Inventory, gamefunc_Next_Weapon,
-        gamefunc_Quick_Kick, MENU_SELECT, MENU_BACK, MENU_UP, MENU_DOWN, MENU_LEFT, MENU_RIGHT,
-        gamefunc_Inventory_Left, gamefunc_Inventory_Right, gamefunc_Map
-    };
-
     if (action == 18)
     {
         AndroidKeyEvent(down, SDL_SCANCODE_ESCAPE, 0);
@@ -122,57 +159,7 @@ Java_com_codex_eduke32_GameActivity_nativeAction(JNIEnv *, jclass, jint action, 
         AndroidKeyEvent(down, action == 16 ? SDL_SCANCODE_GRAVE : SDL_SCANCODE_BACKSPACE, 0);
         return;
     }
-    if (action < 0 || action >= (int)(sizeof(actions) / sizeof(actions[0])))
-        return;
-
-    int mapped = actions[action];
-    if (down)
-    {
-        if (mappedActions[action] >= 0)
-            return; // duplicate DOWN must not leave a permanent held count
-        int const mode = AndroidPublishedTouchMode();
-        if (mode == TOUCH_SCREEN_GAME)
-        {
-            if (action == 9) mapped = gamefunc_Move_Forward;
-            else if (action == 10) mapped = gamefunc_Move_Backward;
-            else if (action == 11) mapped = gamefunc_Strafe_Left;
-            else if (action == 12) mapped = gamefunc_Strafe_Right;
-        }
-        else
-        {
-            if (action < 6)
-            {
-                if (action == 0 || action == 2 || action == 4) mapped = MENU_SELECT;
-                else if (action == 1 || action == 3) mapped = MENU_BACK;
-                else if (action == 5) mapped = MENU_DOWN;
-            }
-            else if (mode == TOUCH_SCREEN_MENU || mode == TOUCH_SCREEN_MENU_NOBACK || mode == TOUCH_SCREEN_USERMAP || action == 7 || action == 8)
-                mapped = action == 6 ? MENU_SELECT : actions[action];
-            else
-            {
-                mappedActions[action] = -1;
-                return;
-            }
-        }
-        if (mapped < 0 || mapped >= (int)(sizeof(actionCounts) / sizeof(actionCounts[0])))
-            return;
-        mappedActions[action] = mapped;
-        if (actionCounts[mapped]++ == 0)
-            AndroidAction(1, mapped);
-        return;
-    }
-    else
-    {
-        if (mappedActions[action] < 0)
-            return;
-        mapped = mappedActions[action];
-        mappedActions[action] = -1;
-        if (mapped < 0 || mapped >= (int)(sizeof(actionCounts) / sizeof(actionCounts[0])))
-            return;
-        if (actionCounts[mapped] > 0 && --actionCounts[mapped] == 0)
-            AndroidAction(0, mapped);
-        return;
-    }
+    CoreInput::route(bindings, currentInputMode(), action, down, false);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -203,10 +190,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_codex_eduke32_GameActivity_nativeReset(JNIEnv *, jclass)
 {
 
-    for (int i = 0; i < (int)(sizeof(actionCounts) / sizeof(actionCounts[0])); ++i)
-        if (actionCounts[i]) AndroidAction(0, i);
-    for (auto &mapped : mappedActions) mapped = -1;
-    for (auto &count : actionCounts) count = 0;
+    AndroidReleaseInputs();
     AndroidResetButtons();
 }
 
@@ -241,6 +225,9 @@ Java_com_codex_eduke32_GameActivity_nativeMapRotate(JNIEnv *, jclass, jfloat rad
     AndroidMapRotate(radians);
 }
 
+#ifdef EDUKE_ANDROID_VOIDSW
+int AndroidLaunchShadowWarrior(int argc, char **argv);
+#else
 static std::string AndroidFindChild(std::string const &directory, char const *name)
 {
     if (directory.empty()) return {};
@@ -513,14 +500,20 @@ static int LaunchDuke(int argc, char **argv)
     return 1;
 }
 
+#endif
+
 extern "C" int SDL_main(int argc, char **argv)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    return AndroidRunGameSession("shadowwarrior", AndroidLaunchShadowWarrior, argc, argv);
+#else
     return AndroidRunGameSession("duke", LaunchDuke, argc, argv);
+#endif
 }
 
 void AndroidShowKeyboard(int enabled)
 {
-    if (enabled) SDL_StartTextInput(); else SDL_StopTextInput();
+    AndroidMenuTextKeyboard(enabled != 0);
 }
 
 void AndroidToggleButtonEditor(void) {}

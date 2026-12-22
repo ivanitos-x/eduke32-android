@@ -69,10 +69,7 @@ static char sdl_text[2];
 
 droidinput_t droidinput;
 
-// The Android UI and the SDL game loop run on different threads. A release
-// must not race with polling or get overwritten by another button's update.
-static std::atomic<uint64_t> androidHeldButtons { 0 };
-static std::atomic<uint64_t> androidStickyButtons { 0 };
+#include "android_core_input.h"
 static std::atomic<int> androidPublishedTouchMode { TOUCH_SCREEN_BLANK_TAP };
 #include "android_touch_input.h"
 #include "android_map_gestures.inc"
@@ -87,25 +84,8 @@ void AndroidApplyMapNavigation(int32_t *x, int32_t *y, int32_t *angle, uint16_t 
     AndroidConsumeMapNavigation(x, y, angle, zoom, ud.scrollmode);
 }
 
-static AndroidLookAxis touchYaw, touchPitch;
-static std::atomic<uint32_t> androidMoveAxes { 0 };
-
-void AndroidMove(float strafe, float forward)
-{
-    if (!std::isfinite(strafe) || !std::isfinite(forward)) return;
-    float const magnitude = sqrtf(strafe*strafe + forward*forward);
-    if (magnitude > 1.f) { strafe /= magnitude; forward /= magnitude; }
-    auto const x = (int16_t)lrintf(strafe * 32767.f);
-    auto const y = (int16_t)lrintf(forward * 32767.f);
-    androidMoveAxes.store(uint32_t(uint16_t(x)) | (uint32_t(uint16_t(y)) << 16), std::memory_order_relaxed);
-}
-
-void AndroidMovement(float *strafe, float *forward)
-{
-    uint32_t const axes = androidMoveAxes.load(std::memory_order_relaxed);
-    *strafe = int16_t(axes & 0xffff) / 32767.f;
-    *forward = int16_t(axes >> 16) / 32767.f;
-}
+void AndroidMove(float strafe, float forward) { CoreInput::move(strafe, forward); }
+void AndroidMovement(float *strafe, float *forward) { CoreInput::movement(strafe, forward); }
 
 int AndroidPublishedTouchMode(void)
 {
@@ -123,16 +103,12 @@ void AndroidPublishTouchMode(void)
 
 uint64_t AndroidHeldButtons(void)
 {
-    return androidHeldButtons.load();
+    return CoreInput::held();
 }
 
 void AndroidResetButtons(void)
 {
-    androidMoveAxes.store(0, std::memory_order_relaxed);
-    androidHeldButtons.store(0);
-    androidStickyButtons.store(0);
-    touchYaw.Reset();
-    touchPitch.Reset();
+    CoreInput::reset();
     AndroidResetMapGestures();
 }
 
@@ -192,19 +168,7 @@ void AndroidMouseMenuButton(int state,int button)
     SDL_PushEvent(&event);
 }
 
-void changeActionState(int state, int action)
-{
-    if (state)
-    {
-        //BUTTONSET(action,1);
-        androidHeldButtons.fetch_or(uint64_t(1) << action);
-        androidStickyButtons.fetch_or(uint64_t(1) << action);
-        return;
-    }
-
-    //BUTTONCLEAR(action);
-    androidHeldButtons.fetch_and(~(uint64_t(1) << action));
-}
+void changeActionState(int state, int action) { CoreInput::button(action, state != 0); }
 
 void AndroidAction(int state, int action)
 {
@@ -278,21 +242,8 @@ float analogCalibrate(float v)
     return AndroidCalibrateLookAxis(v);
 }
 
-//Need these NAN check as not cumulative.
-void AndroidLook(float yaw, float pitch)
-{
-    touchPitch.AddRelative(pitch);
-    touchYaw.AddRelative(yaw);
-}
-
-void AndroidLookJoystick(float yaw, float pitch)
-{
-    if (!isnan(pitch))
-        touchPitch.SetStick(pitch);
-
-    if (!isnan(yaw))
-        touchYaw.SetStick(yaw);
-}
+void AndroidLook(float yaw, float pitch) { CoreInput::look(yaw, pitch, false); }
+void AndroidLookJoystick(float yaw, float pitch) { CoreInput::look(yaw, pitch, true); }
 
 static int android_pause_owned = 0;
 
@@ -420,20 +371,17 @@ void CONTROL_Android_SetLastWeapon(int w)
 
 void CONTROL_Android_ClearButton(int32_t whichbutton)
 {
-    androidHeldButtons.fetch_and(~(uint64_t(1) << whichbutton));
+    CoreInput::button(whichbutton, false);
 }
 
 void CONTROL_Android_PollDevices(ControlInfo *info)
 {
-    //LOGI("CONTROL_Android_PollDevices %f %f",forwardmove,sidemove);
-    //LOGI("CONTROL_Android_PollDevices %f %f",droidinput.pitch,droidinput.yaw);
-
+    auto const frame = CoreInput::poll(droidinput.pitch_sens, droidinput.yaw_sens, 1.f);
     info->dz = info->dx = 0;
-    info->dpitch = touchPitch.Read(droidinput.pitch_sens, AndroidLookAxis::PitchScale);
-    info->dyaw = -touchYaw.Read(droidinput.yaw_sens, AndroidLookAxis::YawScale);
-
-    droidinput.functionHeld = androidHeldButtons.load();
-    droidinput.functionSticky = androidStickyButtons.exchange(0);
+    info->dpitch = frame.pitch;
+    info->dyaw = frame.yaw;
+    droidinput.functionHeld = frame.held;
+    droidinput.functionSticky = frame.pressed;
     CONTROL_ButtonState = droidinput.functionSticky | droidinput.functionHeld;
 
     //LOGI("poll state = 0x%016llX",CONTROL_ButtonState);

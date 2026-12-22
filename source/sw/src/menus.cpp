@@ -75,6 +75,7 @@ SWBOOL MNU_LoadGameCheck(MenuItem *item);
 SWBOOL MNU_TenCheck(MenuItem *item);
 static SWBOOL MNU_TryMusicInit(void);
 static void MNU_UpLevel(void);
+static void MNU_DownLevel(MenuGroup *group);
 
 SWBOOL MNU_LoadSaveDraw(UserCall call, MenuItem *item);
 SWBOOL MNU_LoadSaveMove(UserCall call, MenuItem *item);
@@ -88,6 +89,11 @@ char BackupSaveGameDescr[80];
 short screen_tile = -1;
 
 SWBOOL MenuInputMode = FALSE;
+#ifdef EDUKE_ANDROID_VOIDSW
+static int swSaveNameRequest=0,swSaveNameSlot=-1;
+static char swSaveDraft[80]{};
+bool SW_SaveDialogPending(){return swSaveNameRequest!=0;}
+#endif
 int16_t MenuTextShade = 0;
 SWBOOL passwordvalid = FALSE;
 
@@ -144,6 +150,9 @@ static void UpdateValidModes(int bpp, int fs)
     for (i=0; i<validmodecnt; i++)
     {
         if ((validmode[i].fs & 1) != fs) continue;
+#ifdef EDUKE_ANDROID_VOIDSW
+        if (validmode[i].bpp != 8) continue;
+#endif
 
         for (j=0; j<numvalidbpps; j++)
             if (validbpps[j] == validmode[i].bpp) break;
@@ -156,8 +165,39 @@ static void UpdateValidModes(int bpp, int fs)
         numvalidresolutions++;
     }
 }
+#ifdef EDUKE_ANDROID_VOIDSW
+#include "android_menu_runtime.h"
+#include "android_menu_video_settings.h"
+#include "android_runtime_options.h"
+
+static int SW_RendererIndex()
+{
+    return videoGetRenderMode() == REND_CLASSIC ? 0 : videoGetRenderMode() == REND_POLYMOST ? 1 : 2;
+}
+
+// Android's shared menu protocol reserves 1 for the 16-bit mode.
+static constexpr int swRendererIds[] = {0, 2, 3};
+
+void SW_ApplyAndroidRenderer()
+{
+    int const mode = AndroidMenuTakeRenderer();
+    if (mode < 0) return;
+    int const renderer = mode == 0 ? REND_CLASSIC : mode == 2 ? REND_POLYMOST : REND_POLYMER;
+    bool const applied = videoSetAndroidRenderer(renderer);
+    slidersettings[sldr_videobpp] = SW_RendererIndex();
+    ud_setup.ScreenBPP = bpp;
+    SetupAspectRatio();
+    SetRedrawScreen(Player + myconnectindex);
+    if(applied) CONFIG_WriteSetup();
+    AndroidMenuReportRenderer(applied ? swRendererIds[SW_RendererIndex()] : -1);
+}
+#endif
+
 static SWBOOL ApplyModeSettings(void)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    AndroidMenuSelectRenderer(swRendererIds[SW_RendererIndex()], swRendererIds[slidersettings[sldr_videobpp]]);
+#else
     int lastx, lasty, lastbpp, lastfs;
     int newx, newy, newbpp, newfs;
 
@@ -181,6 +221,7 @@ static SWBOOL ApplyModeSettings(void)
         SetupAspectRatio();
         SetRedrawScreen(Player + myconnectindex);
     }
+#endif
     return FALSE;
 }
 
@@ -221,8 +262,10 @@ MenuItem screen_i[] =
     {DefSlider(sldr_scrsize, 0, "Screen Size"), OPT_XS,          OPT_LINE(0), 1, m_defshade, 0, NULL, NULL, NULL}, //, MNU_BorderCheck},
     {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(0), 0, m_defshade, 0, NULL, NULL, NULL},
 
+#ifndef EDUKE_ANDROID_VOIDSW
     {DefSlider(sldr_bordertile, 0, "Border Tile"), OPT_XS,       OPT_LINE(1), 1, m_defshade, 0, NULL, NULL, NULL}, //, MNU_BorderCheck},
     {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(1), 0, m_defshade, 0, NULL, NULL, NULL},
+#endif
 
     {DefSlider(sldr_brightness, KEYSC_B, "Brightness"), OPT_XS,  OPT_LINE(2), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(2), 0, m_defshade, 0, NULL, NULL, NULL},
@@ -230,11 +273,16 @@ MenuItem screen_i[] =
     {DefSlider(sldr_fov, 0, "FOV"), OPT_XS,                      OPT_LINE(3), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(3), 0, m_defshade, 0, NULL, NULL, NULL},
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    {DefSlider(sldr_videobpp, 0, "Renderer"), OPT_XS,           OPT_LINE(5), 1, m_defshade, 0, NULL, NULL, NULL},
+    {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(5), 0, m_defshade, 0, NULL, NULL, NULL},
+#else
     {DefButton(btn_videofs, 0, "Fullscreen"), OPT_XS,            OPT_LINE(5), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefSlider(sldr_videobpp, 0, "Colour"), OPT_XS,              OPT_LINE(6), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(6), 0, m_defshade, 0, NULL, NULL, NULL},
     {DefSlider(sldr_videores, 0, "Resolution"), OPT_XS,          OPT_LINE(7), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(7), 0, m_defshade, 0, NULL, NULL, NULL},
+#endif
     {DefOption(0, "Apply Settings"), OPT_XSIDE,                  OPT_LINE(9), 1, m_defshade, 0, ApplyModeSettings, NULL, NULL},
     {DefNone}
 };
@@ -390,6 +438,129 @@ MenuItem options_i[] =
 
 MenuGroup optiongroup = {100, 5, "^Options", options_i, pic_optionstitl, 0, m_defshade, NULL,NULL, 0};
 
+#ifdef EDUKE_ANDROID_VOIDSW
+static MenuItem swAndroidOptions[6]{};
+static MenuItem swAndroidGameSetup[ARRAY_SIZE(options_i)]{};
+static MenuItem swAndroidTouchSetup[5]{};
+static MenuItem swSharedVideo[16]{},swSharedPolymer[8]{},swSharedSens[8]{};
+static MenuGroup swVideoGroup={100,5,"^Display Setup",swSharedVideo,pic_optionstitl,0,m_defshade,NULL,NULL,0};
+static MenuGroup swPolymerGroup={100,5,"^Polymer Setup",swSharedPolymer,pic_optionstitl,0,m_defshade,NULL,NULL,0};
+static MenuGroup swSensGroup={100,5,"^Sensitivity",swSharedSens,pic_optionstitl,0,m_defshade,NULL,NULL,0};
+extern "C" void AndroidOpenControlLayout();
+extern float SW_MenuSensitivity(int index,int delta);
+extern SWBOOL LocationInfo;
+static SWBOOL SW_OpenControlLayout() { AndroidOpenControlLayout(); return TRUE; }
+enum SWMenuOption { SW_OPT_RENDER=100,SW_OPT_FILTER,SW_OPT_ANISO,SW_OPT_SHEAR,SW_OPT_FPS,
+    SW_OPT_LIGHTS,SW_OPT_PASSES,SW_OPT_SHADOWS,SW_OPT_SHADOWCOUNT,SW_OPT_SHADOWRES,SW_OPT_RESET,
+    SW_OPT_RUN,SW_OPT_STRAFE,SW_OPT_LOOK,SW_OPT_TURN,SW_OPT_INVERT,SW_OPT_DIAG,SW_OPT_FRAMELIMIT };
+static MenuItem SW_Option(const char *text,int tag)
+{
+    MenuItem item={DefOption(0,text),OPT_XS,OPT_LINE(0),1,m_defshade,tag,NULL,NULL,NULL};
+    return item;
+}
+static MenuItem SW_Link(const char *text,MenuGroup *target)
+{
+    MenuItem item={DefLayer(0,text,target),OPT_XS,OPT_LINE(0),1,m_defshade,0,NULL,NULL,NULL};
+    return item;
+}
+static void SW_BindSharedPages()
+{
+    int count=0,n=0;
+    auto const video=AndroidMenuItems(AndroidMenuScreen::Video,&count);
+    for(int i=0;i<count;++i)
+    {
+        MenuItem item{};
+        switch(video[i])
+        {
+            case AndroidMenuItem::Renderer: item=SW_Option("Renderer",SW_OPT_RENDER);break;
+            case AndroidMenuItem::TextureFilter: item=SW_Option("Textures",SW_OPT_FILTER);break;
+            case AndroidMenuItem::Anisotropy: item=SW_Option("Anisotropy",SW_OPT_ANISO);break;
+            case AndroidMenuItem::PolymerSetup: item=SW_Link("Polymer Setup",&swPolymerGroup);break;
+            case AndroidMenuItem::YShearing: item=SW_Option("Y-Shearing",SW_OPT_SHEAR);break;
+            case AndroidMenuItem::FrameLimit: item=SW_Option("FPS limit",SW_OPT_FRAMELIMIT);break;
+            case AndroidMenuItem::FPSCounter: item=SW_Option("FPS Counter",SW_OPT_FPS);break;
+            case AndroidMenuItem::Apply: item=SW_Option("Apply Renderer",0);item.custom=ApplyModeSettings;break;
+            default: continue;
+        }
+        swSharedVideo[n++]=item;
+    }
+    for(int i=0;screen_i[i].type!=mt_none;++i)
+        if(screen_i[i].type==mt_slider && screen_i[i].slider!=sldr_videobpp)
+            swSharedVideo[n++]=screen_i[i];
+    swSharedVideo[n]={};
+    swSharedPolymer[0]=SW_Option("Dynamic lights",SW_OPT_LIGHTS);
+    swSharedPolymer[1]=SW_Option("Light count",SW_OPT_PASSES);
+    swSharedPolymer[2]=SW_Option("Dynamic shadows",SW_OPT_SHADOWS);
+    swSharedPolymer[3]=SW_Option("Shadow count",SW_OPT_SHADOWCOUNT);
+    swSharedPolymer[4]=SW_Option("Shadow resolution",SW_OPT_SHADOWRES);
+    swSharedPolymer[5]=SW_Option("Reset to Defaults",SW_OPT_RESET);
+    swSharedPolymer[6]={};
+    n=0;
+    auto const sens=AndroidMenuItems(AndroidMenuScreen::TouchSensitivity,&count);
+    for(int i=0;i<count;++i)
+    {
+        switch(sens[i])
+        {
+            case AndroidMenuItem::RunSensitivity: swSharedSens[n++]=SW_Option("Running",SW_OPT_RUN);break;
+            case AndroidMenuItem::StrafeSensitivity: swSharedSens[n++]=SW_Option("Strafing",SW_OPT_STRAFE);break;
+            case AndroidMenuItem::LookSensitivity: swSharedSens[n++]=SW_Option("Looking",SW_OPT_LOOK);break;
+            case AndroidMenuItem::TurnSensitivity: swSharedSens[n++]=SW_Option("Turning",SW_OPT_TURN);break;
+            case AndroidMenuItem::Invert: swSharedSens[n++]=SW_Option("Invert look",SW_OPT_INVERT);break;
+            default:break;
+        }
+    }
+    swSharedSens[n]={};
+}
+static MenuGroup swAndroidGameGroup={100,5,"^Game Setup",swAndroidGameSetup,pic_optionstitl,0,m_defshade,NULL,NULL,0};
+static MenuGroup swAndroidTouchGroup={100,5,"^Touch Setup",swAndroidTouchSetup,pic_optionstitl,0,m_defshade,NULL,NULL,0};
+
+static void SW_InitSharedOptions()
+{
+    int gameCount=0;
+    for (int i=4;options_i[i].type!=mt_none;++i)
+    {
+        auto item=options_i[i];
+        item.y=OPT_LINE(gameCount);
+        swAndroidGameSetup[gameCount++]=item;
+    }
+#if DIAGNOSTICS
+    swAndroidGameSetup[gameCount++]=SW_Option("Diagnostics",SW_OPT_DIAG);
+#endif
+    swAndroidGameSetup[gameCount]={};
+    SW_BindSharedPages();
+    swAndroidTouchSetup[0]=SW_Link("Sensitivity",&swSensGroup);
+    swAndroidTouchSetup[1]=SW_Option("Arrange controls",0);
+    swAndroidTouchSetup[1].custom=SW_OpenControlLayout;
+    swAndroidTouchSetup[2]=options_i[3]; // native keyboard / controller configuration
+    swAndroidTouchSetup[2].text="Physical controls";
+    swAndroidTouchSetup[3]={};
+    int count=0, n=0;
+    auto const sections=AndroidMenuItems(AndroidMenuScreen::Options,&count);
+    for (int i=0;i<count;++i)
+    {
+        MenuItem item{};
+        switch (sections[i])
+        {
+        case AndroidMenuItem::GameSetup:
+            item=options_i[0]; item.text="Game Setup"; item.child=&swAndroidGameGroup; break;
+        case AndroidMenuItem::Display:
+            item=SW_Link("Display Setup",&swVideoGroup); break;
+        case AndroidMenuItem::Sound:
+            item=options_i[2]; item.text="Sound Setup"; break;
+        case AndroidMenuItem::TouchSetup:
+            item=options_i[3]; item.text="Touch Setup"; item.child=&swAndroidTouchGroup; break;
+        default: continue; // No SW implementation for unsupported common entries.
+        }
+        item.y=OPT_LINE(n);
+        swAndroidOptions[n++]=item;
+    }
+    swAndroidOptions[n]={};
+    optiongroup.items=swAndroidOptions;
+    if (optiongroup.cursor>=n) optiongroup.cursor=0;
+    if (swAndroidGameGroup.cursor>=gameCount) swAndroidGameGroup.cursor=0;
+}
+#endif
+
 MenuItem skill_i[] =
 {
     {DefOption(KEYSC_E, &SkillNames[0][0]), 30, 46, pic_easy, m_defshade, 0, MNU_StartGame, NULL, NULL},
@@ -495,7 +666,35 @@ MenuItem save_i[] =
 };
 
 // No actual submenus for this, just quit text.
+#ifdef EDUKE_ANDROID_VOIDSW
+static SWBOOL SW_ConfirmQuit(){CON_Quit();ExitMenus();return TRUE;}
+static SWBOOL SW_CancelQuit(){MNU_UpLevel();return TRUE;}
+static SWBOOL SW_BeginSaveName();
+static SWBOOL SW_OverwriteYes(){MNU_UpLevel();return SW_BeginSaveName();}
+static SWBOOL SW_OverwriteNo(){MNU_UpLevel();return TRUE;}
+static MenuItem swOverwriteItems[3]{};
+static MenuGroup swOverwriteGroup={160,15,"^Overwrite Save?",swOverwriteItems,0,0,m_defshade,NULL,NULL,1};
+static MenuItem swQuitItems[3]{};
+MenuGroup quitgroup={160,15,"^Quit Game?",swQuitItems,0,0,m_defshade,NULL,NULL,1};
+static void SW_BindQuit()
+{
+    int n=0;
+    auto items=AndroidMenuItems(AndroidMenuScreen::ConfirmQuit,&n);
+    for(int i=0;i<n;++i){
+        auto &row=swQuitItems[i];
+        bool yes=items[i]==AndroidMenuItem::ConfirmYes;
+        row=SW_Option(yes?"Yes":"No",0);
+        row.custom=yes?SW_ConfirmQuit:SW_CancelQuit;
+        row.hotkey=yes?KEYSC_Y:KEYSC_N;
+        auto &overwrite=swOverwriteItems[i];overwrite=SW_Option(yes?"Yes":"No",0);
+        overwrite.custom=yes?SW_OverwriteYes:SW_OverwriteNo;
+        overwrite.hotkey=row.hotkey;
+    }
+    swQuitItems[n]={};swOverwriteItems[n]={};
+}
+#else
 MenuGroup quitgroup = {0, 0, NULL, NULL, 0, 0, m_defshade, MNU_QuitCustom, NULL, 0};
+#endif
 MenuGroup quickloadgroup = {0, 0, NULL, NULL, 0, 0, m_defshade, MNU_QuickLoadCustom, NULL, 0};
 MenuGroup ordergroup = {0, 0, NULL, NULL, 0, 0, m_defshade, MNU_OrderCustom, NULL, 0};
 
@@ -523,6 +722,113 @@ MenuItem main_i[] =
 };
 
 MenuGroup maingroup = {160, 15, NULL, main_i, pic_shadow_warrior, 0, m_defshade, NULL, NULL, 0};
+#ifdef EDUKE_ANDROID_VOIDSW
+static MenuItem swSharedRoot[9]{};
+static void SW_BindSharedRoot()
+{
+    SW_BindQuit();
+    int count=0,n=0;
+    auto const items=AndroidMenuItems(InMenuLevel || DemoMode ? AndroidMenuScreen::Main : AndroidMenuScreen::Pause,&count);
+    for(int i=0;i<count;++i)
+    {
+        MenuItem row{};
+        switch(items[i])
+        {
+            case AndroidMenuItem::NewGame: case AndroidMenuItem::NewGameInProgress: row=main_i[0]; row.text="New Game"; break;
+            case AndroidMenuItem::Save: row=main_i[2]; row.text="Save Game"; break;
+            case AndroidMenuItem::Load: row=main_i[1]; row.text="Load Game"; break;
+            case AndroidMenuItem::Options: row=main_i[3]; row.text="Options"; break;
+            case AndroidMenuItem::Help: row=main_i[4]; row.text=SW_SHAREWARE?"How to Order":"Credits"; break;
+            case AndroidMenuItem::Quit: case AndroidMenuItem::QuitGame: row=main_i[5]; row.text="Quit Game"; break;
+            default: continue; // A native game callback is required, never a dummy action.
+        }
+        swSharedRoot[n++]=row;
+    }
+    swSharedRoot[n]={};
+    maingroup.items=swSharedRoot;
+    maingroup.cursor=0;
+}
+static bool SW_UsesCommonList(const MenuGroup *group)
+{
+    return group==&swOverwriteGroup || group==&SaveGameGroup || group==&LoadGameGroup || group==&quitgroup || group==&maingroup || group==&optiongroup || group==&swAndroidGameGroup ||
+        group==&swAndroidTouchGroup || group==&screengroup || group==&soundgroup ||
+        group==&mousegroup || group==&inputsetupgroup || group==&mouseadvancedgroup ||
+        group==&swVideoGroup || group==&swPolymerGroup || group==&swSensGroup;
+}
+static int SW_MenuRowCount(const MenuGroup *group);
+static int SW_OptionTag(const MenuGroup *group,const MenuItem &item)
+{
+    if(group==&swVideoGroup || group==&swPolymerGroup || group==&swSensGroup || group==&swAndroidGameGroup)
+        return item.type==mt_option && item.tics>=SW_OPT_RENDER ? item.tics : 0;
+    return 0;
+}
+static bool SW_OptionEnabled(const MenuGroup *group,const MenuItem &item)
+{
+    if(group==&swVideoGroup && item.child==&swPolymerGroup)
+        return videoGetRenderMode()==REND_POLYMER;
+    switch(SW_OptionTag(group,item))
+    {
+        case SW_OPT_RENDER: return !nogl;
+        case SW_OPT_FILTER: return videoGetRenderMode()!=REND_CLASSIC;
+        case SW_OPT_ANISO: return videoGetRenderMode()!=REND_CLASSIC && AndroidVideoAnisotropyOptions()>1;
+        case SW_OPT_PASSES: return pr_lighting!=0;
+        case SW_OPT_SHADOWRES: case SW_OPT_SHADOWCOUNT: return pr_shadows!=0;
+        default:return true;
+    }
+}
+static int SW_Cycle(int value,int count,int delta)
+{
+    return (clamp(value,0,count-1)+count+(delta<0?-1:1))%count;
+}
+static bool SW_CommonStep(MenuGroup *group,MenuItem &item,int delta)
+{
+    int const tag=SW_OptionTag(group,item);
+    if(!tag || !SW_OptionEnabled(group,item)) return false;
+    int lighting=pr_lighting,passes=r_pr_maxlightpasses,shadows=pr_shadows,count=pr_shadowcount,detail=pr_shadowdetail;
+    bool polymer=false;
+    switch(tag)
+    {
+        case SW_OPT_RENDER: slidersettings[sldr_videobpp]=SW_Cycle(slidersettings[sldr_videobpp],3,delta);return true;
+        case SW_OPT_FILTER: gltexfiltermode=SW_Cycle(gltexfiltermode,AndroidMenuTextureFilterCount,delta);AndroidVideoApplyTextureFilter();break;
+        case SW_OPT_ANISO: glanisotropy=1<<SW_Cycle(AndroidVideoAnisotropyIndex(AndroidVideoAnisotropyOptions()),AndroidVideoAnisotropyOptions(),delta);AndroidVideoApplyTextureFilter();break;
+        case SW_OPT_SHEAR: r_yshearing=!r_yshearing;break;
+        case SW_OPT_FPS: LocationInfo=!LocationInfo;break;
+        case SW_OPT_FRAMELIMIT: {
+            int rates[17]; int const n=AndroidMenuFrameRates(rates,16);rates[n]=-2;
+            int index=0;
+            for(int i=0;i<=n;++i) if(rates[i]==r_maxfps){index=i;break;}
+            r_maxfps=rates[SW_Cycle(index,n+1,delta)];
+            g_frameDelay=calcFrameDelay(r_maxfps);
+            AndroidMenuSelectFrameRate(r_maxfps);
+            break; }
+        case SW_OPT_LIGHTS: lighting=SW_Cycle(lighting,3,delta);polymer=true;break;
+        case SW_OPT_PASSES: passes=clamp(passes+delta,1,PR_MAXPLANELIGHTS);polymer=true;break;
+        case SW_OPT_SHADOWS: shadows=!shadows;polymer=true;break;
+        case SW_OPT_SHADOWCOUNT: count=clamp(count+delta,1,64);polymer=true;break;
+        case SW_OPT_SHADOWRES: {
+            int sizeCount=1;while(sizeCount<7 && (128<<sizeCount)<=glinfo.maxTextureSize) ++sizeCount;
+            detail=SW_Cycle(detail,sizeCount,delta);polymer=true;break; }
+        case SW_OPT_RESET: polymer_resetMenuDefaults();break;
+        case SW_OPT_RUN: case SW_OPT_STRAFE: case SW_OPT_LOOK: case SW_OPT_TURN: SW_MenuSensitivity(tag-SW_OPT_RUN,delta);return true;
+        case SW_OPT_INVERT: gs.MouseInvert=!gs.MouseInvert;buttonsettings[btn_mouse_invert]=gs.MouseInvert;break;
+#if DIAGNOSTICS
+        case SW_OPT_DIAG: AndroidSetDiagnostics(!AndroidDiagnosticsEnabled());return true;
+#endif
+        default:return false;
+    }
+    if(polymer) polymer_applyMenuSettings(lighting,passes,shadows,count,detail);
+    CONFIG_WriteSetup();
+    return true;
+}
+static bool SW_MenuListVisible(const void *context,int index)
+{
+    auto const *group=static_cast<const MenuGroup*>(context);
+    auto const &item=group->items[index];
+    if(group==&SaveGameGroup||group==&LoadGameGroup)return index>=0&&index<10;
+    return item.type!=mt_none && item.type!=mt_inert && item.text && *item.text;
+}
+static void SW_DrawCommonList(MenuGroup *group);
+#endif
 
 CTLType ControlPanelType;
 
@@ -2073,6 +2379,9 @@ MNU_InitMenus(void)
     slidersettings[sldr_bordertile] = gs.BorderTile;
     slidersettings[sldr_fov] = (gs.FOV - MinFOV) / IncFOV;
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    slidersettings[sldr_videobpp] = SW_RendererIndex();
+#else
     {
         int i,newx=xdim,newy=ydim;
 
@@ -2090,6 +2399,7 @@ MNU_InitMenus(void)
                     slidersettings[sldr_videores] = i;
     }
 
+#endif
     buttonsettings[btn_auto_run] = gs.AutoRun;
     buttonsettings[btn_auto_aim] = gs.AutoAim;
     buttonsettings[btn_messages] = gs.Messages;
@@ -2145,6 +2455,9 @@ MNU_InitMenus(void)
 //        #endif
     main_i[4].text = (SW_SHAREWARE) ? MAIN_MENU_HOW_TO_ORDER : MAIN_MENU_COOL_STUFF;
     main_i[4].hotkey = (SW_SHAREWARE) ? KEYSC_H : KEYSC_C;
+#ifdef EDUKE_ANDROID_VOIDSW
+    SW_InitSharedOptions();
+#endif
 }
 
 ////////////////////////////////////////////////
@@ -2677,6 +2990,17 @@ MNU_GetLoadCustom(void)
 //  . Call MNU_GetInput to allow string input of description.
 //  . Save the game if there is one by calling: MNU_SaveGameCustom.
 ////////////////////////////////////////////////
+#ifdef EDUKE_ANDROID_VOIDSW
+static SWBOOL SW_BeginSaveName()
+{
+    int const slot=currentmenu->cursor;
+    if(InMenuLevel||unsigned(slot)>=10||swSaveNameRequest)return FALSE;
+    if(SaveGameDescr[slot][0])Bsnprintf(swSaveDraft,sizeof(swSaveDraft),"%s",SaveGameDescr[slot]);
+    else Bsnprintf(swSaveDraft,sizeof(swSaveDraft),"Level %d",int(Level));
+    swSaveNameSlot=slot;swSaveNameRequest=AndroidMenuRequestSaveName(swSaveDraft,false,79);MenuInputMode=TRUE;
+    KB_FlushKeyboardQueue();KB_ClearKeysDown();return TRUE;
+}
+#endif
 SWBOOL
 MNU_GetSaveCustom(void)
 {
@@ -2684,6 +3008,11 @@ MNU_GetSaveCustom(void)
     extern SWBOOL InMenuLevel;
 
     save_num = currentmenu->cursor;
+#ifdef EDUKE_ANDROID_VOIDSW
+    if(InMenuLevel || unsigned(save_num)>=10 || swSaveNameRequest)return FALSE;
+    if(SaveGameDescr[save_num][0]){MNU_DownLevel(&swOverwriteGroup);return TRUE;}
+    return SW_BeginSaveName();
+#endif
 
     if (InMenuLevel)
         return FALSE;
@@ -2759,6 +3088,23 @@ MNU_LoadSaveMove(UserCall /*call*/, MenuItem_p /*item*/)
         return TRUE;
 
     game_num = currentmenu->cursor;
+#ifdef EDUKE_ANDROID_VOIDSW
+    if(swSaveNameRequest){
+        auto result=AndroidMenuPollSaveName(swSaveNameRequest);
+        if(!result.status){Bsnprintf(swSaveDraft,sizeof(swSaveDraft),"%s",result.name);return TRUE;}
+        int const slot=swSaveNameSlot;swSaveNameRequest=0;swSaveNameSlot=-1;MenuInputMode=FALSE;SavePrompt=FALSE;
+        KB_FlushKeyboardQueue();KB_ClearKeysDown();
+        if(result.status!=1||currentmenu!=&SaveGameGroup||unsigned(slot)>=10)return TRUE;
+        char old[sizeof(SaveGameDescr[0])];Bmemcpy(old,SaveGameDescr[slot],sizeof(old));
+        Bsnprintf(SaveGameDescr[slot],sizeof(SaveGameDescr[slot]),"%s",result.name);
+        LoadSaveMsg("Saving...");
+        bool const ok=DoQuickSave(slot)==FALSE;
+        ResumeAction();
+        if(ok){LoadGameGroup.cursor=slot;ExitMenus();}
+        else {Bmemcpy(SaveGameDescr[slot],old,sizeof(old));LastSaveNum=99;}
+        return TRUE;
+    }
+#endif
 
     // read all descr first time through - LastSaveNum starts at 99
     if (LastSaveNum == 99)
@@ -3749,6 +4095,13 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
 
     case sldr_videobpp:
     {
+#ifdef EDUKE_ANDROID_VOIDSW
+        static char const *const labels[] = {"Classic", "Polymost", "Polymer"};
+        barwidth = nogl ? 1 : 3;
+        offset = clamp(slidersettings[sldr_videobpp] + dir, 0, int(barwidth)-1);
+        slidersettings[sldr_videobpp] = offset;
+        strcpy(tmp_text, labels[offset]);
+#else
         offset = max(0,min(slidersettings[sldr_videobpp] + dir, numvalidbpps-1));
         barwidth = numvalidbpps;
 
@@ -3776,6 +4129,7 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
         }
 
         sprintf(tmp_text, "%d bpp", validbpps[offset]);
+#endif
         MNU_DrawString(OPT_XSIDE+tilesiz[pic_slidelend].x+tilesiz[pic_sliderend].x+(barwidth+1)*tilesiz[pic_slidebar].x, item->y, tmp_text, 1, 16);
     } break;
 
@@ -3963,6 +4317,9 @@ MNU_SetupMenu(void)
 
     rootmenu = rootmenulist[ControlPanelType];
     ASSERT(ControlPanelType < ct_max);
+#ifdef EDUKE_ANDROID_VOIDSW
+    if(rootmenu==&maingroup) SW_BindSharedRoot();
+#endif
 
     menuarrayptr = 0;
     menuarray[0] = currentmenu = rootmenu;
@@ -4090,6 +4447,10 @@ MNU_DownLevel(MenuGroup *group)
         TerminateWithSimpleMsg(0, "MNU_DownLevel() - NULL card");
 
     MNU_PushGroup(group);
+#ifdef EDUKE_ANDROID_VOIDSW
+    if(group==&SaveGameGroup||group==&LoadGameGroup){LastSaveNum=99;MNU_LoadSaveMove(uc_setup,nullptr);}
+    if(group==&quitgroup||group==&swOverwriteGroup)group->cursor=1;
+#endif
 
     if (group->items == NULL)
     {
@@ -4151,6 +4512,10 @@ MNU_DoItem(void)
             return;
     }
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    if(SW_CommonStep(currentmenu,*item,1)) return;
+    if(!SW_OptionEnabled(currentmenu,*item)) return;
+#endif
     switch (item->type)
     {
     case mt_option:
@@ -4210,7 +4575,9 @@ static void
 MNU_DrawItem(MenuItem *item)
 {
     MNU_ItemPostProcess(currentmenu);  // Put this in so things can be drawn on item select
-
+#ifdef EDUKE_ANDROID_VOIDSW
+    if(SW_UsesCommonList(currentmenu)) return;
+#endif
     if (!item->pic)
         return;
 
@@ -4253,7 +4620,9 @@ MNU_DrawMenuContents(void)
     short w,h;
 
     ASSERT(currentmenu != NULL);
-
+#ifdef EDUKE_ANDROID_VOIDSW
+    if(SW_UsesCommonList(currentmenu)) { SW_DrawCommonList(currentmenu); return; }
+#endif
     if (currentmenu->text)
     {
         // Draw the backdrop bar
@@ -4367,9 +4736,331 @@ MNU_PushItem(MenuItem *item, SWBOOL draw)
 ////////////////////////////////////////////////
 // Go to next item on menu
 ////////////////////////////////////////////////
+#ifdef EDUKE_ANDROID_VOIDSW
+static bool SW_MenuRowActive(const void *context,int index)
+{
+    auto const *group=static_cast<const MenuGroup *>(context);
+    auto const &item=group->items[index];
+    if(group==&LoadGameGroup&&!SaveGameDescr[index][0])return false;
+    return item.type!=mt_none && item.type!=mt_inert && !TEST(item.flags,mf_disabled) && SW_OptionEnabled(group,item);
+}
+
+static int SW_MenuRowCount(const MenuGroup *group)
+{
+    if (!group || !group->items) return 0;
+    int count=0;
+    while (group->items[count].type!=mt_none) ++count;
+    return count;
+}
+
+static AndroidMenuDragState swMenuDrag;
+static const MenuGroup *swScrollGroup=nullptr;
+static bool swRawGesture=false,swRawSeen=false;
+static uint32_t swLastRawClock=0;
+static void SW_SyncScroll(const MenuGroup *group)
+{
+    if(swScrollGroup==group)return;
+    swScrollGroup=group;swMenuDrag={};swRawGesture=false;
+    if(group && SW_UsesCommonList(group))
+        swMenuDrag.offset=AndroidMenuListEnsureVisible(SW_MenuRowCount(group),group->cursor,0,group,SW_MenuListVisible);
+}
+static AndroidMenuHitBox SW_MenuRowBox(const void *context,int index)
+{
+    auto const *group=static_cast<const MenuGroup *>(context);
+    auto const &item=group->items[index];
+    if(group==&SaveGameGroup||group==&LoadGameGroup)return AndroidMenuSaveSlotRow(index,10,SW_MenuRowActive(context,index));
+    if(SW_UsesCommonList(group))
+    {
+        SW_SyncScroll(group);
+        auto box=AndroidMenuListRowScrolled(SW_MenuRowCount(group),index,swMenuDrag.offset,group,SW_MenuListVisible);
+        box.active=box.active && SW_MenuRowActive(context,index);
+        return box;
+    }
+    short width=0,height=0; // Both SW measurement functions read the initial height.
+    if (item.text) MNU_MeasureString(item.text,&width,&height);
+    else if (item.pic>0) height=mulscale16(tilesiz[item.pic].y,MZ);
+    int const half=clamp(int(height)/2,5,10);
+    int const center=item.y+(item.text && item.text[0]=='^'?half:0);
+    return {12, center-half-2, 308, center+half+3, SW_MenuRowActive(context,index)};
+}
+
+static AndroidMenuSliderRange SW_MenuSlider(const void *context,int index)
+{
+    auto *group=const_cast<MenuGroup*>(static_cast<const MenuGroup*>(context));
+    auto const &item=group->items[index];
+    switch(SW_OptionTag(group,item)){
+        case SW_OPT_RUN: case SW_OPT_STRAFE: case SW_OPT_LOOK: case SW_OPT_TURN:
+            return {int(lroundf((SW_MenuSensitivity(SW_OptionTag(group,item)-SW_OPT_RUN,0)-1.f)*2.f)),16};
+        case SW_OPT_PASSES:return {r_pr_maxlightpasses-1,PR_MAXPLANELIGHTS-1};
+        case SW_OPT_SHADOWCOUNT:return {pr_shadowcount-1,63};
+        default:break;
+    }
+    if(item.type!=mt_slider)return {};
+    switch(item.slider){
+        case sldr_fov:return {(gs.FOV-MinFOV)/IncFOV,(MaxFOV-MinFOV)/IncFOV};
+        case sldr_scrsize:return {SLDR_SCRSIZEMAX-1-gs.BorderNum,SLDR_SCRSIZEMAX-1};
+        case sldr_brightness:return {gs.Brightness,SLDR_BRIGHTNESSMAX-1};
+        case sldr_mouse:return {slidersettings[item.slider],SLDR_MOUSESENSEMAX-1};
+        case sldr_musicvolume:return {slidersettings[item.slider],SLDR_MUSICVOLMAX-1};
+        case sldr_sndfxvolume:return {slidersettings[item.slider],SLDR_SNDFXVOLMAX-1};
+        case sldr_mousescalex:case sldr_mousescaley:return {slidersettings[item.slider],16};
+        default:return {};
+    }
+}
+static void SW_SetMenuSlider(MenuGroup *group,int index,int step)
+{
+    auto range=SW_MenuSlider(group,index);
+    if(!range.maxStep||!SW_MenuRowActive(group,index))return;
+    int const delta=clamp(step,0,range.maxStep)-range.step;
+    if(!delta)return;
+    auto &item=group->items[index];
+    if(item.type==mt_slider)MNU_DoSlider(delta,&item,FALSE);
+    else SW_CommonStep(group,item,delta);
+}
+// Use SW's authentic ART slider tiles; the shared library supplies track and knob positions.
+static void SW_PaintSlider(AndroidMenuHitBox box,AndroidMenuSliderRange range,short shade)
+{
+    auto track=AndroidMenuSliderLayout(box,range);
+    int const w=tilesiz[pic_slidebar].x,h=tilesiz[pic_slidebar].y;
+    if(w<=0||h<=0)return;
+    int const count=clamp((track.right-track.left)/w,1,32);
+    int const zoom=((track.right-track.left)<<16)/(count*w);
+    auto draw=[&](int x,int y,int tile,int z){rotatesprite(x<<16,y<<16,z,0,tile,shade,0,MenuDrawFlags|ROTATE_SPRITE_CORNER,0,0,xdim-1,ydim-1);};
+    int const top=track.y-mulscale16(h,zoom)/2;
+    for(int i=0;i<count;++i)draw(track.left+(track.right-track.left)*i/count,top,pic_slidebar,zoom);
+    int const capL=mulscale16(tilesiz[pic_slidelend].x,zoom);
+    draw(track.left-capL,top,pic_slidelend,zoom);draw(track.right,top,pic_sliderend,zoom);
+    int const knobW=mulscale16(tilesiz[pic_sliderknob].x,zoom),knobH=mulscale16(tilesiz[pic_sliderknob].y,zoom);
+    draw(track.knob-knobW/2,track.y-knobH/2,pic_sliderknob,zoom);
+}
+static const char *SW_ListValue(MenuGroup *group,const MenuItem &item, char (&buf)[48])
+{
+    switch(SW_OptionTag(group,item))
+    {
+        case SW_OPT_RENDER: {static const char *labels[]={"CLASSIC","POLYMOST","POLYMER"};return labels[clamp(slidersettings[sldr_videobpp],0,2)];}
+        case SW_OPT_FILTER:return AndroidMenuTextureFilterName(clamp(gltexfiltermode,0,AndroidMenuTextureFilterCount-1));
+        case SW_OPT_ANISO:return AndroidMenuAnisotropyName(AndroidVideoAnisotropyIndex(AndroidVideoAnisotropyOptions()));
+        case SW_OPT_SHEAR:return r_yshearing?"ON":"OFF";
+        case SW_OPT_FPS:return LocationInfo?"ON":"OFF";
+        case SW_OPT_FRAMELIMIT: if(r_maxfps==-2)return "UNLIMITED";if(r_maxfps<=0)return "AUTO";
+            Bsnprintf(buf,sizeof(buf),"%d FPS",r_maxfps);return buf;
+        case SW_OPT_LIGHTS: {static const char *labels[]={"OFF","FULL","MAP ONLY"};return labels[clamp(pr_lighting,0,2)];}
+        case SW_OPT_PASSES:Bsnprintf(buf,sizeof(buf),"%d",r_pr_maxlightpasses);return buf;
+        case SW_OPT_SHADOWS:return pr_shadows?"ON":"OFF";
+        case SW_OPT_SHADOWCOUNT:Bsnprintf(buf,sizeof(buf),"%d",pr_shadowcount);return buf;
+        case SW_OPT_SHADOWRES:Bsnprintf(buf,sizeof(buf),"%d PX",128<<clamp(pr_shadowdetail,0,6));return buf;
+        case SW_OPT_RUN: case SW_OPT_STRAFE: case SW_OPT_LOOK: case SW_OPT_TURN:
+            Bsnprintf(buf,sizeof(buf),"%.1f",SW_MenuSensitivity(SW_OptionTag(group,item)-SW_OPT_RUN,0));return buf;
+        case SW_OPT_INVERT:return gs.MouseInvert?"ON":"OFF";
+#if DIAGNOSTICS
+        case SW_OPT_DIAG:return AndroidDiagnosticsEnabled()?"ON":"OFF";
+#endif
+        default:break;
+    }
+    if(item.type==mt_button) return buttonsettings[item.button]?"ON":"OFF";
+    if(item.type!=mt_slider) return nullptr;
+    int value=0, maxValue=0;
+    switch(item.slider)
+    {
+        case sldr_videobpp: {
+            static const char *labels[]={"CLASSIC","POLYMOST","POLYMER"};
+            return labels[clamp(slidersettings[sldr_videobpp],0,2)]; }
+        case sldr_fov: Bsnprintf(buf,sizeof(buf),"%d",gs.FOV); return buf;
+        case sldr_scrsize: value=SLDR_SCRSIZEMAX-1-gs.BorderNum; maxValue=SLDR_SCRSIZEMAX-1; break;
+        case sldr_brightness: value=gs.Brightness; maxValue=SLDR_BRIGHTNESSMAX-1; break;
+        case sldr_mouse: value=slidersettings[item.slider]; maxValue=SLDR_MOUSESENSEMAX-1; break;
+        case sldr_musicvolume: value=gs.MusicVolume; maxValue=MUSIC_VOL_MAX_VALUE; break;
+        case sldr_sndfxvolume: value=gs.SoundVolume; maxValue=FX_VOL_MAX_VALUE; break;
+        case sldr_mousescalex: case sldr_mousescaley: Bsnprintf(buf,sizeof(buf),"%d",slidersettings[item.slider]); return buf;
+        default: return nullptr;
+    }
+    Bsnprintf(buf,sizeof(buf),"%d%%",clamp(value,0,maxValue)*100/maxValue);
+    return buf;
+}
+static void SW_DrawCommonText(int x,int y,const char *text,short shade,bool right=false,bool center=false)
+{
+    if(!text || !*text) return;
+    if(*text=='^') ++text;
+    short w=0,h=0;
+    MNU_MeasureString(text,&w,&h);
+    MNU_DrawString(short(x-(center?w/2:right?w:0)),short(y),text,shade,16);
+}
+static void SW_DrawCommonRow(void *context,int index,AndroidMenuHitBox box,bool selected)
+{
+    auto *group=static_cast<MenuGroup*>(context);
+    auto const &item=group->items[index];
+    bool const enabled=SW_MenuRowActive(group,index);
+    short const shade=!enabled?MENU_SHADE_INACTIVE:selected?-12:6;
+    char value[48]{};
+    auto const *right=SW_ListValue(group,item,value);
+    int const y=box.top+2;
+    if(right)
+    {
+        SW_DrawCommonText(box.left+18,y,item.text,shade);
+        auto range=SW_MenuSlider(group,index);
+        if(range.maxStep>0)SW_PaintSlider(box,range,shade);
+        SW_DrawCommonText(box.right-4,y,right,shade,true);
+    }
+    else if(group==&maingroup || group==&optiongroup)
+    {
+        // Original large SW glyph tiles, not the small setup font. Fit them
+        // within the shared touch row; reserve the original animated cursor.
+        auto const *text=item.text+(*item.text=='^');
+        short w=0,h=0;
+        MNU_MeasureStringLarge(text,&w,&h);
+        int const scale=58982; // 90%, 15-pixel glyph fits a 14-pixel row
+        int x=160-mulscale16(w,scale)/2;
+        for(auto c=text;*c;++c)
+        {
+            int glyph=0;
+            if(isalpha((unsigned char)*c)) glyph=FONT_LARGE_ALPHA+toupper((unsigned char)*c)-'A';
+            else if(isdigit((unsigned char)*c)) glyph=FONT_LARGE_DIGIT+lg_xlat_num[*c-'0'];
+            else if(*c==' '){x+=mulscale16(10,scale);continue;}
+            if(!glyph)continue;
+            rotatesprite(x<<16,box.top<<16,scale,0,glyph,shade,0,MenuDrawFlags|ROTATE_SPRITE_CORNER,0,0,xdim-1,ydim-1);
+            x+=mulscale16(tilesiz[glyph].x+1,scale);
+        }
+    }
+    else SW_DrawCommonText(160,y,item.text,shade,false,true);
+    if(selected && enabled)
+    {
+        int const cursorTile=tilesiz[pic_yinyang].x>0?pic_yinyang:pic_shuriken1;
+        int cursorX=box.left+5;
+        if(!right)
+        {
+            short w=0,h=0;
+            auto text=item.text+(*item.text=='^');
+            if(group==&maingroup || group==&optiongroup)
+            {MNU_MeasureStringLarge(text,&w,&h);w=mulscale16(w,58982);}
+            else MNU_MeasureString(text,&w,&h);
+            cursorX=160-w/2-12;
+        }
+        // rotatesprite_ performs tileUpdatePicnum itself: the real 15-frame
+        // yin-yang animation, not a flat rotated bitmap.
+        rotatesprite(cursorX<<16,((box.top+box.bottom)/2)<<16,16384,0,cursorTile,0,0,MenuDrawFlags,0,0,xdim-1,ydim-1);
+    }
+}
+static void SW_DrawSaveSlots(MenuGroup *group)
+{
+    int const slot=group->cursor;
+    auto tile=screen_tile!=-1?screen_tile:pic_loadsavescreenbak;
+    if(screen_tile!=-1){
+        rotatesprite(16<<16,50<<16,1<<16,512,tile,0,0,MenuDrawFlags|ROTATE_SPRITE_CORNER|ROTATE_SPRITE_NON_MASK|ROTATE_SPRITE_YFLIP,0,0,xdim-1,ydim-1);
+        SW_DrawCommonText(96,155,SaveGameInfo1,1,false,true);
+    } else {
+        rotatesprite(16<<16,50<<16,1<<16,0,tile,0,0,MenuDrawFlags|ROTATE_SPRITE_CORNER|ROTATE_SPRITE_NON_MASK,0,0,xdim-1,ydim-1);
+        SW_DrawCommonText(96,98,"Empty",1,false,true);
+    }
+    for(int i=0;i<10;++i){
+        auto box=AndroidMenuSaveSlotRow(i,10,true);
+        char label[96];
+        bool const editing=group==&SaveGameGroup && swSaveNameRequest && i==swSaveNameSlot;
+        if(editing)Bsnprintf(label,sizeof(label),"%02d %s%s",i+1,swSaveDraft,(int32_t(totalclock)&32)?"_":"");
+        else Bsnprintf(label,sizeof(label),"%02d %s",i+1,SaveGameDescr[i][0]?SaveGameDescr[i]:"Empty");
+        short w=0,h=0;MNU_MeasureString(label,&w,&h);
+        while(w>106&&strlen(label)>4){label[strlen(label)-1]=0;MNU_MeasureString(label,&w,&h);}
+        SW_DrawCommonText(box.left+10,box.top+2,label,group==&LoadGameGroup&&!SaveGameDescr[i][0]?MENU_SHADE_INACTIVE:i==slot?-12:6);
+        if(i==slot)rotatesprite((box.left+2)<<16,((box.top+box.bottom)/2)<<16,16384,0,pic_yinyang,0,0,MenuDrawFlags,0,0,xdim-1,ydim-1);
+    }
+}
+static void SW_DrawCommonList(MenuGroup *group)
+{
+    if(group==&maingroup && group->titlepic && (!InMenuLevel || DemoMode))
+        rotatesprite(160<<16,18<<16,MZ,0,group->titlepic,group->shade,0,MenuDrawFlags,0,0,xdim-1,ydim-1);
+    else if(group->text)
+    {
+        auto text=group->text+(*group->text=='^');
+        short w=0,h=0;
+        MNU_MeasureStringLarge(text,&w,&h);
+        MNU_DrawStringLarge(160-w/2,14,text);
+    }
+    if(group==&SaveGameGroup||group==&LoadGameGroup){SW_DrawSaveSlots(group);SW_DrawCommonText(160,188,swSaveNameRequest?"ENTER: SAVE":"< BACK",5,false,true);return;}
+    SW_SyncScroll(group);
+    AndroidMenuDrawListScrolled(SW_MenuRowCount(group),group->cursor,swMenuDrag.offset,group,SW_MenuListVisible,SW_DrawCommonRow);
+    if(group!=&maingroup) SW_DrawCommonText(160,188,"< BACK",5,false,true);
+    if(group->draw_custom) group->draw_custom(uc_touchup,nullptr);
+}
+static void SW_MoveSharedMenu(AndroidMenuMovement move)
+{
+    int const count=SW_MenuRowCount(currentmenu);
+    if (!count) return;
+    int const index=AndroidMenuMove(count,currentmenu->cursor,move,currentmenu,SW_MenuRowActive);
+    if (index>=0)
+    {
+        MNU_SelectItem(currentmenu,index,FALSE);
+        if(SW_UsesCommonList(currentmenu))
+        {
+            SW_SyncScroll(currentmenu);
+            swMenuDrag.offset=AndroidMenuListEnsureVisible(count,index,swMenuDrag.offset,currentmenu,SW_MenuListVisible);
+        }
+    }
+}
+static void SW_CommonPointerEvent(int phase,int x,int y)
+{
+    SW_SyncScroll(currentmenu);
+    int const count=SW_MenuRowCount(currentmenu);
+    int const maxOffset=AndroidMenuListScrollMax(count,currentmenu,SW_MenuListVisible);
+    auto const gesture=AndroidMenuListGesture(swMenuDrag,phase,x,y,count,maxOffset,currentmenu!=&maingroup,currentmenu,SW_MenuRowBox,SW_MenuSlider);
+    if(gesture.back){mnu_input.button1=TRUE;return;}
+    if(gesture.focus<0)return;
+    int const index=gesture.focus;
+    MNU_SelectItem(currentmenu,index,FALSE);
+    if(gesture.sliderStep>=0){SW_SetMenuSlider(currentmenu,index,gesture.sliderStep);return;}
+    if(!gesture.activate)return;
+    auto &item=currentmenu->items[index];
+    if(SW_CommonStep(currentmenu,item,x<160?-1:1))return;
+    if(item.type==mt_slider){MNU_DoSlider(x<160?-1:1,&item,FALSE);return;}
+    mnu_input.button0=TRUE;
+}
+static void SW_HandleSharedTouch()
+{
+    SW_SyncScroll(currentmenu);
+    AndroidMenuPointer event{};
+    bool handled=false;
+    while(AndroidMenuTakePointer(event))
+    {
+        if(!handled){mnu_input.button0=FALSE;mnu_input.button1=FALSE;mnu_input.dir=dir_None;}
+        handled=true;swRawSeen=true;swLastRawClock=uint32_t(totalclock);
+        if(event.phase==0)swRawGesture=true;
+        vec2_t raw={int(event.x*xres),int(event.y*yres)},point;
+        if(event.phase==3 || mouseReadAbs(&point,&raw)==0)
+        {SW_CommonPointerEvent(3,0,0);swRawGesture=false;continue;}
+        SW_CommonPointerEvent(event.phase,point.x>>16,point.y>>16);
+        if(event.phase==2)swRawGesture=false;
+    }
+    if(handled||swRawGesture)
+    {
+        // SDL also generates mouse events for the same touch. Suppress their
+        // stale click and direction, but keep any actual action from above.
+        if(!handled){mnu_input.button0=FALSE;mnu_input.button1=FALSE;mnu_input.dir=dir_None;}
+        mouseAdvanceClickState();
+        return;
+    }
+    if(g_mouseClickState==MOUSE_IDLE)return;
+    mnu_input.button0=KEY_PRESSED(KEYSC_ENTER);
+    if(swRawSeen && uint32_t(totalclock)-swLastRawClock<30)
+    {
+        mouseAdvanceClickState();return;
+    }
+    // A physical mouse, or fallback if the Java touch overlay is unavailable.
+    vec2_t point,press;
+    if(mouseReadAbs(&point,&g_mouseAbs)&&mouseReadAbs(&press,&g_androidMouseDownAbs))
+    {
+        if(g_mouseClickState==MOUSE_PRESSED||!swMenuDrag.active)
+            SW_CommonPointerEvent(0,press.x>>16,press.y>>16);
+        SW_CommonPointerEvent(g_mouseClickState==MOUSE_RELEASED?2:1,point.x>>16,point.y>>16);
+    }
+    mouseAdvanceClickState();
+}
+#endif
+
 static void
 MNU_NextItem(void)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    SW_MoveSharedMenu(AndroidMenuMovement::Next);
+    return;
+#endif
     MenuTag type;
     MenuFlags flag;
 
@@ -4394,6 +5085,10 @@ MNU_NextItem(void)
 static void
 MNU_PrevItem(void)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    SW_MoveSharedMenu(AndroidMenuMovement::Previous);
+    return;
+#endif
     MenuTag type;
     MenuFlags flag;
 
@@ -4465,9 +5160,15 @@ void MNU_DoMenu(CTLType UNUSED(type))
     static int handle2;
 
     resetitem = TRUE;
+#ifdef EDUKE_ANDROID_VOIDSW
+    if(swSaveNameRequest){MNU_LoadSaveMove(uc_setup,nullptr);return;}
+#endif
 
     if (cust_callback != NULL)
     {
+#ifdef EDUKE_ANDROID_VOIDSW
+        AndroidMenuClearPointers();SW_SyncScroll(nullptr);
+#endif
         cust_callback(cust_callback_call, cust_callback_item);
         return;
     }
@@ -4488,6 +5189,60 @@ void MNU_DoMenu(CTLType UNUSED(type))
 
         CONTROL_GetUserInput(&tst_input);
         mnu_input = tst_input;
+
+#ifdef EDUKE_ANDROID_VOIDSW
+        if(currentmenu && currentmenu->items && SW_UsesCommonList(currentmenu))
+            SW_HandleSharedTouch();
+        else
+        {
+            AndroidMenuClearPointers();SW_SyncScroll(nullptr);
+        if (currentmenu && currentmenu->items && g_mouseClickState != MOUSE_IDLE)
+        {
+            // Touch selects the actual SW row. SDL's synthesized mouse button
+            // must not select whichever item was highlighted before the tap.
+            mnu_input.button0 = KEY_PRESSED(KEYSC_ENTER);
+            vec2_t press, release;
+            if (g_mouseClickState == MOUSE_RELEASED && mouseReadAbs(&press, &g_androidMouseDownAbs)
+                && mouseReadAbs(&release, &g_mouseAbs))
+            {
+                int const px=press.x >> 16, py=press.y >> 16;
+                int const rx=release.x >> 16, ry=release.y >> 16;
+                int const swipe=AndroidMenuSwipeRows(px,py,rx,ry);
+                if (swipe)
+                {
+                    for (int i=0;i<abs(swipe);++i)
+                        SW_MoveSharedMenu(swipe>0?AndroidMenuMovement::Next:AndroidMenuMovement::Previous);
+                    mnu_input.dir=dir_None;
+                    mnu_input.button0=FALSE;
+                }
+                else if (abs(rx-px)<20 && abs(ry-py)<12)
+                {
+                    if(SW_UsesCommonList(currentmenu) && currentmenu!=&maingroup && py>=184 && ry>=184)
+                    {
+                        mnu_input.dir=dir_None;
+                        mnu_input.button0=FALSE;
+                        mnu_input.button1=TRUE;
+                    }
+                    int const index=AndroidMenuPickRow(SW_MenuRowCount(currentmenu),px,py,rx,ry,currentmenu,SW_MenuRowBox);
+                    if (index>=0)
+                    {
+                        MNU_SelectItem(currentmenu,index,FALSE);
+                        mnu_input.dir=dir_None;
+                        if (SW_CommonStep(currentmenu,currentmenu->items[index],rx<160?-1:1))
+                            mnu_input.button0=FALSE;
+                        else if (currentmenu->items[index].type==mt_slider)
+                        {
+                            MNU_DoSlider(rx<160?-1:1,&currentmenu->items[index],FALSE);
+                            mnu_input.button0=FALSE;
+                        }
+                        else mnu_input.button0=TRUE;
+                    }
+                }
+            }
+            mouseAdvanceClickState();
+        }
+        }
+#endif
 
         if (mnu_input.dir != dir_None)
             if (!FX_SoundValidAndActive(handle2))
@@ -4513,6 +5268,13 @@ void MNU_DoMenu(CTLType UNUSED(type))
         MNU_DoItem();
         resetitem = TRUE;
     }
+#ifdef EDUKE_ANDROID_VOIDSW
+    else if ((mnu_input.dir == dir_West || mnu_input.dir == dir_East) &&
+             SW_CommonStep(currentmenu,currentmenu->items[currentmenu->cursor],mnu_input.dir==dir_West?-1:1))
+    {
+        resetitem=TRUE;
+    }
+#endif
     else if (mnu_input.dir == dir_West
              && currentmenu->items[currentmenu->cursor].type == mt_slider)
     {

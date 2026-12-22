@@ -1,0 +1,26 @@
+#pragma once
+#include <cstdint>
+
+namespace CoreInput {
+struct Settings { float pitch=5, yaw=5, forward=5, strafe=5; };
+enum class Load { Missing, Invalid, Ready };
+Load loadSettings(const char *path, Settings &settings);
+
+struct Frame { int pitch, yaw; uint64_t held, pressed; };
+void move(float side, float forward);
+void movement(float *side, float *forward);
+void look(float yaw, float pitch, bool stick);
+void button(int action, bool down);
+uint64_t held();
+Frame poll(float pitch, float yaw, float stickTicks);
+void reset();
+
+enum class Mode { Game, Menu, Other };
+struct Bindings {
+    int standard[16], custom[21], directions[4];
+    int menuDown, select, back, functions;
+    void (*emit)(int down, int action);
+};
+void route(const Bindings &game, Mode mode, int action, bool down, bool custom);
+void release(const Bindings &game);
+}

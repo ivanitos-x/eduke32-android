@@ -157,6 +157,14 @@ static struct internalgrpfile const * FindGrpInfo(uint32_t crcval, int32_t size)
     return NULL;
 }
 
+#ifdef EDUKE_ANDROID_VOIDSW
+int32_t SW_CheckedBaseGroupFlags(uint32_t crc, int32_t size)
+{
+    auto const *group = FindGrpInfo(crc, size);
+    return group && !(group->flags & GRP_HAS_DEPENDENCY) ? group->gameflags : -1;
+}
+#endif
+
 static void ProcessGroups(BUILDVFS_FIND_REC *srch, native_t maxsize)
 {
     BUILDVFS_FIND_REC *sidx;

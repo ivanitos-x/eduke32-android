@@ -31,6 +31,8 @@ final class GameSession extends BroadcastReceiver {
                     || !game.equals(GamePreset.fromId(game).id)) return false;
             if (game.equals(GamePreset.NBLOOD.id) && (!folder.equals(i.getStringExtra("nblood_data_dir"))
                     || !plan.getString(LaunchIdentity.PROFILE).equals(i.getStringExtra("nblood_profile_dir")))) return false;
+            if (game.equals(GamePreset.SHADOWWARRIOR.id)
+                    && !plan.getString(LaunchIdentity.PROFILE).equals(i.getStringExtra("shadowwarrior_profile_dir"))) return false;
             Object[] wire=new Object[plan.length()];
             for(int n=0;n<wire.length;n++) wire[n]=plan.get(n);
             return LaunchIdentity.matches(wire,game,folder,i.getBooleanExtra("emergency_start",false),

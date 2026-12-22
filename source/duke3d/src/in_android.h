@@ -1,6 +1,10 @@
 #pragma once
 
+#ifdef EDUKE_ANDROID_VOIDSW
+#include <function.h>
+#else
 #include "function.h"
+#endif
 
 #ifdef __cplusplus
 extern "C"

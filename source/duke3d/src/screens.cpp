@@ -919,7 +919,7 @@ static void G_PrintFPS(void)
 
 #undef FPS_COLOR
 
-void G_DisplayRest(int32_t smoothratio)
+void G_DisplayRest(int32_t smoothratio, bool drawMenus)
 {
     MICROPROFILE_SCOPEI("Game", EDUKE32_FUNCTION, MP_YELLOWGREEN);
 
@@ -1204,7 +1204,7 @@ void G_DisplayRest(int32_t smoothratio)
         }
     }
 
-    if (I_EscapeTrigger() && ud.overhead_on == 0
+    if (drawMenus && I_EscapeTrigger() && ud.overhead_on == 0
         && ud.show_help == 0
         && g_player[myconnectindex].ps->newowner == -1)
     {
@@ -1402,7 +1402,7 @@ void G_DisplayRest(int32_t smoothratio)
     }
 #endif
 
-    if (!Demo_IsProfiling())
+    if (drawMenus && !Demo_IsProfiling())
     {
         if (g_player[myconnectindex].ps->gm&MODE_TYPE)
             Net_SendMessage();

@@ -1,0 +1,11 @@
+# 0.16.4 Debug (195): shared SW menu
+
+APK: android/build/debug-195/EDuke32-Android-0.16.4-debug-195.apk
+48,111,728 bytes; SHA-256 6345694c9c52b575e6f9828bca7215277bccfec9f052865b7e53b3a321a3193a.
+Verified Debug package, same signing certificate as 194, nine ARM64 libraries, no proprietary game files. Installed over 194 on POCO M5 via ADB, versionCode 195 verified. No public release. No native Codex run.
+
+Actual shared code: libeduke_menu owns AndroidMenuListRow and AndroidMenuDrawList, a scrolling viewport, row drawing dispatch, identical hit geometry and selection policy. Duke's existing native M_RunMenu_Menu uses shared AndroidMenuAdvanceRow without changing its prior row geometry. SW binds common Main/Pause/Options/Video/TouchSensitivity definitions to native callbacks and draws common list rows using SW's own font tiles. This does not bundle Duke art or duplicate gameplay functions. Some Duke-only UI still differs. The original SW save/load panels and native dialogs, episode/skill screens and physical controls custom panels remain game-specific.
+
+SW video: Classic/Polymost/Polymer pending selection and Apply; texture filter/aniso shared apply helpers; shared Polymer settings and reset; Y-shearing; FPS toggle/actual display-rate selection and game-render-only limiter when chosen; retains screen size/brightness/FOV. Saves display state in SW configuration. Touch: sensitivity sliders (same four CoreInput floats, atomic native save), invert look, real Arrange controls overlay, physical controls. Sound stays native SW with Ambience/Alt Reverb; no audio engine change; InterpolateSO untouched. Border Tile hidden in Android only. Unsupported End Game, cheats, button setup and general save UI are not presented as fake actions. No water changes.
+
+Native compile and host SharedMenuTouchTest passed. APK verifier confirmed SW imports shared list and hit-test, Duke imports common row advance, common control library unchanged. POCO device menu behavior and visuals still awaiting Ivan's runtime checks.

@@ -42,13 +42,19 @@ public class EditorResourcesTest {
         ByteBuffer group=ByteBuffer.allocate(32+d.length).order(ByteOrder.LITTLE_ENDIAN);
         group.put(ascii("KenSilverman")).putInt(1).put(ascii("ARCH.DMO")).position(28);
         group.putInt(d.length).put(d);file("DUKE3D.GRP",group.array());
-        file("First run.dmo",d);file("other.dmo",header(108));
+        byte[] rr=header(108);
+        rr[546]=49; // compressed input in the POCO's stock DEMO1.DMO
+        file("First run.dmo",d);file("other.dmo",rr);
+        check(read("-d OTHER.DMO",GamePreset.REDNECK).args.equals(Arrays.asList("-dother.dmo")));
         ArgumentHints demos=hints("eduke32 -d ",DUKE);
         check(demos.items.equals(Arrays.asList("ARCH.DMO","First run.dmo")));
         check(demos.label("ARCH.DMO").contains("DUKE3D.GRP"));
         check(demos.label("First run.dmo").contains("Loose file"));
         check(read("-d arch.dmo",DUKE).args.equals(Arrays.asList("-dARCH.DMO")));
-        check(read("-d missing.dmo",DUKE).args.isEmpty());
+        for(String command:new String[]{"-d missing.dmo","-d bad.dmo","-d"}){
+            try{read(command,DUKE);throw new AssertionError(command);}
+            catch(IOException expected){check(expected.getMessage().contains("emo"));}
+        }
         check(hints("eduke32 -d ",GamePreset.BLOODCM).items.isEmpty());
         check(hints("eduke32 -d ",GamePreset.REDNECK).items.equals(Arrays.asList("other.dmo")));
         byte[] dem=new byte[64];ByteBuffer.wrap(dem).order(ByteOrder.LITTLE_ENDIAN)
@@ -97,6 +103,12 @@ public class EditorResourcesTest {
         check(read("-music music/song.mp3",GamePreset.EXHUMED).args.size()==2);
         check(read("-music -debug",DUKE).args.isEmpty());
         check(read("-midibank absent.sf2",DUKE).args.isEmpty());
+        byte[] ogg=new byte[32];
+        System.arraycopy(new byte[]{'O','g','g','S'},0,ogg,0,4);
+        file("Music.OGG",ogg);
+        check(read("-midibank \"my bank.sf2\" -music music.ogg",GamePreset.REDNECK)
+                .args.equals(Arrays.asList("-music","Music.OGG")));
+        check(read("-forcegl",DUKE).args.isEmpty());
         for(String bad:new String[]{"-music ../theme.mid","-music other.dmo","-midibank eduke32.cfg"}){
             try{read(bad,DUKE);throw new AssertionError();}catch(IOException expected){}
         }

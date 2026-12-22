@@ -26,7 +26,7 @@ final class ArgumentHints {
         String part=command.partial;
         BatchLaunch parsed=null;
         try{
-            parsed=BatchLaunch.read(text,root,game,mp3);
+            parsed=BatchLaunch.parse(text,root,game,mp3,true);
             if(parsed.debug && !diagnostics)parsed.warnings.add("-debug unavailable in this build");
             warning=!parsed.warnings.isEmpty();
             if(warning)help=parsed.warnings.get(0);
@@ -37,7 +37,7 @@ final class ArgumentHints {
                 if(parsed==null){
                     String head=text.substring(0,start);
                     if(head.trim().startsWith("-"))head="eduke32 "+head;
-                    parsed=BatchLaunch.read(head,root,game,mp3);
+                    parsed=BatchLaunch.parse(head,root,game,mp3,true);
                 }
                 MapCatalog catalog=flag.equals("-map")?parsed.maps:parsed.catalogs.get(flag);
                 if(catalog!=null){
@@ -93,7 +93,7 @@ final class ArgumentHints {
             case "-game_dir":return "-game_dir  ·  Mod folder";
             case "-x":return "-x  ·  Game script";
             case "-h":return "-h  ·  Definitions";
-            case "-forcegl":return "-forcegl  ·  OpenGL";
+            case "-forcegl":return "-forcegl  ·  Windows driver override, ignored on Android";
             default:return item;
         }
     }

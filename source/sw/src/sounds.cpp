@@ -452,6 +452,12 @@ static inline SWBOOL LoadSongUpgrade(char const * fn)
     return LoadSong(fn);
 }
 
+#ifdef EDUKE_ANDROID_VOIDSW
+#include "android_music_player.h"
+static bool androidTrack;
+extern char *SW_AndroidMidiOverride();
+#endif
+
 SWBOOL
 PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
 {
@@ -463,6 +469,10 @@ PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
     if (DemoMode)
         return FALSE;
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    char *const forcedMidi=SW_AndroidMidiOverride();
+    if (forcedMidi) { song_file_name=forcedMidi; cdaudio_track=-1; }
+#endif
     if (!restart)
     {
         if (SongType == SongTypeWave)
@@ -487,6 +497,10 @@ PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
     }
 
     StopSong();
+#ifdef EDUKE_ANDROID_VOIDSW
+    androidTrack = !forcedMidi && AndroidSoundtrack::control(AndroidSoundtrack::Play, cdaudio_track, gs.MusicVolume, loop);
+    if (androidTrack) return TRUE;
+#endif
 
     if (!SW_SHAREWARE)
     {
@@ -536,7 +550,11 @@ PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
         }
     }
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (!song_file_name || !(forcedMidi ? LoadSong(song_file_name) : LoadSongUpgrade(song_file_name)))
+#else
     if (!song_file_name || !LoadSongUpgrade(song_file_name))
+#endif
     {
         return FALSE;
     }
@@ -574,6 +592,13 @@ StopFX(void)
 void
 StopSong(void)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (androidTrack)
+    {
+        AndroidSoundtrack::control(AndroidSoundtrack::Stop);
+        androidTrack = false;
+    }
+#endif
     if (DemoMode)
         return;
 
@@ -599,6 +624,9 @@ StopSong(void)
 void
 PauseSong(SWBOOL pauseon)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (androidTrack) AndroidSoundtrack::control(AndroidSoundtrack::Pause, pauseon);
+#endif
     if (!gs.MusicOn) return;
 
     if (SongType == SongTypeWave && SongVoice > 0)
@@ -610,6 +638,9 @@ PauseSong(SWBOOL pauseon)
 void
 SetSongVolume(int volume)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (androidTrack) AndroidSoundtrack::control(AndroidSoundtrack::Volume, 0, volume);
+#endif
     if (SongType == SongTypeWave && SongVoice > 0)
         FX_SetPan(SongVoice, volume, volume, volume);
 
@@ -619,6 +650,9 @@ SetSongVolume(int volume)
 SWBOOL
 SongIsPlaying(void)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (androidTrack) return AndroidSoundtrack::control(AndroidSoundtrack::Playing);
+#endif
     if (!gs.MusicOn)
         return FALSE;
 

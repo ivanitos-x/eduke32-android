@@ -28,16 +28,530 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "screens.h"
 
 #include "vfs.h"
-
 #ifdef __ANDROID__
+#include "osdcmds.h"
+#include <EGL/egl.h>
+#include <jni.h>
+#include <SDL_system.h>
+#include <SDL_timer.h>
 #include <atomic>
+#include <vector>
+
+extern bool SDLDrv_PCM_BeginCapture(int &rate, int &channels);
+extern void SDLDrv_PCM_Capture(void *pcm, int bytes);
+extern void SDLDrv_PCM_EndCapture();
+
+int32_t demoExportRenderer = REND_POLYMER;
+int32_t demoExportHeight = 720;
+int32_t demoExportFps = 60;
+int32_t demoExportAudio = 1;
+int32_t demoExportFrame = 0;
+int32_t demoExportSeconds = 0;
+DemoExportStatus demoExportStatus = DemoExportStatus::Idle;
+int demoExportPercent = 0;
+
 namespace {
 std::atomic<uint64_t> demoUiState{0};
 std::atomic<int> demoUiPause{-1}, demoUiSeek{0}, demoUiPreview{0};
-struct DemoUiScope {
-    ~DemoUiScope() { demoUiState = 0; demoUiPause = -1; demoUiSeek = 0; demoUiPreview = 0; }
+std::atomic<bool> demoExportMenu{false}, demoExportCancel{false};
+bool demoExportRequested;
+
+#if DIAGNOSTICS
+#define DEMO_EXPORT_TRACE(...) LOG_F(INFO, "DemoExport: " __VA_ARGS__)
+#else
+#define DEMO_EXPORT_TRACE(...) ((void)0)
+#endif
+
+struct DemoExportJni
+{
+    JNIEnv *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
+    jobject activity = nullptr;
+    jclass type = nullptr;
+
+    DemoExportJni()
+    {
+        if (!env || env->PushLocalFrame(8) < 0)
+        {
+            env = nullptr;
+            return;
+        }
+        activity = static_cast<jobject>(SDL_AndroidGetActivity());
+        if (activity)
+            type = env->GetObjectClass(activity);
+    }
+
+    ~DemoExportJni()
+    {
+        if (env)
+            env->PopLocalFrame(nullptr);
+    }
+
+    int progress()
+    {
+        auto method = type ? env->GetMethodID(type, "demoExportProgress", "()I") : nullptr;
+        int result = method ? env->CallIntMethod(activity, method) : -2;
+        if (env && env->ExceptionCheck())
+        {
+#if DIAGNOSTICS
+            env->ExceptionDescribe();
+#endif
+            env->ExceptionClear();
+            return -2;
+        }
+        return result;
+    }
+
+    template <typename... Args>
+    bool call(char const *name, char const *signature, Args... args)
+    {
+        auto method = type ? env->GetMethodID(type, name, signature) : nullptr;
+        bool const result = method && env->CallBooleanMethod(activity, method, args...);
+        if (env && env->ExceptionCheck())
+        {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+            return false;
+        }
+        return result;
+    }
 };
+
+struct DemoCaptureTarget
+{
+    int width = 0, height = 0;
+    GLuint framebuffer = 0, color = 0, depthStencil = 0;
+    EGLContext context = EGL_NO_CONTEXT;
+    std::vector<uint8_t> indexed;
+
+    bool create(int pixelWidth, int pixelHeight, bool hardware)
+    {
+        width = pixelWidth;
+        height = pixelHeight;
+        if (!hardware)
+        {
+            indexed.resize(size_t(width) * height);
+            return true;
+        }
+
+        context = eglGetCurrentContext();
+        if (context == EGL_NO_CONTEXT || !glGenFramebuffersEXT || !glGenRenderbuffersEXT
+            || !glFramebufferRenderbufferEXT)
+            return false;
+        GLint previousFramebuffer = 0, previousRenderbuffer = 0;
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &previousFramebuffer);
+        glGetIntegerv(GL_RENDERBUFFER_BINDING_EXT, &previousRenderbuffer);
+        for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) {}
+
+        glGenFramebuffersEXT(1, &framebuffer);
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, framebuffer);
+        glGenRenderbuffersEXT(1, &color);
+        glBindRenderbufferEXT(GL_RENDERBUFFER_EXT, color);
+        glRenderbufferStorageEXT(GL_RENDERBUFFER_EXT, GL_RGBA8, width, height);
+        glFramebufferRenderbufferEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_RENDERBUFFER_EXT, color);
+        glGenRenderbuffersEXT(1, &depthStencil);
+        glBindRenderbufferEXT(GL_RENDERBUFFER_EXT, depthStencil);
+        glRenderbufferStorageEXT(GL_RENDERBUFFER_EXT, GL_DEPTH24_STENCIL8, width, height);
+        glFramebufferRenderbufferEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER_EXT, depthStencil);
+        GLenum const status = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
+        GLenum const error = glGetError();
+        glBindRenderbufferEXT(GL_RENDERBUFFER_EXT, previousRenderbuffer);
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, previousFramebuffer);
+        if (framebuffer && color && depthStencil && status == GL_FRAMEBUFFER_COMPLETE_EXT && error == GL_NO_ERROR)
+            return true;
+
+        DEMO_EXPORT_TRACE("capture framebuffer %dx%d status=0x%x error=0x%x", width, height,
+                          unsigned(status), unsigned(error));
+        release();
+        return false;
+    }
+
+    bool ready() const
+    {
+        return framebuffer ? eglGetCurrentContext() == context && glIsFramebufferEXT(framebuffer)
+                           : !indexed.empty();
+    }
+
+    void release()
+    {
+        if (context != EGL_NO_CONTEXT && eglGetCurrentContext() == context)
+        {
+            if (framebuffer) glDeleteFramebuffersEXT(1, &framebuffer);
+            if (color) glDeleteRenderbuffersEXT(1, &color);
+            if (depthStencil) glDeleteRenderbuffersEXT(1, &depthStencil);
+        }
+        framebuffer = color = depthStencil = 0;
+        context = EGL_NO_CONTEXT;
+        indexed.clear();
+    }
+};
+
+struct DemoCaptureView
+{
+    int const width = xdim, height = ydim, stride = bytesperline;
+    int const range = viewingrange, aspect = yxaspect;
+    vec2_t const viewMin = windowxy1, viewMax = windowxy2;
+    intptr_t const base = frameplace;
+    char const offscreen = offscreenrendering;
+    bool const hardware;
+    GLint parent = 0, viewport[4]{};
+
+    explicit DemoCaptureView(DemoCaptureTarget &target) : hardware(target.framebuffer != 0)
+    {
+        if (hardware)
+        {
+            glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &parent);
+            glGetIntegerv(GL_VIEWPORT, viewport);
+            glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, target.framebuffer);
+            glPushAttrib(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT | GL_SCISSOR_BIT);
+            glDisable(GL_SCISSOR_TEST);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glDepthMask(GL_TRUE);
+            glStencilMask(~0u);
+            glClearColor(0, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+            glPopAttrib();
+            glPushAttrib(GL_SCISSOR_BIT);
+            glDisable(GL_SCISSOR_TEST);
+        }
+        else
+        {
+            frameplace = reinterpret_cast<intptr_t>(target.indexed.data());
+        }
+        offscreenrendering = 1;
+        videoSetCaptureView(target.width, target.height, hardware ? 0 : target.width, true);
+        G_UpdateScreenArea();
+    }
+
+    ~DemoCaptureView()
+    {
+        if (hardware)
+        {
+            glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, parent);
+            glPopAttrib();
+            glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            buildgl_setViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        }
+        offscreenrendering = offscreen;
+        frameplace = base;
+        videoSetCaptureView(width, height, stride, false);
+        videoSetViewableArea(viewMin.x, viewMin.y, viewMax.x, viewMax.y);
+        renderSetAspect(range, aspect);
+        pub = pus = NUMPAGES;
+    }
+};
+
+struct DemoExport
+{
+    int frame = -1, count = 0, rate = 0, channels = 0;
+    int renderer = REND_CLASSIC, depth = 0, savedVsync = 0;
+    int savedWidth = 0, savedHeight = 0, savedFullscreen = 0, savedScale = 1;
+    bool mixer = false, codec = false, videoChanged = false;
+    DemoCaptureTarget target;
+    std::vector<uint8_t> pixels;
+    std::vector<int16_t> pcm;
+#if DIAGNOSTICS
+    uint64_t renderTicks = 0, readbackTicks = 0, waitTicks = 0, waitStart = 0;
+#endif
+
+    bool fail(char const *stage) const
+    {
+        DEMO_EXPORT_TRACE("failed stage=%s frame=%d of %d renderer=%d target=%d size=%dx%d bpp=%d",
+                          stage, frame, count, videoGetRenderMode(), demoExportRenderer, xdim, ydim, bpp);
+        return false;
+    }
+
+    bool begin()
+    {
+        int64_t ticks = g_demo_totalCnt - 1;
+        if (demoExportSeconds)
+            ticks = min(ticks, int64_t(demoExportSeconds) * REALGAMETICSPERSEC);
+        if (ticks <= 0 || ticks >= INT32_MAX / TICSPERFRAME)
+            return fail("demo duration");
+        count = int(ticks * demoExportFps / REALGAMETICSPERSEC);
+        renderer = videoGetRenderMode();
+        depth = bpp;
+        savedVsync = vsync;
+        savedWidth = xres;
+        savedHeight = yres;
+        savedFullscreen = fullscreen;
+        savedScale = upscalefactor;
+        videoChanged = true;
+        frame = 0;
+        DEMO_EXPORT_TRACE("start menu=%d frame count=%d fps=%d renderer=%d target=%d audio=%d",
+                          g_currentMenu, count, demoExportFps, renderer, demoExportRenderer, demoExportAudio);
+        return true;
+    }
+
+    bool prepareReplay()
+    {
+        // G_EnterLevel can restore the configured display mode during DOS demo setup.
+        DEMO_EXPORT_TRACE("replay loaded tick=%d renderer=%d bpp=%d", g_demo_cnt, videoGetRenderMode(), bpp);
+        int const exportDepth = demoExportRenderer == REND_CLASSIC ? 8 : 32;
+        bool const changeDepth = (bpp > 8) != (exportDepth > 8);
+        bool const changeRenderer = videoGetRenderMode() != demoExportRenderer;
+        if (changeDepth && videoSetGameMode(fullscreen, xres, yres, exportDepth, upscalefactor) < 0)
+            return fail("select video mode");
+        if (videoGetRenderMode() != demoExportRenderer && videoSetRenderMode(demoExportRenderer) < 0)
+            return fail("select renderer");
+        if (videoGetRenderMode() != demoExportRenderer || xdim <= 0 || ydim <= 0)
+            return fail("validate replay renderer");
+        if (changeDepth || changeRenderer)
+            onvideomodechange(bpp > 8);
+        G_UpdateScreenArea();
+        vsync = videoSetVsync(0);
+        if (!target.create(demoExportHeight * 16 / 9, demoExportHeight, demoExportRenderer != REND_CLASSIC))
+            return fail("create exact-size capture target");
+
+        mixer = SDLDrv_PCM_BeginCapture(rate, channels);
+        if (demoExportAudio && (!mixer || rate <= 0 || (channels != 1 && channels != 2)))
+            return fail("start audio capture");
+        DemoExportJni jni;
+        codec = jni.call("beginDemoExport", "(IIIII)Z", demoExportHeight, demoExportFps,
+                         demoExportAudio ? rate : 0, demoExportAudio ? channels : 0, count);
+        if (!codec)
+            return fail("start encoder worker");
+        DEMO_EXPORT_TRACE("replay ready renderer=%d drawable=%dx%d capture=%dx%d audio=%dHz/%dch",
+                          videoGetRenderMode(), xdim, ydim, target.width, target.height, rate, channels);
+        return true;
+    }
+
+    bool write()
+    {
+        if (videoGetRenderMode() != demoExportRenderer || xdim != target.width || ydim != target.height)
+            return fail("renderer or capture dimensions changed");
+        DemoExportJni jni;
+        if (!jni.type)
+            return fail("attach game activity");
+        pixels.resize(size_t(xdim) * ydim * 4);
+#if DIAGNOSTICS
+        auto const readStart = timerGetNanoTicks();
+#endif
+        videoBeginDrawing();
+        bool read = false;
+        if (demoExportRenderer == REND_CLASSIC && frameplace)
+        {
+            auto const *source = reinterpret_cast<uint8_t const *>(frameplace);
+            for (int y = 0; y < ydim; ++y)
+            {
+                auto const *row = source + y * bytesperline;
+                auto *destination = pixels.data() + size_t(ydim - 1 - y) * xdim * 4;
+                for (int x = 0; x < xdim; ++x)
+                {
+                    auto const &color = curpalettefaded[row[x]];
+                    *destination++ = color.r;
+                    *destination++ = color.g;
+                    *destination++ = color.b;
+                    *destination++ = 255;
+                }
+            }
+            read = true;
+        }
+        else if (demoExportRenderer != REND_CLASSIC)
+        {
+            GLint bound = 0;
+            glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &bound);
+            if (GLuint(bound) != target.framebuffer)
+            {
+                videoEndDrawing();
+                return fail("capture framebuffer changed during render");
+            }
+            // Discard unrelated errors left by world or UI draws before checking readback.
+            for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; ++i) {}
+            glReadPixels(0, 0, xdim, ydim, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            GLenum const error = glGetError();
+            read = error == GL_NO_ERROR;
+            if (!read)
+                DEMO_EXPORT_TRACE("glReadPixels error=0x%x frame=%d", unsigned(error), frame);
+        }
+        videoEndDrawing();
+#if DIAGNOSTICS
+        readbackTicks += timerGetNanoTicks() - readStart;
+#endif
+        if (!read)
+            return fail("pixel readback");
+
+        jobject samples = nullptr;
+        if (rate)
+        {
+            int const samplesPerFrame = (int64_t(frame + 1) * rate / demoExportFps)
+                                     - (int64_t(frame) * rate / demoExportFps);
+            pcm.resize(samplesPerFrame * channels);
+            SDLDrv_PCM_Capture(pcm.data(), pcm.size() * sizeof(pcm[0]));
+            if (demoExportAudio)
+            {
+                samples = jni.env->NewDirectByteBuffer(pcm.data(), pcm.size() * sizeof(pcm[0]));
+                if (!samples)
+                    return fail("create audio buffer");
+            }
+        }
+        auto data = jni.env->NewDirectByteBuffer(pixels.data(), pixels.size());
+        if (!data || !jni.call("writeDemoFrame", "(Ljava/nio/ByteBuffer;IILjava/nio/ByteBuffer;)Z",
+                               data, xdim, ydim, samples))
+            return fail("submit frame");
+        if (!frame)
+            DEMO_EXPORT_TRACE("first frame handed to encoder");
+        return true;
+    }
+
+    void signal(bool commit)
+    {
+        if (codec)
+        {
+            DemoExportJni jni;
+            jni.call("endDemoExport", "(Z)Z", jboolean(commit));
+        }
+    }
+
+    int progress() { return DemoExportJni().progress(); }
+
+    bool acceptsFrame()
+    {
+        bool const ready = DemoExportJni().call("demoExportAcceptsFrame", "()Z");
+#if DIAGNOSTICS
+        if (!ready && !waitStart)
+            waitStart = timerGetNanoTicks();
+        else if (ready && waitStart)
+        {
+            waitTicks += timerGetNanoTicks() - waitStart;
+            waitStart = 0;
+        }
+#endif
+        return ready;
+    }
+
+    void end()
+    {
+#if DIAGNOSTICS
+        if (frame >= 0)
+        {
+            if (waitStart) waitTicks += timerGetNanoTicks() - waitStart;
+            double const millis = 1000.0 / timerGetNanoTickRate();
+            DEMO_EXPORT_TRACE("timing submitted=%d render_ms=%.1f readback_ms=%.1f encoder_backpressure_ms=%.1f",
+                              frame, renderTicks * millis, readbackTicks * millis, waitTicks * millis);
+        }
+        renderTicks = readbackTicks = waitTicks = waitStart = 0;
+#endif
+        signal(false);
+        codec = false;
+        target.release();
+        if (mixer)
+        {
+            FX_StopAllSounds();
+            S_StopMusic();
+            SDLDrv_PCM_EndCapture();
+            mixer = false;
+        }
+        if (videoChanged)
+        {
+            if (depth != bpp || savedWidth != xres || savedHeight != yres || savedFullscreen != fullscreen
+                || savedScale != upscalefactor)
+                if (videoSetGameMode(savedFullscreen, savedWidth, savedHeight, depth, savedScale) < 0)
+                    LOG_F(ERROR, "Could not restore demo preview video mode");
+            if (videoGetRenderMode() != renderer && videoSetRenderMode(renderer) < 0)
+                LOG_F(ERROR, "Could not restore demo preview renderer");
+            onvideomodechange(bpp > 8);
+            G_UpdateScreenArea();
+            vsync = videoSetVsync(savedVsync);
+            videoChanged = false;
+        }
+        frame = -1;
+        demoExportCancel = false;
+    }
+
+    ~DemoExport() { end(); }
+};
+
+static void Demo_DrawRecFrame(int elapsedSeconds, bool exportView = false)
+{
+    if (!demoExportFrame)
+        return;
+    palette_t white = {};
+    white.r = white.g = white.b = 255;
+    white.f = whitecol;
+    palette_t red = {};
+    red.r = 196;
+    red.g = 40;
+    red.b = 30;
+    red.f = redcol;
+    int const width = exportView ? xdim : min(xdim, ydim * 16 / 9);
+    int const height = exportView ? ydim : min(ydim, xdim * 9 / 16);
+    int const left = ((xdim - width) / 2 + width / 16) * 4096;
+    int const right = (xdim - 1) * 4096 - left;
+    int const top = ((ydim - height) / 2 + height / 16) * 4096;
+    int const bottom = (ydim - 1) * 4096 - top;
+    int const arm = (height / 20) * 4096;
+    videoBeginDrawing();
+    for (int x : { left, right })
+        for (int y : { top, bottom })
+        {
+            drawlinergb(x, y, x + (x == left ? arm : -arm), y, white);
+            drawlinergb(x, y, x, y + (y == top ? arm : -arm), white);
+        }
+    int const radius = max(2, height / 180);
+    int const dotX = right - arm * 2;
+    int const dotY = top + (height / 13) * 4096;
+    for (int y = -radius; y <= radius; ++y)
+    {
+        int const span = ksqrt(radius * radius - y * y) * 4096;
+        drawlinergb(dotX - span, dotY + y * 4096, dotX + span, dotY + y * 4096, red);
+    }
+    videoEndDrawing();
+    int const textX = dotX / 4096 * 320 / xdim + 5;
+    int const textY = dotY / 4096 * 200 / ydim;
+    gametext_widenumber(textX, textY - 3, "REC");
+    char stamp[24];
+    Bsnprintf(stamp, sizeof(stamp), "%02d:%02d", elapsedSeconds / 60, elapsedSeconds % 60);
+    gametext_widenumber(textX - 6, textY + 8, stamp);
 }
+
+struct DemoUiScope {
+    ~DemoUiScope()
+    {
+        demoUiState = 0;
+        demoUiPause = -1;
+        demoUiSeek = 0;
+        demoUiPreview = 0;
+        demoExportMenu = false;
+        demoExportRequested = false;
+        demoExportStatus = DemoExportStatus::Idle;
+    }
+};
+
+static void Demo_PresentExportMenu()
+{
+    g_player[myconnectindex].ps->gm |= MODE_MENU;
+    if (!engineFPSLimit(true))
+        return;
+    videoClearScreen(0);
+    M_DisplayMenus();
+    videoNextPage();
+}
+}
+void Demo_AndroidExportAction()
+{
+    uint64_t const state = demoUiState.load();
+    if (state && state != UINT64_MAX)
+        demoExportMenu = true;
+}
+
+bool Demo_ExportOwnsGame()
+{
+    return demoExportStatus == DemoExportStatus::Preparing || demoExportStatus == DemoExportStatus::Rendering ||
+           demoExportStatus == DemoExportStatus::Saving;
+}
+void Demo_CancelExport() { demoExportCancel = true; }
+void Demo_RequestExport()
+{
+    if (!Demo_ExportOwnsGame())
+    {
+        demoExportRequested = true;
+        demoExportStatus = DemoExportStatus::Preparing;
+        demoExportPercent = 0;
+        demoUiState = UINT64_MAX;
+    }
+}
+bool Demo_AndroidExportCancelled() { return demoExportCancel.load(); }
+
 uint64_t Demo_AndroidState() { return demoUiState.load(); }
 void Demo_AndroidPause(bool pause) { if (demoUiState.load()) demoUiPause = pause; }
 void Demo_AndroidSeek(int tick)
@@ -602,6 +1116,13 @@ int32_t G_PlaybackDemo(void)
 #ifdef __ANDROID__
     DemoUiScope demoUiScope;
     bool directDemo = false;
+    DemoExport exportJob;
+    bool reopeningDemo = false;
+    bool exportMenuPaused = false;
+    int pauseBeforeMenu = 0;
+    int previewTick = 1, previewPaused = 0;
+    bool exportReturnToMain = false;
+    uint32_t exportFinishedAt = 0;
     char directDemoPath[BMAX_PATH]{};
     int restartSeek = 0, restartPaused = 0, seekPreview = 0;
 #endif
@@ -619,10 +1140,16 @@ RECHECK:
 #ifdef __ANDROID__
     directDemo = false;
     demoUiState = 0;
+    bool const reopening = reopeningDemo;
+    reopeningDemo = false;
 #endif
     if (g_demo_playFirstFlag)
         g_demo_playFirstFlag = 0;
-    else if (g_demo_exitAfter)
+    else if (g_demo_exitAfter
+#ifdef __ANDROID__
+             && !reopening
+#endif
+    )
         G_GameExit();
 
 #if KRANDDEBUG
@@ -643,6 +1170,18 @@ RECHECK:
     if (!g_netServer && ud.multimode < 2)
         foundemo = G_OpenDemoRead(g_whichDemo);
 
+#ifdef __ANDROID__
+    if (explicitDemo && !foundemo)
+    {
+        if (exportJob.frame < 0)
+            G_GameExit("Cannot play requested demo.");
+        exportJob.fail("reopen demo input");
+        exportJob.end();
+        demoExportStatus = DemoExportStatus::Failed;
+        exportFinishedAt = timerGetTicks();
+        g_firstDemoFile[0] = 0;
+    }
+#endif
     if (foundemo == 0)
     {
         ud.recstat = 0;
@@ -675,6 +1214,17 @@ RECHECK:
 
         if (demoIsDos && G_EnterLevel(MODE_DEMO))
         {
+#ifdef __ANDROID__
+            if (exportJob.frame >= 0)
+            {
+                exportJob.fail("load replay level");
+                exportJob.end();
+                demoExportStatus = DemoExportStatus::Failed;
+                exportFinishedAt = timerGetTicks();
+                g_firstDemoFile[0] = 0;
+                reopeningDemo = true;
+            }
+#endif
             kclose(g_demo_recFilePtr);
             g_demo_recFilePtr = buildvfs_kfd_invalid;
             foundemo = 0;
@@ -717,6 +1267,27 @@ RECHECK:
         }
         if (g_demo_paused) S_PauseSounds(true);
         LOG_F(INFO, "Explicit demo started without menu");
+        if (exportJob.frame >= 0)
+        {
+            g_demo_goalCnt = g_demo_paused = 0;
+            S_PauseSounds(false);
+            Menu_Open(myconnectindex);
+            if (demoExportCancel.load() || !exportJob.prepareReplay())
+            {
+                demoExportStatus = demoExportCancel.load() ? DemoExportStatus::Cancelled : DemoExportStatus::Failed;
+                exportJob.end();
+                exportFinishedAt = timerGetTicks();
+                g_demo_goalCnt = previewTick > 1 ? previewTick : 0;
+                g_demo_paused = previewPaused;
+                S_PauseSounds(g_demo_paused || ud.pause_on);
+            }
+        }
+        else if (exportReturnToMain)
+        {
+            exportReturnToMain = false;
+            Menu_Open(myconnectindex);
+            Menu_AnimateChange(MENU_MAIN, MA_None);
+        }
     }
     else
 #endif
@@ -747,7 +1318,11 @@ RECHECK:
     }
 
     //    OSD_Printf("ticcnt=%d, total=%d\n", g_demo_cnt, g_demo_totalCnt);
-    while (g_demo_cnt < g_demo_totalCnt || foundemo==0)
+    while (g_demo_cnt < g_demo_totalCnt || foundemo == 0
+#ifdef __ANDROID__
+           || exportJob.frame >= 0
+#endif
+    )
     {
         // Main loop here. It also runs when there's no demo to show,
         // so maybe a better name for this function would be
@@ -766,8 +1341,49 @@ RECHECK:
         }
 
 #ifdef __ANDROID__
-        if (foundemo && directDemo)
+        if (foundemo && directDemo && exportJob.frame < 0)
         {
+            if (exportMenuPaused && !(g_player[myconnectindex].ps->gm & MODE_MENU))
+            {
+                exportMenuPaused = false;
+                g_demo_paused = pauseBeforeMenu;
+                S_PauseSounds(g_demo_paused || ud.pause_on);
+            }
+            if (!Demo_ExportOwnsGame() && timerGetTicks() - exportFinishedAt > 8000)
+                demoExportStatus = DemoExportStatus::Idle;
+            if (demoExportRequested)
+            {
+                demoExportRequested = false;
+                demoExportStatus = DemoExportStatus::Preparing;
+                demoExportPercent = 0;
+                demoUiState = UINT64_MAX;
+                previewTick = g_demo_cnt;
+                previewPaused = exportMenuPaused ? pauseBeforeMenu : g_demo_paused;
+                exportMenuPaused = false;
+                if (!demoExportCancel.load() && exportJob.begin())
+                {
+                    restartSeek = restartPaused = 0;
+                    FX_StopAllSounds();
+                    S_StopMusic();
+                    goto reopen_demo;
+                }
+                demoExportStatus = demoExportCancel.load() ? DemoExportStatus::Cancelled : DemoExportStatus::Failed;
+                exportJob.end();
+                exportFinishedAt = timerGetTicks();
+            }
+            if (demoExportMenu.exchange(false) && !(g_player[myconnectindex].ps->gm & MODE_MENU))
+            {
+                Menu_AnimateChange(MENU_DEMO_EXPORT, MA_None);
+                if (g_currentMenu == MENU_DEMO_EXPORT)
+                {
+                    pauseBeforeMenu = g_demo_paused;
+                    exportMenuPaused = true;
+                    g_demo_paused = 1;
+                    S_PauseSounds(true);
+                    Menu_Open(myconnectindex);
+                    S_MenuSound();
+                }
+            }
             const int pause = demoUiPause.exchange(-1);
             if (pause >= 0)
             {
@@ -848,6 +1464,43 @@ RECHECK:
             if (g_demo_stopProfile)
                 Demo_FinishProfile();
 
+#ifdef __ANDROID__
+            if (exportJob.frame >= 0)
+            {
+                static_assert(TICRATE == 120 && REALGAMETICSPERSEC == 30, "Unexpected demo clock");
+                demoUiState = UINT64_MAX;
+                gameHandleEvents();
+                int const encoded = exportJob.progress();
+                if (encoded == INT32_MAX || encoded <= -2)
+                {
+                    DEMO_EXPORT_TRACE("worker terminal code=%d submitted=%d of %d", encoded, exportJob.frame, exportJob.count);
+                    demoExportStatus = encoded == INT32_MAX ? DemoExportStatus::Saved
+                                     : encoded == -3 ? DemoExportStatus::Cancelled : DemoExportStatus::Failed;
+                    goto stop_export;
+                }
+                if (demoExportCancel.load())
+                {
+                    DEMO_EXPORT_TRACE("cancelled request=%d after %d of %d submitted", int(demoExportCancel.load()),
+                                      exportJob.frame, exportJob.count);
+                    demoExportStatus = DemoExportStatus::Cancelled;
+                    goto stop_export;
+                }
+                demoExportPercent = max(0, int(int64_t(encoded) * 100 / exportJob.count));
+                if (exportJob.frame == exportJob.count)
+                    demoExportStatus = DemoExportStatus::Saving;
+                else if (encoded >= 0)
+                    demoExportStatus = DemoExportStatus::Rendering;
+
+                if (exportJob.frame == exportJob.count || !exportJob.acceptsFrame())
+                {
+                    Demo_PresentExportMenu();
+                    SDL_Delay(1);
+                    continue;
+                }
+                g_player[myconnectindex].ps->gm &= ~MODE_MENU;
+                totalclock = TICSPERFRAME + exportJob.frame * (TICRATE / demoExportFps);
+            }
+#endif
             while (totalclock >= (lockclock+TICSPERFRAME)
                 //                   || (ud.reccnt > REALGAMETICSPERSEC*2 && ud.pause_on)
                 || (g_demo_goalCnt>0 && g_demo_cnt<g_demo_goalCnt))
@@ -935,6 +1588,14 @@ RECHECK:
 corrupt:
                         LOG_F(ERROR, "Demo #%d is corrupt (code %d).", g_whichDemo-1, corruptcode);
 nextdemo:
+#ifdef __ANDROID__
+                        if (exportJob.frame >= 0)
+                        {
+                            exportJob.fail("demo ended before all frames");
+                            demoExportStatus = DemoExportStatus::Failed;
+                            goto stop_export;
+                        }
+#endif
                         Menu_Open(myconnectindex);
 nextdemo_nomenu:
                         foundemo = 0;
@@ -1018,7 +1679,9 @@ nextdemo_nomenu:
             totalclock = lockclock;
 
 #ifdef __ANDROID__
-        if (directDemo && foundemo && !(g_player[myconnectindex].ps->gm & MODE_MENU))
+        if (exportJob.frame >= 0)
+            demoUiState = UINT64_MAX;
+        else if (directDemo && foundemo && !(g_player[myconnectindex].ps->gm & MODE_MENU))
             demoUiState = (uint64_t(g_demo_totalCnt) << 32) | (uint64_t(g_demo_cnt) << 1) | bool(g_demo_paused);
         else
             demoUiState = 0;
@@ -1032,6 +1695,63 @@ nextdemo_nomenu:
         if (Demo_IsProfiling())
             totalclock += TICSPERFRAME;
 
+#ifdef __ANDROID__
+        if (exportJob.frame >= 0)
+        {
+            if (!exportJob.target.ready())
+            {
+                exportJob.fail("capture target lost during drawable change");
+                demoExportStatus = DemoExportStatus::Failed;
+                goto stop_export;
+            }
+            int const ratio = int(totalclock - lockclock) * 65536 / TICSPERFRAME;
+            if (!exportJob.frame)
+                DEMO_EXPORT_TRACE("first render tick=%d renderer=%d ratio=%d", g_demo_cnt, videoGetRenderMode(), ratio);
+            bool written;
+            {
+#if DIAGNOSTICS
+                auto const renderStart = timerGetNanoTicks();
+#endif
+                DemoCaptureView captureView(exportJob.target);
+                videoClearScreen(0);
+                G_DrawRooms(screenpeek, ratio);
+                G_DisplayRest(ratio, false);
+                Demo_DrawRecFrame(exportJob.frame / demoExportFps, true);
+#if DIAGNOSTICS
+                exportJob.renderTicks += timerGetNanoTicks() - renderStart;
+#endif
+                written = exportJob.write();
+            }
+            if (!written)
+            {
+                demoExportStatus = DemoExportStatus::Failed;
+                goto stop_export;
+            }
+            if (++exportJob.frame == exportJob.count)
+                exportJob.signal(true);
+
+            Demo_PresentExportMenu();
+            continue;
+        }
+        if (false)
+        {
+stop_export:
+            exportJob.end();
+            exportReturnToMain = true;
+            exportFinishedAt = timerGetTicks();
+            restartSeek = previewTick > 1 ? previewTick : 0;
+            restartPaused = previewPaused;
+reopen_demo:
+            Bstrncpyz(g_firstDemoFile, directDemoPath, sizeof(g_firstDemoFile));
+            g_whichDemo = 1;
+            reopeningDemo = true;
+            kclose(g_demo_recFilePtr);
+            g_demo_recFilePtr = buildvfs_kfd_invalid;
+            foundemo = 0;
+            Demo_SetAllClocks(0);
+            goto RECHECK;
+        }
+#endif
         if (engineFPSLimit((g_player[myconnectindex].ps->gm & MODE_MENU) == MODE_MENU))
         {
             G_HandleLocalKeys();
@@ -1088,7 +1808,10 @@ nextdemo_nomenu:
                     j = calc_smoothratio(g_demo_paused ? lockclock : totalclock, ototalclock, REALGAMETICSPERSEC);
                     G_DrawRooms(screenpeek, j);
                     G_DisplayRest(j);
-
+#ifdef __ANDROID__
+                    if (directDemo)
+                        Demo_DrawRecFrame((g_demo_cnt - 1) / REALGAMETICSPERSEC);
+#endif
                 }
 //                    totalclocklock = totalclock;
 
@@ -1133,6 +1856,10 @@ nextdemo_nomenu:
                         j=(g_demo_totalCnt-shownTick)/REALGAMETICSPERSEC;
                         Bsprintf(buf, "-%02d:%02d%s", j/60, j%60, g_demo_paused ? "   ^15PAUSED" : "");
                         gametext_widenumber(194, 16, buf);
+#ifdef __ANDROID__
+                        if (directDemo)
+                            gametext_widenumber(252, 16, "EXPORT");
+#endif
                     }
                 }
 

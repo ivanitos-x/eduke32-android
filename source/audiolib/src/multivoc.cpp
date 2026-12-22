@@ -92,14 +92,15 @@ static int MV_MixPage;
 
 static void (*MV_CallBackFunc)(intptr_t);
 
-char *MV_MixDestination;
 int MV_SampleSize = 1;
-int MV_RightChannelOffset;
-
 int MV_ErrorCode = MV_NotInstalled;
 
+#ifndef EDUKE_CORE_CLIENT
+char *MV_MixDestination;
+int MV_RightChannelOffset;
 fix16_t MV_GlobalVolume = fix16_one;
 fix16_t MV_VolumeSmoothFactor = fix16_one;
+#endif
 
 thread_local int MV_Locked;
 char *MV_MusicBuffer;

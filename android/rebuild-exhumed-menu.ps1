@@ -21,7 +21,7 @@ try {
         $contents = [IO.File]::ReadAllText("$exhumedSource/$source").Replace("`r`n", "`n")
         [IO.File]::WriteAllText("$stage/$source", $contents)
     }
-    foreach ($patch in 'exhumed-menu-runtime.patch', 'exhumed-polymer-reset-fps.patch', 'exhumed-mp3.patch', 'exhumed-android-options.patch', 'exhumed-demo-hud.patch', 'exhumed-fps-layout.patch', 'exhumed-live-video.patch', 'exhumed-runtime-settings.patch', 'exhumed-music-toggle.patch', 'exhumed-world-tap.patch', 'exhumed-launch-map.patch') {
+    foreach ($patch in 'exhumed-menu-runtime.patch', 'exhumed-polymer-reset-fps.patch', 'exhumed-mp3.patch', 'exhumed-android-options.patch', 'exhumed-demo-hud.patch', 'exhumed-fps-layout.patch', 'exhumed-live-video.patch', 'exhumed-runtime-settings.patch', 'exhumed-music-toggle.patch', 'exhumed-world-tap.patch', 'exhumed-player-shadow.patch', 'exhumed-launch-map.patch') {
         git apply --ignore-space-change -p4 "--directory=$stageRelative" "android/$patch"
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
     }
@@ -39,8 +39,7 @@ try {
     # Use the same current Polymer object as the main Android and Rednukem builds.
     $link = Get-Content -LiteralPath "$migration/exhumed-combined.rsp" -Raw
     $link = Use-CurrentPolymer -Link $link -Commands $commands
-    $bootstrap = Join-Path (Split-Path $commands) 'CMakeFiles/main.dir/main.cpp.o'
-    if (!(Test-Path -LiteralPath $bootstrap)) { throw 'Build the Android bootstrap first.' }
+    $bootstrap = Get-CurrentAdapterBootstrap -Commands $commands -Stage $stage
     $link = $link.Replace('"' + "$migration/combined-bootstrap.o" + '"',
                            '"' + $bootstrap.Replace('\', '/') + '"')
     $outputIndex = [array]::IndexOf($flags, '-o')

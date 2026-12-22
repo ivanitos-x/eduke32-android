@@ -130,7 +130,12 @@ void InitSetup(void)
     CONTROL_PrintAxes();
     }*/
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    extern void AndroidSWInitRts();
+    AndroidSWInitRts();
+#else
     RTS_Init(RTSName);
+#endif
 
     OSD_Exec(APPBASENAME "_cvars.cfg");
     OSD_Exec(APPBASENAME "_autoexec.cfg");
@@ -337,7 +342,12 @@ void main()
 
     SoundStartup();
     MusicStartup();
+#ifdef EDUKE_ANDROID_VOIDSW
+    extern void AndroidSWInitRts();
+    AndroidSWInitRts();
+#else
     RTS_Init(RTSName);
+#endif
 
     // load in some test data
 

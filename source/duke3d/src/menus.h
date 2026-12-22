@@ -123,6 +123,7 @@ enum MenuIndex_t {
     MENU_NETOPTIONS     = 20011,
     MENU_NETUSERMAP     = 20012,
     MENU_NETJOIN        = 20020,
+    MENU_DEMO_EXPORT    = 20021,
 };
 
 
@@ -485,6 +486,9 @@ extern int32_t g_quitDeadline;
 extern int32_t voting;
 int Menu_Change(MenuID_t cm);
 void Menu_AnimateChange(int32_t cm, MenuAnimationType_t animtype);
+#ifdef __ANDROID__
+void Menu_SetDemoExportInsets(int right, int bottom);
+#endif
 int32_t Menu_IsTextInput(Menu_t *cm);
 int G_CheckPlayerColor(int color);
 void Menu_Init(void);

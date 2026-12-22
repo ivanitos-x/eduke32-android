@@ -32,8 +32,12 @@
 #include "vfs.h"
 
 #ifdef __ANDROID__
+#ifdef EDUKE_ANDROID_VOIDSW
+#include "in_android.h"
+#else
 #include "duke3d.h"
 #include "android.h"
+#endif
 #endif
 
 enum
@@ -55,6 +59,10 @@ static int MixBufferSize;
 static int MixBufferCount;
 static int MixBufferCurrent;
 static int MixBufferUsed;
+#ifdef __ANDROID__
+static int captureRate, captureChannels;
+static bool captureActive;
+#endif
 static void (*MixCallBack)(void);
 
 #if (SDL_MAJOR_VERSION >= 2)
@@ -268,6 +276,10 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
         return SDLErr_Error;
     }
 
+#ifdef __ANDROID__
+    captureRate = *mixrate;
+    captureChannels = *numchannels;
+#endif
     Initialised = 1;
     return SDLErr_Ok;
 }
@@ -310,7 +322,10 @@ int SDLDrv_PCM_BeginPlayback(char *BufferStart, int BufferSize,
     MixCallBack();
 
 #if (SDL_MAJOR_VERSION >= 2)
-    SDL_PauseAudioDevice(audio_dev, 0);
+#ifdef __ANDROID__
+    if (!captureActive)
+#endif
+        SDL_PauseAudioDevice(audio_dev, 0);
 #else
     SDL_PauseAudio(0);
 #endif
@@ -318,6 +333,34 @@ int SDLDrv_PCM_BeginPlayback(char *BufferStart, int BufferSize,
 
     return SDLErr_Ok;
 }
+
+#ifdef __ANDROID__
+bool SDLDrv_PCM_BeginCapture(int &rate, int &channels)
+{
+    if (!Playing || !audio_dev || captureActive)
+        return false;
+    SDL_PauseAudioDevice(audio_dev, 1);
+    captureActive = true;
+    MixBufferUsed = MixBufferSize;
+    rate = captureRate;
+    channels = captureChannels;
+    return true;
+}
+
+void SDLDrv_PCM_Capture(void *pcm, int bytes)
+{
+    fillData(nullptr, static_cast<Uint8 *>(pcm), bytes);
+}
+
+void SDLDrv_PCM_EndCapture()
+{
+    if (!captureActive)
+        return;
+    captureActive = false;
+    if (Playing && audio_dev)
+        SDL_PauseAudioDevice(audio_dev, 0);
+}
+#endif
 
 void SDLDrv_PCM_StopPlayback(void)
 {

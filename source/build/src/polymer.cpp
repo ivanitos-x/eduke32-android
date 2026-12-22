@@ -27,7 +27,7 @@
 # define PR_LOOKUP_SAMPLE "  float colorIndexNear = texture2D(lookupMap, vec2(colorIndex, floor(shadeLookup) + 0.5) * lookupScale).r;\n" \
                          "  float colorIndexFar = texture2D(lookupMap, vec2(colorIndex, floor(shadeLookup + 1.0) + 0.5) * lookupScale).r;\n" \
                          "  float colorIndexFullbright = texture2D(lookupMap, vec2(colorIndex, 0.5) * lookupScale).r;\n"
-# define PR_MIRROR_DECL "uniform sampler2D mirrorMap;\nuniform vec2 mirrorScale;\n"
+# define PR_MIRROR_DECL "uniform sampler2D mirrorMap;\nuniform vec2 mirrorScale;\nuniform bool linkedView;\n#define PR_LINKED_VIEW\n"
 # define PR_MIRROR_SAMPLE "  vec4 mirrorTexel = texture2D(mirrorMap, mirrorCoords * mirrorScale);\n"
 #else
 # define PR_RECT_TARGET GL_TEXTURE_RECTANGLE_ARB
@@ -78,6 +78,12 @@ int32_t pr_shadowcount        = PR_DEFAULT_SHADOW_COUNT;
 int32_t pr_shadowdetail       = PR_DEFAULT_SHADOW_DETAIL;
 int32_t pr_shadowfiltering    = 1;
 int32_t pr_shadows            = PR_DEFAULT_SHADOWS;
+#ifdef __ANDROID__
+int32_t pr_playerShadow = 0;
+int androidViewSprite = -1;
+static int androidShadowSprite = -1;
+float androidRayPitch, androidRayRoll, androidRayWidth, androidRayHeight;
+#endif
 #ifdef __ANDROID__
 static int androidShadowTargets = 0;
 #endif
@@ -671,10 +677,18 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
         // frag_prog
         "  vec2 mirrorCoords = gl_FragCoord.st;\n"
         "#ifdef PR_USE_NORMAL_MAP\n"
+#ifdef __ANDROID__
+        "  if (!linkedView) mirrorCoords += 100.0 * (normalTexel.rg - 0.5);\n"
+#else
         "  mirrorCoords += 100.0 * (normalTexel.rg - 0.5);\n"
+#endif
         "#endif\n"
         PR_MIRROR_SAMPLE
+#ifdef __ANDROID__
+        "  if (!linkedView) result = vec4((result.rgb * -(specTexel.a - 1.0)) + (mirrorTexel.rgb * specTexel.rgb * specTexel.a), result.a);\n"
+#else
         "  result = vec4((result.rgb * -(specTexel.a - 1.0)) + (mirrorTexel.rgb * specTexel.rgb * specTexel.a), result.a);\n"
+#endif
         "\n",
     },
     {
@@ -920,6 +934,11 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
         "                      (c_vec4_luma_709.zzzw * v_cc.z) + u_colorCorrection.wwzw,\n"
         "                      c_vec2_zero_one.xxxy) *\n"
         "               result;\n"
+#ifdef __ANDROID__
+        "#ifdef PR_LINKED_VIEW\n"
+        "  if (linkedView) gl_FragColor = vec4(mix(mirrorTexel.rgb, gl_FragColor.rgb, result.a), 1.0);\n"
+        "#endif\n"
+#endif
         "}\n",
     }
 };
@@ -931,6 +950,49 @@ int32_t         rotatespritematerialbits;
 
 // RENDER TARGETS
 _prrt           *prrts;
+#ifdef __ANDROID__
+static GLenum androidMirrorTargetStatus;
+static bool polymer_prepareMirrorTarget();
+static bool polymer_prepareViewTarget(_prrt &target,GLenum &status,const char *label);
+static _prrt linkedRoomTarget{};
+static GLenum linkedRoomStatus=0;
+static GLuint linkedRoomDepthRB=0;
+static uint32_t linkedRoomLastAlloc=0;
+static bool polymer_prepareLinkedTarget();
+static uint8_t linkedRoomSurfaces[MAXSECTORS]{};
+static bool linkedRoomHasSurface=false,linkedRoomCapturing=false,linkedRoomReady=false;
+static GLint linkedRoomParent=0;
+
+void polymer_linkedViewReset()
+{
+    if(linkedRoomCapturing)glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,linkedRoomParent);
+    linkedRoomCapturing=linkedRoomReady=linkedRoomHasSurface=false;
+    Bmemset(linkedRoomSurfaces,0,sizeof(linkedRoomSurfaces));
+}
+void polymer_linkedViewSurface(int sectorIndex,bool floor)
+{
+    if((unsigned)sectorIndex >= (unsigned)numsectors)return;
+    linkedRoomSurfaces[sectorIndex] |= floor?1:2;
+    linkedRoomHasSurface=true;
+}
+bool polymer_linkedViewBegin()
+{
+    if(!linkedRoomHasSurface || linkedRoomCapturing || !polymer_prepareLinkedTarget())return false;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT,&linkedRoomParent);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,linkedRoomTarget.fbo);
+    linkedRoomCapturing=true;linkedRoomReady=false;
+    return true;
+}
+void polymer_linkedViewEnd()
+{
+    if(!linkedRoomCapturing)return;
+    glFlush();
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,linkedRoomParent);
+    linkedRoomCapturing=false;linkedRoomReady=true;
+}
+
+
+#endif
 
 // CONTROL
 GLfloat         spritemodelview[16];
@@ -977,6 +1039,19 @@ int32_t         polymersearching;
 int32_t         culledface;
 
 // EXTERNAL FUNCTIONS
+#if defined(__ANDROID__) && DIAGNOSTICS
+static struct
+{
+    unsigned generation, candidates, sectors;
+    bool pass, sampler, counting;
+} mirrorProbe;
+static struct
+{
+    _prplane const *plane;
+    GLint x, y;
+} mirrorBaseProbe;
+#endif
+
 int32_t             polymer_init(void)
 {
     int32_t         i, j, t = AndroidProbeEnabled() ? timerGetTicks() : 0;
@@ -1019,6 +1094,9 @@ int32_t             polymer_init(void)
     buildgl_resetStateAccounting();
     // clean up existing stuff since it will be initialized again if we're re-entering here
     polymer_uninit();
+#if defined(__ANDROID__) && DIAGNOSTICS
+    mirrorProbe = {mirrorProbe.generation + 1, 0, 0, false, false, false};
+#endif
 
     Bmemset(&prsectors[0], 0, sizeof(prsectors));
     Bmemset(&prwalls[0], 0, sizeof(prwalls));
@@ -1142,6 +1220,14 @@ void                polymer_uninit(void)
         prtess = NULL;
     }
 
+#ifdef __ANDROID__
+    polymer_linkedViewReset();
+    if(linkedRoomTarget.color)glDeleteTextures(1,&linkedRoomTarget.color);
+    if(linkedRoomTarget.z)glDeleteTextures(1,&linkedRoomTarget.z);
+    if(linkedRoomTarget.fbo)glDeleteFramebuffersEXT(1,&linkedRoomTarget.fbo);
+    if(linkedRoomDepthRB && glDeleteRenderbuffersEXT)glDeleteRenderbuffersEXT(1,&linkedRoomDepthRB);
+    linkedRoomTarget={};linkedRoomStatus=0;linkedRoomDepthRB=0;linkedRoomLastAlloc=0;
+#endif
     polymer_freeboard();
     polymer_initrendertargets(0);
 
@@ -1221,6 +1307,13 @@ void                polymer_setaspect(int32_t ang)
 
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
+#ifdef __ANDROID__
+    if (ang == pr_fov)
+    {
+        androidRayHeight = tanf(fang * (fPI/2048.f));
+        androidRayWidth = androidRayHeight * aspect;
+    }
+#endif
     buildgl_setPerspective(fang * (360.f/2048.f), aspect, 0.01f, 100.0f);
 }
 
@@ -1314,6 +1407,28 @@ void                polymer_resetlights(void)
         VLOG_F(LOG_PR, "Refreshed maphack data");
 }
 
+#ifdef __ANDROID__
+void polymer_invalidateMirrorSector(int16_t sectnum)
+{
+    if ((unsigned)sectnum >= (unsigned)numsectors || !prsectors[sectnum])
+        return;
+
+    auto *const s = prsectors[sectnum];
+    s->flags.invalidtex = 1;
+    s->flags.uptodate = 0;
+    for (int i = sector[sectnum].wallptr, end = i + sector[sectnum].wallnum; i < end; ++i)
+    {
+        int const ids[] = { i, wall[i].nextwall };
+        for (int id : ids)
+            if ((unsigned)id < (unsigned)numwalls && prwalls[id])
+            {
+                prwalls[id]->flags.invalidtex = 1;
+                prwalls[id]->flags.uptodate = 0;
+            }
+    }
+}
+#endif
+
 void                polymer_loadboard(void)
 {
 #ifdef __ANDROID__
@@ -1326,6 +1441,15 @@ void                polymer_loadboard(void)
     int32_t         i;
 
     polymer_freeboard();
+
+#ifdef __ANDROID__
+    // A cold level load can delete bound ART and palette textures without
+    // the state reset done by a renderer switch. GL may recycle their names
+    // immediately. Invalidate both upload and material fast paths before use.
+    for (auto &state : gl.state)
+        if (inthash_find(&state, GL_TEXTURE_2D) != -1)
+            inthash_add(&state, GL_TEXTURE_2D, -1, 1);
+#endif
 
     // in the big map buffer, sectors have floor and ceiling vertices for each wall first, then walls
     prwalldataoffset = numwalls * 2 * sizeof(_prvert);
@@ -1436,6 +1560,18 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
 
     depth = 0;
 
+#ifdef __ANDROID__
+    androidRayPitch = horizang * (fPI/180.f);
+    androidRayRoll = tiltang * (fPI/180.f);
+    androidShadowSprite = -1;
+    if ((unsigned)androidViewSprite < MAXSPRITES)
+    {
+        auto const &body = sprite[androidViewSprite];
+        if (body.statnum < MAXSTATUS && body.sectnum >= 0 && body.xrepeat && body.yrepeat &&
+            klabs(body.x-daposx) < 128 && klabs(body.y-daposy) < 128)
+            androidShadowSprite = androidViewSprite;
+    }
+#endif
     if (pr_shadows && lightcount && (pr_shadowcount > 0))
         polymer_prepareshadows();
 
@@ -2194,6 +2330,7 @@ void                polymer_invalidatelights(void)
 #ifdef __ANDROID__
 void polymer_resetMenuDefaults(void)
 {
+    pr_playerShadow = 0;
     polymer_applyMenuSettings(PR_DEFAULT_LIGHTING, PR_DEFAULT_MAX_LIGHT_PASSES,
                               PR_DEFAULT_SHADOWS, PR_DEFAULT_SHADOW_COUNT, PR_DEFAULT_SHADOW_DETAIL);
 }
@@ -2331,10 +2468,60 @@ static bool polymer_androidPortalAngles(int startSector, uint64_t (&visible)[MAX
 }
 #endif
 
+#ifdef __ANDROID__
+static bool polymer_makeMirrorProjection(_prplane const &mirror, GLfloat const (&model)[16],
+                                  GLfloat const (&parent)[16], GLfloat (&projection)[16])
+{
+    // GL4ES does not apply a disabled legacy user plane to the Polymer
+    // shaders. Use the mirror surface as the GPU near plane instead. This
+    // excludes geometry between the reflected eye and the mirror surface.
+    if (!mirror.buffer || mirror.vertcount != 4 || parent[11] != -1.f || parent[15] != 0.f ||
+        parent[1] != 0.f || parent[4] != 0.f || parent[0] == 0.f || parent[5] == 0.f || parent[14] == 0.f)
+        return false;
+
+    auto const &v = *mirror.buffer;
+    GLfloat plane[4] = {};
+    GLfloat const point[3] = {v.x, v.y, v.z};
+    // Polymer's view has uniform scale and an orthogonal (reflected)
+    // basis, so the upper 3x3 maps the normal up to a scalar.
+    for (int row = 0; row < 3; ++row)
+    {
+        GLfloat eyePoint = model[12 + row];
+        for (int col = 0; col < 3; ++col)
+        {
+            plane[row] += model[4 * col + row] * mirror.plane[col];
+            eyePoint += model[4 * col + row] * point[col];
+        }
+        plane[3] -= plane[row] * eyePoint;
+    }
+    GLfloat const length = sqrtf(plane[0]*plane[0] + plane[1]*plane[1] + plane[2]*plane[2]);
+    if (!(length > 1.e-8f)) return false;
+    GLfloat const flip = plane[3] > 0.f ? -1.f : 1.f;
+    for (float &coefficient : plane) coefficient *= flip/length;
+    if (!(plane[3] < -0.0002f)) return false;
+    // Leave the exact coplanar surface out of its own reflection.
+    plane[3] -= 0.0001f;
+    auto sign = [](float v) { return v < 0.f ? -1.f : 1.f; };
+    GLfloat const opposite[4] = {
+        (sign(plane[0]) + parent[8]) / parent[0],
+        (sign(plane[1]) + parent[9]) / parent[5],
+        -1.f, (1.f + parent[10]) / parent[14]
+    };
+    GLfloat dot = 0.f;
+    for (int i = 0; i < 4; ++i) dot += plane[i] * opposite[i];
+    if (!(dot > 1.e-5f)) return false;
+    Bmemcpy(projection, parent, sizeof(projection));
+    for (int col = 0; col < 4; ++col)
+        projection[4 * col + 2] = 2.f * plane[col] / dot - parent[4 * col + 3];
+    return true;
+}
+#endif
+
 static void         polymer_displayrooms(const int16_t dacursectnum)
 {
 #ifdef __ANDROID__
     AndroidPolymerMaterialBatch materialBatch;
+    bool mirrorProjectionLoaded = false;
 #if DIAGNOSTICS
     bool const measureView = AndroidProbeEnabled();
 #endif
@@ -2370,6 +2557,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     int32_t         gx, gy, gz, px, py, pz;
     float           coeff;
 
+    auto *const parentModelview = curmodelviewmatrix;
     curmodelviewmatrix = localmodelviewmatrix;
     glGetFloatv(GL_MODELVIEW_MATRIX, localmodelviewmatrix);
     glGetFloatv(GL_PROJECTION_MATRIX, localprojectionmatrix);
@@ -2414,6 +2602,21 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     buildgl_setEnabled(GL_DEPTH_TEST);
 
 #ifdef __ANDROID__
+    // Clip only wall mirrors, after the sky. Leave linked room portals
+    // and shadow maps alone; the ordinary camera keeps its own projection.
+    if (depth && mirrors[depth - 1].plane && mirrors[depth - 1].wallnum >= 0)
+    {
+        GLfloat clipped[16];
+        if (polymer_makeMirrorProjection(*mirrors[depth - 1].plane, localmodelviewmatrix, localprojectionmatrix, clipped))
+        {
+            glMatrixMode(GL_PROJECTION);
+            glPushMatrix();
+            glLoadMatrixf(clipped);
+            glMatrixMode(GL_MODELVIEW);
+            polymer_extractfrustum(localmodelviewmatrix, clipped, frustum);
+            mirrorProjectionLoaded = true;
+        }
+    }
     // Sky GL submission overlaps the worker's immutable CPU batch. Join before
     // consuming any result or entering recursive mirror views.
     cpuVisibility.finish();
@@ -2448,6 +2651,9 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         uint64_t const sectorUpdated = measureView ? timerGetNanoTicks() : 0;
         if (measureView) sectorUpdateTicks += sectorUpdated - sectorStart;
 #endif
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (depth && mirrorProbe.counting) ++mirrorProbe.sectors;
+#endif
         polymer_drawsector(sectorqueue[front], FALSE);
 #if defined(__ANDROID__) && DIAGNOSTICS
         if (measureView) sectorDrawTicks += timerGetNanoTicks() - sectorUpdated;
@@ -2469,6 +2675,42 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         i = sec->wallnum-1;
         while (i >= 0)
         {
+#ifdef NBLOOD_ANDROID_RENDER
+            // Blood assigns a dynamic mirror picnum to solid one-way walls.
+            // Only the non-Polymer renderer temporarily adds a neighbor sector.
+            int16_t const solidId = sec->wallptr + i;
+            auto const &solid = wall[solidId];
+            if (!depth && solid.nextsector < 0 && (solid.cstat & 32) &&
+                solid.picnum >= r_rortexture && solid.picnum < r_rortexture + r_rortexturerange &&
+                mirrorcount < ARRAY_SIZE(mirrorlist) && (overridematerial & (1 << PR_BIT_MIRROR_MAP)) &&
+                wallFacesView(solidId))
+            {
+                auto *const surface = prwalls[solidId];
+                if ((surface->underover & 1) && surface->wall.vertcount == 4 &&
+                    polymer_planeinfrustum(surface->wall, frustum))
+                    mirrorlist[mirrorcount++] = { &surface->wall, sectorqueue[front], solidId };
+            }
+#endif
+#if defined(__ANDROID__) && DIAGNOSTICS
+            if (!depth && !mirrorProbe.pass && AndroidProbeEnabled())
+            {
+                int const w = sec->wallptr + i;
+                if (wall[w].overpicnum == 560 && (wall[w].cstat & 32))
+                {
+                    bool const facing = wallFacesView(w);
+                    bool const inFrustum = wall[w].nextsector >= 0 &&
+                        polymer_planeinfrustum(prwalls[w]->mask, frustum);
+                    unsigned const state = (wall[w].nextsector >= 0) | (unsigned(facing) << 1) |
+                        (unsigned(inFrustum) << 2) | (unsigned(bool(overridematerial & (1 << PR_BIT_MIRROR_MAP))) << 3);
+                    if (!(mirrorProbe.candidates & (1u << state)))
+                    {
+                        mirrorProbe.candidates |= 1u << state;
+                        LOG_F(INFO, "Polymer mirror init=%u candidate wall=%d neighbor=%d facing=%d frustum=%d material=%d",
+                              mirrorProbe.generation, w, wall[w].nextsector, int(facing), int(inFrustum), int(state >> 3));
+                    }
+                }
+            }
+#endif
             if ((wall[sec->wallptr + i].nextsector >= 0) &&
                 (wallFacesView(sec->wallptr + i)) &&
                 (polymer_planeinfrustum(prwalls[sec->wallptr + i]->mask, frustum)))
@@ -2696,17 +2938,115 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 #if defined(POLYMER_FRAME_PROFILE) && DIAGNOSTICS
     uint64_t const profilePortalsBegin = measureView ? timerGetNanoTicks() : 0;
 #endif
+#ifdef __ANDROID__
+    if (mirrorcount && !polymer_prepareMirrorTarget())
+        mirrorcount = 0; // The ordinary surface was already drawn.
+#endif
     i = mirrorcount-1;
     while (i >= 0)
     {
 #if defined(POLYMER_FRAME_PROFILE) && DIAGNOSTICS
         uint64_t const profilePortalViewBegin = measureView ? timerGetNanoTicks() : 0;
 #endif
+        GLint parentFramebuffer = 0;
+        auto *const parentSkyModelview = curskymodelviewmatrix;
+        auto const parentViewAngle = viewangle;
+        auto const parentGlobalAngle = qglobalang;
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &parentFramebuffer);
+#ifdef __ANDROID__
+        glFlush();
+#endif
+#if defined(__ANDROID__) && DIAGNOSTICS
+        bool const reportMirrorPass = AndroidProbeEnabled() && !mirrorProbe.pass;
+        GLint probeX = -1, probeY = -1;
+        GLubyte probeReflection[4] = {}, probeBefore[4] = {}, probeAfter[4] = {};
+        if (reportMirrorPass && mirrorlist[i].plane->vertcount == 4)
+        {
+            // Project a point inside the actual mirror, not an arbitrary viewport point.
+            auto const *verts = mirrorlist[i].plane->buffer;
+            GLfloat world[4] = {}, eye[4] = {}, clip[4] = {};
+            for (int v = 0; v < 4; ++v)
+            {
+                world[0] += verts[v].x * .25f;
+                world[1] += verts[v].y * .25f;
+                world[2] += verts[v].z * .25f;
+            }
+            world[3] = 1.f;
+            GLint viewport[4];
+            GLfloat model[16], projection[16];
+            glGetIntegerv(GL_VIEWPORT, viewport);
+            glGetFloatv(GL_MODELVIEW_MATRIX, model);
+            glGetFloatv(GL_PROJECTION_MATRIX, projection);
+            for (int row = 0; row < 4; ++row)
+                for (int col = 0; col < 4; ++col)
+                    eye[row] += model[col*4+row] * world[col];
+            for (int row = 0; row < 4; ++row)
+                for (int col = 0; col < 4; ++col)
+                    clip[row] += projection[col*4+row] * eye[col];
+            if (clip[3] > 0.f && fabsf(clip[0]) < clip[3] &&
+                fabsf(clip[1]) < clip[3] && fabsf(clip[2]) < clip[3])
+            {
+                int const x = viewport[0] + int((clip[0]/clip[3]+1.f)*.5f*viewport[2]);
+                int const y = viewport[1] + int((clip[1]/clip[3]+1.f)*.5f*viewport[3]);
+                if (x >= 0 && y >= 0 && x < prrts[0].xdim && y < prrts[0].ydim)
+                {
+                    probeX = x;
+                    probeY = y;
+                    glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, probeBefore);
+                }
+            }
+        }
+#endif
         glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, prrts[0].fbo);
+#if defined(__ANDROID__) && DIAGNOSTICS
+        bool sampleMirror = false;
+        GLubyte mirrorBefore[5][4] = {};
+        int mirrorSampleX[5] = {}, mirrorSampleY[5] = {};
+        if (reportMirrorPass)
+        {
+            mirrorProbe.pass = true;
+            mirrorProbe.counting = true;
+            mirrorProbe.sectors = 0;
+            auto const status = androidMirrorTargetStatus;
+            sampleMirror = status == GL_FRAMEBUFFER_COMPLETE_EXT && prrts[0].xdim > 0 && prrts[0].ydim > 0;
+            LOG_F(INFO, "Polymer reflection init=%u wall=%d sector=%d fboStatus=0x%x target=%dx%d view=%dx%d",
+                  mirrorProbe.generation, mirrorlist[i].wallnum, mirrorlist[i].sectnum, unsigned(status),
+                  prrts[0].xdim, prrts[0].ydim, xdim, ydim);
+        }
+#endif
         glPushAttrib(GL_VIEWPORT_BIT);
         glViewport(windowxy1.x, ydim-(windowxy2.y+1),windowxy2.x-windowxy1.x+1, windowxy2.y-windowxy1.y+1);
 
+#ifdef __ANDROID__
+        GLboolean colorWrite[4], depthWrite;
+        glGetBooleanv(GL_COLOR_WRITEMASK, colorWrite);
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &depthWrite);
+        bool const scissor = glIsEnabled(GL_SCISSOR_TEST);
+        if (scissor)
+            glDisable(GL_SCISSOR_TEST);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthMask(GL_TRUE);
+#endif
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+#ifdef __ANDROID__
+        glDepthMask(depthWrite);
+        glColorMask(colorWrite[0], colorWrite[1], colorWrite[2], colorWrite[3]);
+        if (scissor)
+            glEnable(GL_SCISSOR_TEST);
+#endif
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (sampleMirror)
+        {
+            static constexpr int columns[] = {2,1,3,1,3}, rows[] = {2,1,1,3,3};
+            int const width = windowxy2.x - windowxy1.x + 1, height = windowxy2.y - windowxy1.y + 1;
+            for (int sample = 0; sample < 5; ++sample)
+            {
+                mirrorSampleX[sample] = clamp(windowxy1.x + width*columns[sample]/4, 0, prrts[0].xdim-1);
+                mirrorSampleY[sample] = clamp(ydim-windowxy2.y-1 + height*rows[sample]/4, 0, prrts[0].ydim-1);
+                glReadPixels(mirrorSampleX[sample], mirrorSampleY[sample], 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, mirrorBefore[sample]);
+            }
+        }
+#endif
 
         Bmemcpy(localskymodelviewmatrix, curskymodelviewmatrix, sizeof(GLfloat) * 16);
         curskymodelviewmatrix = localskymodelviewmatrix;
@@ -2761,9 +3101,33 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         if (measureView) profilePortalDraw += timerGetNanoTicks() - profilePortalViewBegin;
 #endif
         depth--;
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (reportMirrorPass)
+        {
+            mirrorProbe.counting = false;
+            LOG_F(INFO, "Polymer reflection init=%u submitted sectors=%u", mirrorProbe.generation, mirrorProbe.sectors);
+        }
+        if (sampleMirror)
+        {
+            if (probeX >= 0)
+                glReadPixels(probeX, probeY, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, probeReflection);
+            int changed = 0, nonblack = 0;
+            for (int sample = 0; sample < 5; ++sample)
+            {
+                GLubyte pixel[4] = {};
+                glReadPixels(mirrorSampleX[sample], mirrorSampleY[sample], 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+                changed += Bmemcmp(pixel, mirrorBefore[sample], 3) != 0;
+                nonblack += (pixel[0] | pixel[1] | pixel[2]) != 0;
+            }
+            LOG_F(INFO, "Polymer reflection init=%u FBO samples changed=%d/5 nonblack=%d/5", mirrorProbe.generation, changed, nonblack);
+        }
+#endif
 
         cursectormasks = localsectormasks;
         cursectormaskcount = localsectormaskcount;
+        curskymodelviewmatrix = parentSkyModelview;
+        viewangle = parentViewAngle;
+        set_globalang(parentGlobalAngle);
 
         set_globalpos(gx, gy, gz);
 
@@ -2773,11 +3137,54 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         glPopMatrix();
 
         glPopAttrib();
-        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+#ifdef __ANDROID__
+        glFlush();
+#endif
+        glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, parentFramebuffer);
 
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (reportMirrorPass)
+        {
+            GLint viewport[4], framebuffer, depthFunction;
+            GLboolean colorMask[4], depthMask;
+            GLfloat modelview[16];
+            glGetIntegerv(GL_VIEWPORT, viewport);
+            glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &framebuffer);
+            glGetIntegerv(GL_DEPTH_FUNC, &depthFunction);
+            glGetBooleanv(GL_COLOR_WRITEMASK, colorMask);
+            glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+            glGetFloatv(GL_MODELVIEW_MATRIX, modelview);
+            float matrixDelta = 0.f;
+            for (int element = 0; element < 16; ++element)
+                matrixDelta = max(matrixDelta, fabsf(modelview[element] - curmodelviewmatrix[element]));
+            LOG_F(INFO, "Polymer mirror init=%u compose fbo=%d/%d viewport=%d,%d %dx%d modelDelta=%.6f rgba=%d%d%d%d depthWrite=%d depthTest=%d func=0x%x",
+                  mirrorProbe.generation, framebuffer, parentFramebuffer, viewport[0], viewport[1], viewport[2], viewport[3],
+                  matrixDelta, colorMask[0], colorMask[1], colorMask[2], colorMask[3], depthMask,
+                  int(glIsEnabled(GL_DEPTH_TEST)), unsigned(depthFunction));
+        }
+#endif
         mirrorlist[i].plane->material.mirrormap = prrts[0].color;
+#if defined(__ANDROID__) && DIAGNOSTICS
+        if (sampleMirror && probeX >= 0)
+            mirrorBaseProbe = { mirrorlist[i].plane, probeX, probeY };
+#endif
         polymer_drawplane(mirrorlist[i].plane);
         mirrorlist[i].plane->material.mirrormap = 0;
+#if defined(__ANDROID__) && DIAGNOSTICS
+        mirrorBaseProbe = {};
+        if (sampleMirror && probeX >= 0)
+        {
+            glReadPixels(probeX, probeY, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, probeAfter);
+            LOG_F(INFO, "Polymer mirror init=%u wall=%d pixel=%d,%d reflection=%u,%u,%u before=%u,%u,%u after=%u,%u,%u",
+                  mirrorProbe.generation, mirrorlist[i].wallnum, probeX, probeY,
+                  unsigned(probeReflection[0]), unsigned(probeReflection[1]), unsigned(probeReflection[2]),
+                  unsigned(probeBefore[0]), unsigned(probeBefore[1]), unsigned(probeBefore[2]),
+                  unsigned(probeAfter[0]), unsigned(probeAfter[1]), unsigned(probeAfter[2]));
+        }
+        else if (reportMirrorPass)
+            LOG_F(INFO, "Polymer mirror init=%u wall=%d no interior pixel sampled",
+                  mirrorProbe.generation, mirrorlist[i].wallnum);
+#endif
 
         i--;
     }
@@ -2814,6 +3221,33 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         if (mirrors[depth - 1].plane)
             display_mirror = 1;
         polymer_animatesprites();
+#ifdef __ANDROID__
+        // A null plane denotes a light depth pass, never a mirror or camera.
+        // Game animation may have removed the first-person body. Restore only
+        // its temporary render copy, retaining the original owner for models.
+        if (!mirrors[depth-1].plane && androidShadowSprite >= 0)
+        {
+            int const self = androidShadowSprite;
+            int slot = -1;
+            for (int n=0; n<spritesortcnt; ++n)
+                if (tsprite[n].owner == self) { slot=n; break; }
+            if (!pr_playerShadow)
+            {
+                if (slot >= 0) tsprite[slot].clipdist |= TSPR_FLAGS_NO_SHADOW;
+            }
+            else if (slot >= 0 || spritesortcnt < MAXSPRITESONSCREEN)
+            {
+                bool const missing = slot < 0;
+                if (missing) slot = spritesortcnt++;
+                auto &body = tsprite[slot];
+                if (missing || body.owner != self || !body.xrepeat || !body.yrepeat)
+                    renderMakeTSpriteFromSprite(&body, self);
+                body.cstat &= ~32768;
+                body.clipdist &= ~TSPR_FLAGS_NO_SHADOW;
+                body.clipdist |= TSPR_FLAGS_INVISIBLE_WITH_SHADOW;
+            }
+        }
+#endif
         if (mirrors[depth - 1].plane)
             display_mirror = 0;
 
@@ -2821,6 +3255,15 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         renderDrawMasks();
         buildgl_setEnabled(GL_CULL_FACE);
     }
+#ifdef __ANDROID__
+    if (mirrorProjectionLoaded)
+    {
+        glMatrixMode(GL_PROJECTION);
+        glPopMatrix();
+        glMatrixMode(GL_MODELVIEW);
+    }
+#endif
+    curmodelviewmatrix = parentModelview;
 }
 
 static void         polymer_emptybuckets(void)
@@ -3093,6 +3536,25 @@ static void         polymer_drawplane(_prplane* plane)
             glDrawArrays(GL_QUADS, 0, 4);
 #endif
 
+#if defined(__ANDROID__) && DIAGNOSTICS
+        // Compare the base draw with the same pixel after subsequent light passes.
+        if (mirrorBaseProbe.plane == plane && curlight == 0)
+        {
+            GLint const x = mirrorBaseProbe.x, y = mirrorBaseProbe.y;
+            GLint box[4] = {}, equation = 0, func = 0;
+            GLubyte pixel[4] = {};
+            glGetIntegerv(GL_SCISSOR_BOX, box);
+            glGetIntegerv(GL_BLEND_EQUATION, &equation);
+            glGetIntegerv(GL_DEPTH_FUNC, &func);
+            glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+            LOG_F(INFO, "Polymer mirror init=%u base=%u,%u,%u uv=%.5f,%.5f bits=0x%x lights=%d depth=%d/0x%x alpha=%d blend=%d/0x%x cull=%d scissor=%d inside=%d",
+                  mirrorProbe.generation, unsigned(pixel[0]), unsigned(pixel[1]), unsigned(pixel[2]),
+                  (x+.5f)/prrts[0].xdim, (y+.5f)/prrts[0].ydim, unsigned(materialbits), int(plane->lightcount),
+                  int(glIsEnabled(GL_DEPTH_TEST)), unsigned(func), int(glIsEnabled(GL_ALPHA_TEST)),
+                  int(glIsEnabled(GL_BLEND)), unsigned(equation), int(glIsEnabled(GL_CULL_FACE)),
+                  int(glIsEnabled(GL_SCISSOR_TEST)), int(x >= box[0] && x < box[0]+box[2] && y >= box[1] && y < box[1]+box[3]));
+        }
+#endif
         polymer_unbindmaterial(materialbits);
 
         if (plane->lightcount && (!depth || mirrors[depth-1].plane))
@@ -3724,6 +4186,18 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
     auto sec        = (usectorptr_t)&sector[sectnum];
     auto s          = prsectors[sectnum];
     int  queuedmask = FALSE;
+#ifdef __ANDROID__
+    bool const linkedFloor=depth==0 && linkedRoomReady && (linkedRoomSurfaces[sectnum]&1);
+    bool const linkedCeil=depth==0 && linkedRoomReady && (linkedRoomSurfaces[sectnum]&2);
+    auto drawLinked=[&](_prplane &plane,bool linked){
+        if(!linked){polymer_drawplane(&plane);return;}
+        auto old=plane.material.mirrormap;
+        int const bucket=prcanbucket;prcanbucket=0;
+        plane.material.mirrormap=linkedRoomTarget.color;
+        polymer_drawplane(&plane);
+        plane.material.mirrormap=old;prcanbucket=bucket;
+    };
+#endif
 
     // If you're thinking of 'optimizing' the following logic, you'd better
     // provide compelling evidence that the generated code is more efficient
@@ -3732,6 +4206,10 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
     int32_t draw = TRUE;
 
     // Draw masks regardless; avoid all non-masks TROR links
+#ifdef __ANDROID__
+    if (linkedFloor) draw = !domasks;
+    else
+#endif
     if (sec->floorstat & 384) {
         draw = domasks;
     }
@@ -3776,9 +4254,17 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
             else {
                 calc_and_apply_fog(fogshade(sec->floorshade, sec->floorpal), sec->visibility,
                     get_floor_fogpal(sec));
+#ifdef __ANDROID__
+                drawLinked(s->floor,linkedFloor);
+#else
                 polymer_drawplane(&s->floor);
+#endif
             }
-        } else if (!domasks && cursectormaskcount && sec->floorstat & 384) {
+        } else if (!domasks && cursectormaskcount && sec->floorstat & 384
+#ifdef __ANDROID__
+                   && !linkedFloor
+#endif
+                   ) {
             // If we just skipped a mask, queue it for later
             cursectormasks[(*cursectormaskcount)++] = sectnum;
             // Don't queue it twice if the ceiling is also a mask, though.
@@ -3788,6 +4274,10 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
 
     draw = TRUE;
     // Draw masks regardless; avoid all non-masks TROR links
+#ifdef __ANDROID__
+    if (linkedCeil) draw = !domasks;
+    else
+#endif
     if (sec->ceilingstat & 384) {
         draw = domasks;
     }
@@ -3820,10 +4310,18 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
             else {
                 calc_and_apply_fog(fogshade(sec->ceilingshade, sec->ceilingpal), sec->visibility,
                                    get_ceiling_fogpal(sec));
+#ifdef __ANDROID__
+                drawLinked(s->ceil,linkedCeil);
+#else
                 polymer_drawplane(&s->ceil);
+#endif
             }
         } else if (!domasks && !queuedmask && cursectormaskcount &&
-                   (sec->ceilingstat & 384)) {
+                   (sec->ceilingstat & 384)
+#ifdef __ANDROID__
+                   && !linkedCeil
+#endif
+                   ) {
             // If we just skipped a mask, queue it for later
             cursectormasks[(*cursectormaskcount)++] = sectnum;
         }
@@ -6172,7 +6670,16 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
         && !(programbits&(1<<PR_BIT_NORMAL_MAP)) && !(programbits&(1<<PR_BIT_ANIM_INTERPOLATION)))
         programbits|=(1<<PR_BIT_FAST_LIGHT_MATH);
 #endif
-    auto &prprogram = *polymer_getprogram(programbits);
+    auto *program = polymer_getprogram(programbits);
+#ifdef __ANDROID__
+    if (!program && (programbits & (1 << PR_BIT_MIRROR_MAP)))
+    {
+        auto fallback = *material;
+        fallback.mirrormap = 0;
+        return polymer_bindmaterial(&fallback, lights, matlightcount);
+    }
+#endif
+    auto &prprogram = *program;
 
 #ifdef __ANDROID__
     if (gl.currentShaderProgramID != prprogram.handle)
@@ -6453,8 +6960,40 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
 
         PR_SET_SAMPLER(prprogram.uniform_mirrorMap, texunit);
 #ifdef __ANDROID__
-        GLfloat const mirrorScale[2]={1.f/prrts[0].xdim,1.f/prrts[0].ydim};
+        bool const linked=linkedRoomReady && material->mirrormap==linkedRoomTarget.color;
+#if DIAGNOSTICS
+        if(linked && AndroidProbeEnabled()){
+            static GLuint reportedTarget=0;
+            if(reportedTarget!=linkedRoomTarget.color){reportedTarget=linkedRoomTarget.color;
+                LOG_F(INFO,"Polymer linked-room composed color=%u alpha=%u",unsigned(linkedRoomTarget.color),unsigned(material->diffusemodulation[3]));}
+        }
+#endif
+        auto const &target=linked?linkedRoomTarget:prrts[0];
+        glUniform1i(prprogram.uniform_linkedView,linked);
+        GLfloat const mirrorScale[2]={1.f/target.xdim,1.f/target.ydim};
         PR_SET_VEC2(prprogram.uniform_mirrorScale, androidMirrorScale, 256, mirrorScale);
+#if DIAGNOSTICS
+        if (!linked && !mirrorProbe.sampler && AndroidProbeEnabled())
+        {
+            mirrorProbe.sampler = true;
+            GLint actualProgram, active, boundTexture, sampler = -1;
+            GLfloat actualScale[2] = {};
+            glGetIntegerv(GL_CURRENT_PROGRAM, &actualProgram);
+            glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+            GLenum const textureUnit = GL_TEXTURE0 + texunit;
+            if (unsigned(active) != textureUnit) glActiveTexture(textureUnit);
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &boundTexture);
+            if (unsigned(active) != textureUnit) glActiveTexture(active);
+            if (prprogram.uniform_mirrorMap >= 0)
+                glGetUniformiv(prprogram.handle, prprogram.uniform_mirrorMap, &sampler);
+            if (prprogram.uniform_mirrorScale >= 0)
+                glGetUniformfv(prprogram.handle, prprogram.uniform_mirrorScale, actualScale);
+            LOG_F(INFO, "Polymer mirror init=%u shader=%d/%u active=%d/%d texture=%d/%u unit=%d/%d scale=%.7f,%.7f samplerInit=%d",
+                  mirrorProbe.generation, actualProgram, unsigned(prprogram.handle), active-GL_TEXTURE0,
+                  int(gl.currentActiveTexture)-GL_TEXTURE0, boundTexture, unsigned(material->mirrormap),
+                  sampler, texunit, actualScale[0], actualScale[1], int(initializeSamplers));
+        }
+#endif
 #endif
 
         texunit++;
@@ -6659,7 +7198,7 @@ static _prprograminfo *polymer_compileprogram(int32_t programbits)
     GLuint          vert, frag, program;
     const GLchar*      source[PR_BIT_COUNT * 2];
     GLchar       infobuffer[PR_INFO_LOG_BUFFER_SIZE];
-    GLint           linkstatus;
+    GLint           linkstatus = GL_FALSE;
     GLint           vertstatus = GL_FALSE, fragstatus = GL_FALSE;
 
     // --------- VERTEX
@@ -6718,25 +7257,34 @@ static _prprograminfo *polymer_compileprogram(int32_t programbits)
 
     glGetProgramiv(program, GL_LINK_STATUS, &linkstatus);
 
-    auto &prprogram = *(_prprograminfo *)Xcalloc(1, sizeof(_prprograminfo));
-
-    prprogram.handle = program;
-
 #ifdef __ANDROID__
     if (!vertstatus || !fragstatus || !linkstatus)
     {
+        infobuffer[0] = '\0';
         glGetShaderInfoLog(vert, PR_INFO_LOG_BUFFER_SIZE, NULL, infobuffer);
         LOG_F(ERROR, "Polymer vertex shader failed (bits %o, status %d): %s", (unsigned)programbits, vertstatus, infobuffer);
         glGetShaderInfoLog(frag, PR_INFO_LOG_BUFFER_SIZE, NULL, infobuffer);
         LOG_F(ERROR, "Polymer fragment shader failed (bits %o, status %d): %s", (unsigned)programbits, fragstatus, infobuffer);
         glGetProgramInfoLog(program, PR_INFO_LOG_BUFFER_SIZE, NULL, infobuffer);
         LOG_F(ERROR, "Polymer program link failed (bits %o, status %d): %s", (unsigned)programbits, linkstatus, infobuffer);
+        if (programbits & (1 << PR_BIT_MIRROR_MAP))
+        {
+            glDeleteShader(vert);
+            glDeleteShader(frag);
+            glDeleteProgram(program);
+            // Negative result only. The program table is reset on reinit.
+            inthash_add(&prprogramtable, programbits, 0, 0);
+            return nullptr;
+        }
     }
 #if DIAGNOSTICS
     else if (AndroidProbeEnabled() && pr_verbosity >= 1)
         LOG_F(INFO, "Polymer shader program linked (bits %o).", (unsigned)programbits);
 #endif
 #endif
+
+    auto &prprogram = *(_prprograminfo *)Xcalloc(1, sizeof(_prprograminfo));
+    prprogram.handle = program;
 
 #ifdef DEBUGGINGAIDS
     if (pr_verbosity >= 1)
@@ -6764,6 +7312,9 @@ static _prprograminfo *polymer_compileprogram(int32_t programbits)
             VLOG_F(LOG_PR, "Fragment source dump:\n%s", infobuffer);
         }
     }
+
+    glDeleteShader(vert);
+    glDeleteShader(frag);
 
     // --------- ATTRIBUTE/UNIFORM LOCATIONS
 
@@ -6819,6 +7370,7 @@ static _prprograminfo *polymer_compileprogram(int32_t programbits)
         prprogram.uniform_mirrorMap = glGetUniformLocation(program, "mirrorMap");
 #ifdef __ANDROID__
         prprogram.uniform_mirrorScale = glGetUniformLocation(program, "mirrorScale");
+        prprogram.uniform_linkedView = glGetUniformLocation(program,"linkedView");
 #endif
     }
 #ifdef PR_LINEAR_FOG
@@ -7256,6 +7808,10 @@ static int polymer_culllight(int16_t lighti)
 
 static void         polymer_prepareshadows(void)
 {
+#ifdef __ANDROID__
+    GLint parentFramebuffer = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &parentFramebuffer);
+#endif
     // for wallvisible()
     int32_t gx = globalposx;
     int32_t gy = globalposy;
@@ -7327,7 +7883,13 @@ static void         polymer_prepareshadows(void)
             glPopMatrix();
 
             glPopAttrib();
-            glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, 0);
+            glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,
+#ifdef __ANDROID__
+                                 parentFramebuffer
+#else
+                                 0
+#endif
+            );
 
             j++;
         }
@@ -7342,6 +7904,128 @@ static void         polymer_prepareshadows(void)
 }
 
 // RENDER TARGETS
+#ifdef __ANDROID__
+static bool polymer_prepareViewTarget(_prrt &target,GLenum &status,const char *label)
+{
+    if (xdim <= 0 || ydim <= 0)
+        return false;
+
+    if (target.xdim == xdim && target.ydim == ydim)
+        return status == GL_FRAMEBUFFER_COMPLETE_EXT;
+
+    target.xdim = xdim;
+    target.ydim = ydim;
+    status = 0;
+    GLint previousFbo, previousTexture;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &previousFbo);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    // Use and restore the actual binding on the current unit. The BuildGL
+    // cache and the shadow targets remain untouched.
+    auto const resize = [](GLuint &texture, GLenum format, GLenum type)
+    {
+        if (!texture)
+            glGenTextures(1, &texture);
+        if (!texture)
+            return false;
+
+        glBindTexture(GL_TEXTURE_2D, texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, format, xdim, ydim, 0, format, type, nullptr);
+        // A failed reallocation can leave the old image attached and complete.
+        bool const allocated = glGetError() == GL_NO_ERROR;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        return allocated;
+    };
+    bool const colorReady = resize(target.color, GL_RGB, GL_UNSIGNED_BYTE);
+    bool const depthReady = resize(target.z, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT);
+    glBindTexture(GL_TEXTURE_2D, previousTexture);
+    if (colorReady && depthReady)
+    {
+        if (!target.fbo)
+            glGenFramebuffersEXT(1, &target.fbo);
+        if (target.fbo)
+        {
+            glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, target.fbo);
+            glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, target.color, 0);
+            glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_TEXTURE_2D, target.z, 0);
+            status = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
+            glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, previousFbo);
+        }
+    }
+    if (status != GL_FRAMEBUFFER_COMPLETE_EXT)
+        LOG_F(WARNING, "Polymer %s target resize failed (%dx%d, status 0x%x).",
+              label, xdim, ydim, unsigned(status));
+    return status == GL_FRAMEBUFFER_COMPLETE_EXT;
+}
+static bool polymer_prepareMirrorTarget(){return prrts && polymer_prepareViewTarget(prrts[0],androidMirrorTargetStatus,"mirror");}
+// A linked room is sampled only for colour. Depth is a private renderbuffer,
+// not a sampled shadow texture. Allocate from a known GL error boundary and
+// verify completeness even if unrelated prior rendering left a GL error.
+static bool polymer_prepareLinkedTarget()
+{
+    auto &t=linkedRoomTarget;
+    if(xdim<=0 || ydim<=0)return false;
+    if(t.xdim==xdim && t.ydim==ydim && linkedRoomStatus==GL_FRAMEBUFFER_COMPLETE_EXT)return true;
+    uint32_t const now=timerGetTicks();
+    if(t.xdim==xdim && t.ydim==ydim && linkedRoomLastAlloc && now-linkedRoomLastAlloc<1000)return false;
+    linkedRoomLastAlloc=now;
+    t.xdim=xdim;t.ydim=ydim;linkedRoomStatus=0;
+    auto drainErrors=[](){GLenum first=GL_NO_ERROR;for(int i=0;i<16;++i){auto e=glGetError();if(e==GL_NO_ERROR)break;if(first==GL_NO_ERROR)first=e;}return first;};
+    GLenum const oldError=drainErrors();
+    GLint oldFbo=0,oldTex=0,oldRb=0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT,&oldFbo);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D,&oldTex);
+    bool const rbAvailable=glGenRenderbuffersEXT && glBindRenderbufferEXT && glRenderbufferStorageEXT && glFramebufferRenderbufferEXT;
+    if(rbAvailable)glGetIntegerv(GL_RENDERBUFFER_BINDING_EXT,&oldRb);
+    drainErrors();
+    if(!t.color)glGenTextures(1,&t.color);
+    glBindTexture(GL_TEXTURE_2D,t.color);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,xdim,ydim,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    GLenum const colorError=drainErrors();
+    GLenum depthError=GL_NO_ERROR,attachError=GL_NO_ERROR;
+    if(t.color && colorError==GL_NO_ERROR && rbAvailable){
+        if(!linkedRoomDepthRB)glGenRenderbuffersEXT(1,&linkedRoomDepthRB);
+        glBindRenderbufferEXT(GL_RENDERBUFFER_EXT,linkedRoomDepthRB);
+        glRenderbufferStorageEXT(GL_RENDERBUFFER_EXT,GL_DEPTH_COMPONENT16,xdim,ydim);
+        depthError=drainErrors();
+        if(linkedRoomDepthRB && depthError==GL_NO_ERROR){
+            if(!t.fbo)glGenFramebuffersEXT(1,&t.fbo);
+            if(t.fbo){
+                glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,t.fbo);
+                glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT,GL_COLOR_ATTACHMENT0_EXT,GL_TEXTURE_2D,t.color,0);
+                glFramebufferRenderbufferEXT(GL_FRAMEBUFFER_EXT,GL_DEPTH_ATTACHMENT_EXT,GL_RENDERBUFFER_EXT,linkedRoomDepthRB);
+                linkedRoomStatus=glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
+                attachError=drainErrors();
+                if(attachError!=GL_NO_ERROR)linkedRoomStatus=0;
+            }
+        }
+    }
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,oldFbo);
+    if(rbAvailable)glBindRenderbufferEXT(GL_RENDERBUFFER_EXT,oldRb);
+    glBindTexture(GL_TEXTURE_2D,oldTex);
+    drainErrors();
+    LOG_F(INFO,"Polymer linked-room allocation %dx%d: priorGL=0x%x rgba=0x%x depthRB=0x%x attachment=0x%x FBO=0x%x",
+          xdim,ydim,unsigned(oldError),unsigned(colorError),unsigned(depthError),unsigned(attachError),unsigned(linkedRoomStatus));
+    if(linkedRoomStatus!=GL_FRAMEBUFFER_COMPLETE_EXT){
+        // GL4ES devices with no renderbuffer extension can use the proven
+        // colour/depth texture target used by the wall mirror renderer.
+        t.xdim=t.ydim=0;
+        drainErrors();
+        polymer_prepareViewTarget(t,linkedRoomStatus,"linked-room texture fallback");
+    }
+    if(linkedRoomStatus==GL_FRAMEBUFFER_COMPLETE_EXT)
+        LOG_F(INFO,"Polymer linked-room target ready %dx%d fbo=%u color=%u",xdim,ydim,unsigned(t.fbo),unsigned(t.color));
+    return linkedRoomStatus==GL_FRAMEBUFFER_COMPLETE_EXT;
+}
+
+#endif
+
 static void         polymer_initrendertargets(int32_t count)
 {
     int32_t         i;
@@ -7350,6 +8034,9 @@ static void         polymer_initrendertargets(int32_t count)
 
     if (count == 0)  // uninit
     {
+#ifdef __ANDROID__
+        androidMirrorTargetStatus = 0;
+#endif
         if (prrts)
         {
             for (i=0; i<ocount; i++)
@@ -7377,7 +8064,13 @@ static void         polymer_initrendertargets(int32_t count)
 
     prrts = (_prrt *)Xcalloc(count, sizeof(_prrt));
 
+#ifdef __ANDROID__
+    prrts[0].target = GL_TEXTURE_2D;
+    polymer_prepareMirrorTarget();
+    i = 1;
+#else
     i = 0;
+#endif
     while (i < count)
     {
         if (!i) {

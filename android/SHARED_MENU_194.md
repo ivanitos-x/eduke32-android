@@ -1,0 +1,15 @@
+# Shadow Warrior menu and MIDI: 0.16.3 Debug 194
+
+APK android/build/debug-194/EDuke32-Android-0.16.3-debug-194.apk, versionCode 194, package com.codex.eduke32.debug.
+SHA-256 3e8d8acc1379396b635ff6953d5bb226c7b700cdbddafeccb986784088157be9, 48,103,950 bytes.
+193 retained unchanged. Ivan reported the 193 SW gameplay controls worked very well, but menu selection/navigation did not.
+
+SW now uses the libeduke_menu shared Options item list (Game Setup, Display, Sound, Touch), shared row navigation, shared pointer hit testing and swipe movement. Game-specific rows, save dialogs, sprites and actions retain SW's original assets and callbacks. The original SW pointer hit loop had uninitialized height passed into MNU_MeasureString (both font measurements read the incoming height). Hit boxes now start from initialized dimensions, select the nearest active row, ignore disabled rows, and handle vertical swipes rather than activating the prior cursor item. No claim that the complete visual/menu implementation is migrated.
+
+SW -music accepts MIDI as well as FLAC/OGG. Explicit MIDI is validated by catalog and native header, mapped from the selected root, then played by existing native MUSIC_PlaySong rather than Android MediaPlayer. CD track matching remains unchanged. SoundFont selection for SW is not implemented.
+
+SharedMenuTouchTest.cpp passed (overlap, active rows, press/release, swipe, wrap, menu order). ShadowLaunchTest.java passed (MIDI, FLAC/OGG and demo/map arguments). ARM64 linking and APK verification passed: SW imports AndroidMenuItems, AndroidMenuMove, AndroidMenuPickRow, AndroidMenuSwipeRows from libeduke_menu.so. Phone runtime unverified.
+
+Original SW disc inspection: 693 GRP entries, ISO directory and installer CAB name table contained no DMO. Existing attract logic discovers compatible loose/GRP DMO. Need a native single-player recording or compatible demo for background playback. User's disc data under D: ShadowWarrior-data, five original MIDI in music and three example maps at root, other non-executable data under CD-extras.
+
+Pending separate renderer task: SW DrawOverlapRoom in source/sw/src/rooms.cpp draws the linked FAF view and masks before FAF_DrawRooms in draw.cpp; engine.cpp:9562 calls polymer_glinit for each renderDrawRoomsQ16, which clears color/depth/stencil, and polymer_displayrooms draws sky regardless. The later primary pass therefore can erase/overwrite the pre-rendered underwater view (source evidence not an on-device proof). Shared water support needs a coherent portal composition pass with correct depth, clipping and alpha, not a global transparent floor bit or blindly skipping clears. User wants this later as a common optional feature for all games with per-game sector/portal adapters. Preserve normal opaque floors, classic and Polymost behavior. Do not claim this fixed in 194.

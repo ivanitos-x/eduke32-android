@@ -41,6 +41,7 @@ static MenuEntry_t *Menu_ResolveAndroidItem(AndroidMenuItem item)
 {
     switch (item)
     {
+        case AndroidMenuItem::ConfirmYes: case AndroidMenuItem::ConfirmNo: return nullptr; // native Duke confirmation dialog
         case AndroidMenuItem::NewGame: return &ME_MAIN_NEWGAME;
         case AndroidMenuItem::Load: return &ME_MAIN_LOADGAME;
         case AndroidMenuItem::Options: return &ME_MAIN_OPTIONS;

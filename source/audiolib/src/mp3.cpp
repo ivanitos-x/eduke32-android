@@ -3,7 +3,9 @@
 
 #define MINIMP3_ONLY_MP3
 #define MINIMP3_NO_STDIO
+#ifndef EDUKE_CORE_CLIENT
 #define MINIMP3_IMPLEMENTATION
+#endif
 #include "minimp3/minimp3_ex.h"
 
 struct Mp3Voice

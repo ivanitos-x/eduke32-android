@@ -116,7 +116,8 @@ void loadTouchSensitivity()
 
 static int LaunchBlood(int argc, char **argv)
 {
-    if ((argc != 3 && (argc != 5 || (strcmp(argv[3], "-map") != 0 && strcmp(argv[3], "-playback") != 0))) || !argv[1] || !*argv[1] || !argv[2] || chdir(argv[2]) != 0)
+    if ((argc != 3 && (argc != 5 || (strcmp(argv[3], "-map") != 0 && strcmp(argv[3], "-playback") != 0 &&
+            (strcmp(argv[3], "-ini") != 0 || (strcmp(argv[4],"CRYPTIC.INI") && strcmp(argv[4],"BLOOD.INI")))))) || !argv[1] || !*argv[1] || !argv[2] || chdir(argv[2]) != 0)
     {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "NBlood could not open its game data directory");
         return 1;

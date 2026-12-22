@@ -10,6 +10,20 @@ if (diagnosticsOverride == "true" && gradle.startParameter.taskNames.any { it.to
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 def appVersion = new Properties()
 def nbloodSource = providers.gradleProperty("nbloodSourceDir").orNull
+def debugDukeBaseline = providers.gradleProperty("debugDukeBaseline").orNull
+if (debugDukeBaseline != null && ["arm64-v8a/libmain.so", "java/DemoFramePixels.java", "java/DemoVideoExport.java"].any {
+    !rootProject.file("${debugDukeBaseline}/${it}").isFile()
+}) throw new GradleException("Debug Duke baseline needs its native library and matching Java encoder sources")
+gradle.taskGraph.whenReady { graph ->
+    if (debugDukeBaseline != null && graph.allTasks.any { it.project == project && it.name.contains("Release") })
+        throw new GradleException("The Duke Debug baseline is only for private Debug validation")
+    if (nbloodSource == null && graph.allTasks.any {
+        it.project == project && (it.name in ["packageDebug", "packageRelease", "packageDebugBundle", "packageReleaseBundle"]
+                || it.name in ["bundleDebug", "bundleRelease"])
+    }) {
+        throw new GradleException("A complete build requires -PnbloodSourceDir pointing to the pinned NBlood checkout (see android/NBLOOD.md)")
+    }
+}
 rootProject.file("version.properties").withInputStream { appVersion.load(it) }
 
 def signingFile = rootProject.file("signing.properties")
@@ -51,7 +65,7 @@ android {
         }
         if (signingFile.isFile()) {
             sharedKey {
-                storeFile rootProject.file(localSigning.getProperty("storeFile"))
+                storeFile signingFile.parentFile.toPath().resolve(localSigning.getProperty("storeFile")).toFile()
                 storePassword localSigning.getProperty("storePassword")
                 keyAlias localSigning.getProperty("keyAlias")
                 keyPassword localSigning.getProperty("keyPassword")
@@ -67,8 +81,11 @@ android {
             versionNameSuffix "-debug"
             debuggable true
             buildConfigField "boolean", "DIAGNOSTICS", debugDiagnostics
-            resValue "string", "eduke_name", "EDuke32 Debug"
-            externalNativeBuild { cmake { arguments "-DDIAGNOSTICS=" + (debugDiagnostics == "true" ? "ON" : "OFF") } }
+            resValue "string", "eduke_name", "EDuke32 ${appVersion.getProperty('VERSION_NAME')} Debug"
+            externalNativeBuild { cmake {
+                arguments "-DDIAGNOSTICS=" + (debugDiagnostics == "true" ? "ON" : "OFF")
+                if (debugDukeBaseline != null) arguments "-DANDROID_USE_DEBUG_DUKE_BASELINE=ON"
+            } }
             signingConfig signingConfigs.debug
         }
         release {
@@ -76,9 +93,6 @@ android {
             debuggable false
             buildConfigField "boolean", "DIAGNOSTICS", releaseDiagnostics
             externalNativeBuild { cmake { arguments "-DDIAGNOSTICS=OFF" } }
-            if (providers.gradleProperty("nbloodTestPackage").orNull == "true") {
-                applicationIdSuffix ".nbloodtest"
-            }
             if (signingFile.isFile()) signingConfig signingConfigs.sharedKey
         }
     }
@@ -86,8 +100,16 @@ android {
         main {
             java.srcDirs += ["../SDL/android-project/app/src/main/java"]
             res.srcDirs += ["../SDL/android-project/app/src/main/res"]
+            if (debugDukeBaseline != null)
+                java.exclude "com/codex/eduke32/DemoFramePixels.java", "com/codex/eduke32/DemoVideoExport.java"
         }
-        debug { java.srcDirs += [debugDiagnostics == 'true' ? 'src/diagnostics/java' : 'src/noDiagnostics/java'] }
+        debug {
+            java.srcDirs += [debugDiagnostics == 'true' ? 'src/diagnostics/java' : 'src/noDiagnostics/java']
+            if (debugDukeBaseline != null) {
+                jniLibs.srcDir rootProject.file(debugDukeBaseline)
+                java.srcDir rootProject.file("${debugDukeBaseline}/java")
+            }
+        }
         release { java.srcDirs += ['src/noDiagnostics/java'] }
     }
     externalNativeBuild {
@@ -99,8 +121,7 @@ android {
 
 
 // Keep in sync with GameActivity.getLibraries() and the native C++ runtime.
-def requiredEngineLibraries = ["SDL2", "eduke_menu", "main", "redneck", "exhumed", "c++_shared"]
-if (nbloodSource != null) requiredEngineLibraries += "nblood"
+def requiredEngineLibraries = ["SDL2", "eduke_menu", "eduke_core", "main", "redneck", "exhumed", "nblood", "voidsw", "c++_shared"]
 ["Debug", "Release"].each { variant ->
     def diagnostics = variant == "Debug" ? debugDiagnostics : releaseDiagnostics
     def outputDir = layout.buildDirectory.dir("outputs/apk/${variant.toLowerCase(java.util.Locale.ROOT)}")

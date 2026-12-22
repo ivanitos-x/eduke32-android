@@ -452,6 +452,11 @@ struct grpfile const * g_selectedGrp;
 
 void SW_ScanGroups()
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    // The launcher has already validated the user-selected SW.GRP.
+    // Do not replace it with a different group discovered on a search path.
+    g_selectedGrp = NULL;
+#else
     ScanGroups();
 
     g_selectedGrp = NULL;
@@ -469,6 +474,7 @@ void SW_ScanGroups()
 
     if (g_selectedGrp == NULL)
         g_selectedGrp = foundgrps;
+#endif
 }
 
 static int32_t SW_TryLoadingGrp(char const * const grpfile, internalgrpfile const * type = nullptr)
@@ -518,6 +524,20 @@ void SW_LoadGroups()
     }
     else
     {
+#ifdef EDUKE_ANDROID_VOIDSW
+        int const previousSearchMode = pathsearchmode;
+        pathsearchmode = 1; // The launcher supplied the validated absolute SW.GRP path.
+#endif
         SW_TryLoadingGrp(G_GrpFile());
+#ifdef EDUKE_ANDROID_VOIDSW
+        // The Android adapter validated and selected exactly one expansion.
+        // Mount it after the base so its ART, MAP and VOC override base files.
+        extern const char *SW_AndroidAddonGroup();
+        if(auto const *addon=SW_AndroidAddonGroup())
+        {
+            if(SW_TryLoadingGrp(addon)<0){LOG_F(ERROR,"Selected SW add-on could not be mounted");exit(1);}
+        }
+        pathsearchmode = previousSearchMode;
+#endif
     }
 }

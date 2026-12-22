@@ -40,6 +40,42 @@ extern short NormalVisibility;  // player.c
 #define VIS_VisDir(sp) (SP_TAG3(sp))
 #define VIS_VisGoal(sp) (SP_TAG4(sp))
 
+#ifdef EDUKE_ANDROID_VOIDSW
+// Use the same transient flash positions and intensity envelope as VisViewChange.
+// These lights belong to one world draw, never to the savegame or simulation.
+int SW_AddFlashLights(int16_t *ids, int capacity)
+{
+    if (!pr_lighting || NormalVisibility <= 0) return 0;
+
+    int count = 0;
+    short i, nexti;
+    TRAVERSE_SPRITE_STAT(headspritestat[STAT_VIS_ON], i, nexti)
+    {
+        auto *flash = &sprite[i];
+        int const intensity = clamp(int(NormalVisibility) - int(VIS_VisCur(flash)), 0, int(NormalVisibility));
+        if (!intensity || flash->owner >= MAXSPRITES) continue;
+        auto const *source = flash->owner < 0 ? flash : &sprite[flash->owner];
+        if (unsigned(source->sectnum) >= unsigned(numsectors)) continue;
+
+        _prlight light{};
+        light.x = source->x;
+        light.y = source->y;
+        light.z = source->z;
+        light.sector = source->sectnum;
+        light.owner = i;
+        light.range = 1024;
+        light.color[0] = 255 * intensity / NormalVisibility;
+        light.color[1] = 192 * intensity / NormalVisibility;
+        light.color[2] = 112 * intensity / NormalVisibility;
+        int16_t const id = polymer_addlight(&light);
+        if (id < 0) break;
+        ids[count++] = id;
+        if (count == capacity) break;
+    }
+    return count;
+}
+#endif
+
 void ProcessVisOn(void)
 {
     short i, nexti;

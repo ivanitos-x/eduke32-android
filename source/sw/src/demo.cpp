@@ -229,7 +229,13 @@ DemoReadHeader(void)
     if (DemoFileIn == DF_ERR)
         TerminateWithMsg(0, "File %s is not a valid demo file.", DemoFileName);
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (DREAD(&dh, sizeof(dh), 1, DemoFileIn) != sizeof(dh) || dh.numplayers != 1
+        || !memchr(dh.map_name, 0, sizeof(dh.map_name)) || !memchr(dh.LevelSong, 0, sizeof(dh.LevelSong)))
+        TerminateWithMsg(0, "Invalid single-player demo: %s", DemoFileName);
+#else
     DREAD(&dh, sizeof(dh), 1, DemoFileIn);
+#endif
 
     strcpy(DemoLevelName, dh.map_name);
     strcpy(LevelSong, dh.LevelSong);
@@ -453,6 +459,9 @@ DemoPlayBack(void)
         {
             handleevents();
             OSD_DispatchQueued();
+#ifdef EDUKE_ANDROID_VOIDSW
+            SW_ApplyAndroidRenderer();
+#endif
 
             TRAVERSE_CONNECT(pnum)
             {

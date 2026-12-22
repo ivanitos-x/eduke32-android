@@ -2170,6 +2170,15 @@ void PreDrawStackedWater(void)
 }
 
 
+#ifdef EDUKE_ANDROID_VOIDSW
+// Polymer invokes this only for nested passes. The main view uses the normal SW path.
+static void SW_PolymerSprites(int32_t x, int32_t y, int32_t z, int32_t, int32_t)
+{
+    analyzesprites(x, y, z, display_mirror != 0);
+    post_analyzesprites();
+}
+#endif
+
 void FAF_DrawRooms(int x, int y, int z, fix16_t q16ang, fix16_t q16horiz, short sectnum)
 {
     short i,nexti;
@@ -2414,6 +2423,21 @@ drawscreen(PLAYERp pp)
     if (FAF_DebugView)
         videoClearViewableArea(255L);
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    int16_t flashLights[4];
+    int flashCount = 0;
+    if (videoGetRenderMode() == REND_POLYMER)
+    {
+        extern int androidViewSprite;
+        extern int SW_AddFlashLights(int16_t *, int);
+        androidViewSprite = camerapp->PlayerSprite;
+        polymer_setanimatesprites(SW_PolymerSprites, tx, ty, tz, fix16_to_int(tq16ang), smoothratio);
+        flashCount = SW_AddFlashLights(flashLights, ARRAY_SIZE(flashLights));
+    }
+#endif
+#ifdef EDUKE_ANDROID_VOIDSW
+    if(videoGetRenderMode()==REND_POLYMER)polymer_linkedViewReset();
+#endif
     OverlapDraw = TRUE;
     DrawOverlapRoom(tx, ty, tz, tq16ang, tq16horiz, tsectnum);
     OverlapDraw = FALSE;
@@ -2433,6 +2457,10 @@ drawscreen(PLAYERp pp)
     analyzesprites(tx, ty, tz, FALSE);
     post_analyzesprites();
     renderDrawMasks();
+#ifdef EDUKE_ANDROID_VOIDSW
+    if(videoGetRenderMode()==REND_POLYMER)polymer_linkedViewReset();
+    while (flashCount > 0) polymer_deletelight(flashLights[--flashCount]);
+#endif
 
     if (r_usenewaspect)
     {

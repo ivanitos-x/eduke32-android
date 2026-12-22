@@ -20,6 +20,7 @@ final class MapCatalog {
     private final Map<String,String> zipSource=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     static boolean demoType(GamePreset game,String lower){
         switch(game){
+            case SHADOWWARRIOR:return lower.endsWith(".dmo");
             case NBLOOD:return lower.endsWith(".dem");
             case EXHUMED:return lower.endsWith(".vcr");
             case BLOODCM:return lower.endsWith(".edm");
@@ -32,9 +33,9 @@ final class MapCatalog {
         switch(kind){
             case "-x": match=lower.endsWith(".con");break;
             case "-h": match=lower.endsWith(".def");break;
-            case "-d": match=demoType(game,lower) && (!lower.endsWith(".dmo") || dos);break;
-            case "-music": match=game!=GamePreset.EXHUMED && lower.endsWith(".mid")
-                    || game!=GamePreset.NBLOOD && lower.endsWith(".mp3");break;
+            case "-d": match=game==GamePreset.SHADOWWARRIOR ? lower.endsWith(".dmo") && path.getBytes(StandardCharsets.UTF_8).length<16 : demoType(game,lower) && (!lower.endsWith(".dmo") || dos);break;
+            case "-music": match=game==GamePreset.SHADOWWARRIOR ? lower.endsWith(".flac") || lower.endsWith(".ogg") || lower.endsWith(".mid") : game!=GamePreset.EXHUMED && lower.endsWith(".mid")
+                    || game!=GamePreset.NBLOOD && (lower.endsWith(".mp3") || lower.endsWith(".ogg"));break;
             case "-midibank": match=game!=GamePreset.EXHUMED && lower.endsWith(".sf2");break;
             default: match=lower.endsWith(".map");
         }
@@ -48,7 +49,20 @@ final class MapCatalog {
     private boolean compatible(String name,DataInput input,long size)throws IOException{
         String n=name.toLowerCase(Locale.ROOT);
         if(kind.equals("-map") || BatchLaunch.definition(kind))return size>0;
-        int need=n.endsWith(".dmo")?675:n.endsWith(".edm")?36:n.endsWith(".dem")?38:12;
+        // RR omits Duke's 4-byte autorun and 128-byte map name after legacydemo_t.
+        if(game==GamePreset.SHADOWWARRIOR){
+            if(n.endsWith(".dmo")){
+                if(size<64)return false;
+                byte[] header=new byte[35];
+                input.readFully(header);
+                String map=text(header,0,16);
+                return header[16]==1 && map.length()<16 && map.toLowerCase(Locale.ROOT).endsWith(".map")
+                        && text(header,19,16).length()<16;
+            }
+            return size>12 && input.readInt()==(n.endsWith(".mid")?0x4d546864:n.endsWith(".flac")?0x664c6143:0x4f676753);
+        }
+        boolean rr=game==GamePreset.REDNECK;
+        int need=n.endsWith(".dmo")?(rr?543:675):n.endsWith(".edm")?36:n.endsWith(".dem")?38:12;
         if(size<need)return false;
         byte[] h=new byte[need];
         input.readFully(h);
@@ -60,8 +74,8 @@ final class MapCatalog {
         if(n.endsWith(".vcr"))return size>=128 && h[0]>=1 && h[0]<=20;
         if(n.endsWith(".dmo")){
             long ticks=u32(h,0);
-            return ticks>0 && ticks<=3600*30 && size>675 && h[4]==(game==GamePreset.REDNECK?108:117)
-                && (h[5]&255)<7 && (h[6]&255)<64 && h[7]>=1 && h[7]<=4 && h[10]==1 && h[11]==0 && h[546]==0;
+            return ticks>0 && ticks<=3600*30 && size>need && h[4]==(rr?108:117)
+                && (h[5]&255)<7 && (h[6]&255)<64 && h[7]>=1 && h[7]<=4 && h[10]==1 && h[11]==0 && (rr || h[546]==0);
         }
         if(n.endsWith(".edm")){
             int version=(h[14]&255)+256*(h[15]&255);
@@ -70,6 +84,7 @@ final class MapCatalog {
                     && h[13]==8 && version>=base && version<=base+2 && u32(h,28)>0 && u32(h,32)>0;
         }
         if(n.endsWith(".mid"))return text(h,0,4).equals("MThd");
+        if(n.endsWith(".ogg"))return text(h,0,4).equals("OggS") && h[4]==0;
         if(n.endsWith(".sf2"))return text(h,0,4).equals("RIFF") && text(h,8,4).equals("sfbk");
         return text(h,0,3).equals("ID3") || (h[0]&255)==255 && (h[1]&0xe6)==0xe2;
     }
@@ -224,11 +239,12 @@ final class MapCatalog {
             case NBLOOD: main=kind.equals("-music")?"SOUNDS.RFF":"BLOOD.RFF";break;
             case EXHUMED: main="STUFF.DAT";break;
             case REDNECK: main="REDNECK.GRP";break;
+            case SHADOWWARRIOR: main=kind.equals("-music")?"":"SW.GRP";break;
             case BLOODCM: main="BloodCM.grp";break;
             default: main="DUKE3D.GRP";
         }
         result.directory(root,main,game==GamePreset.NBLOOD,false);
-        boolean auto=game!=GamePreset.NBLOOD && autoloadEnabled(root,game);
+        boolean auto=game!=GamePreset.SHADOWWARRIOR && game!=GamePreset.NBLOOD && autoloadEnabled(root,game);
         if(auto){
             result.autoload(root,"autoload");
             result.autoload(root,"autoload/"+main);
@@ -250,9 +266,14 @@ final class MapCatalog {
             }
         }
         if(kind.equals("-music")){
-            File music=BatchLaunch.scoped(root,"music");
+            String folder="music";
+            if(game==GamePreset.SHADOWWARRIOR){
+                String[] dirs=root.list();
+                if(dirs!=null)for(String dir:dirs)if(dir.equalsIgnoreCase("music"))folder=dir;
+            }
+            File music=BatchLaunch.scoped(root,folder);
             File[] tracks=music.listFiles();
-            if(tracks!=null)for(File track:tracks)result.looseFile(root,"music/"+track.getName());
+            if(tracks!=null)for(File track:tracks)result.looseFile(root,folder+"/"+track.getName());
         }
         result.sources.putAll(result.zipSource);
         result.sources.putAll(result.looseSource);

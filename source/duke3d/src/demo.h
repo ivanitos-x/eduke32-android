@@ -72,3 +72,16 @@ void krd_enable(int32_t which);
 #endif
 
 #endif
+
+#ifdef __ANDROID__
+extern int32_t demoExportRenderer, demoExportHeight, demoExportFps, demoExportAudio, demoExportFrame;
+extern int32_t demoExportSeconds;
+void Demo_AndroidExportAction();
+bool Demo_AndroidExportCancelled();
+void Demo_RequestExport();
+enum class DemoExportStatus { Idle, Preparing, Rendering, Saving, Saved, Failed, Cancelled };
+extern DemoExportStatus demoExportStatus;
+extern int demoExportPercent;
+bool Demo_ExportOwnsGame();
+void Demo_CancelExport();
+#endif

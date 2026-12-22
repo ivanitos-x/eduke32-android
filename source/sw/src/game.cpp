@@ -68,6 +68,12 @@ Things required to make savegames work:
 //#include "config.h"
 
 #include "menus.h"
+#ifdef EDUKE_ANDROID_VOIDSW
+extern void SW_StartupTrace(const char *, ...);
+#define SW_TRACE(...) SW_StartupTrace(__VA_ARGS__)
+#else
+#define SW_TRACE(...) ((void)0)
+#endif
 
 #include "control.h"
 #include "function.h"
@@ -194,7 +200,11 @@ const GAME_SET gs_defaults =
     32768, // mouse speed
     128, // music vol
     192, // fx vol
+#ifdef EDUKE_ANDROID_VOIDSW
+    BORDER_MINI_BAR,
+#else
     2, // border
+#endif
     0, // brightness
     0, // border tile
     FALSE, // mouse aiming
@@ -715,6 +725,10 @@ void DisplayDemoText(void)
 }
 
 
+#ifdef EDUKE_ANDROID_VOIDSW
+#include "android_menu_runtime.h"
+#endif
+
 void Set_GameMode(void)
 {
     int result;
@@ -840,6 +854,7 @@ InitGame(int32_t argc, char const * const * argv)
     DSPRINTF(ds,"InitGame...");
     MONO_PRINT(ds);
 
+    SW_TRACE("engineInit begin");
     if (engineInit())
         SW_FatalEngineError();
 
@@ -850,6 +865,7 @@ InitGame(int32_t argc, char const * const * argv)
     }
     OSD_SetParameters(0, 0, 0, 4, 2, 4, "^14", "^14", "^14", 0);
 
+    SW_TRACE("engineInit complete");
     InitSetup();
 
     InitAutoNet();
@@ -914,7 +930,10 @@ InitGame(int32_t argc, char const * const * argv)
 #endif
     }
 
+#ifndef EDUKE_ANDROID_VOIDSW
     LoadDemoRun();
+#endif
+    SW_TRACE("load ART");
     LoadImages("tiles000.art");
 
     Connect();
@@ -945,12 +964,22 @@ InitGame(int32_t argc, char const * const * argv)
         Xfree(m);
     g_defModules.clear();
 
+    SW_TRACE("enginePostInit begin");
     if (enginePostInit())
         SW_FatalEngineError();
 
     palettePostLoadLookups();
 
     DemoModeMenuInit = TRUE;
+#ifdef EDUKE_ANDROID_VOIDSW
+    // Explicit playback must read the demo header before choosing the level.
+    if (DemoPlaying)
+    {
+        strcpy(DemoName[0], DemoFileName);
+        DemoMode = TRUE;
+        DemoModeMenuInit = FALSE;
+    }
+#endif
     // precache as much stuff as you can
     if (UserMapName[0] == '\0')
     {
@@ -969,14 +998,22 @@ InitGame(int32_t argc, char const * const * argv)
         DoTheCache();
     }
 
+    SW_TRACE("precache done video mode=%dx%d depth=%d", ud_setup.ScreenWidth, ud_setup.ScreenHeight, ud_setup.ScreenBPP);
     Set_GameMode();
+    SW_TRACE("video ready depth=%d renderer=%d buffer=%dx%d", bpp, videoGetRenderMode(), xdim, ydim);
+#ifdef EDUKE_ANDROID_VOIDSW
+    AndroidMenuReportRenderer(videoGetRenderMode() == REND_CLASSIC ? 0 :
+                              videoGetRenderMode() == REND_POLYMER ? 3 : 2);
+#endif
     GraphicsMode = TRUE;
     SetupAspectRatio();
 
     COVERsetbrightness(gs.Brightness,&palette_data[0][0]);
 
+    SW_TRACE("audio startup");
     InitFX();   // JBF: do it down here so we get a hold of the window handle
     InitMusic();
+    SW_TRACE("audio ready");
 
     enginecompatibilitymode = ENGINE_19961112; // SW 1.0: 19970212, SW 1.1-1.2: 19970522
 }
@@ -1262,7 +1299,9 @@ InitLevel(void)
             DemoNumber = 0;
 
         // read header and such
+        SW_TRACE("demo setup begin");
         DemoPlaySetup();
+        SW_TRACE("demo header loaded");
 
         strcpy(LevelName, DemoLevelName);
 
@@ -2060,6 +2099,7 @@ MenuLevel(void)
         return;
     }
 
+    SW_TRACE("menu entered attract=%d", DemoName[0][0] != 0);
     // do demos only if not playing multi play
     if (!CommEnabled && numplayers <= 1 && !FinishAnim && !NoDemoStartup)
     {
@@ -2132,6 +2172,9 @@ MenuLevel(void)
 
         if (quitevent) CON_Quit();
 
+#ifdef EDUKE_ANDROID_VOIDSW
+        SW_ApplyAndroidRenderer();
+#endif
         // taken from top of faketimerhandler
         // limits checks to max of 40 times a second
         if (totalclock >= ototalclock + synctics)
@@ -2184,6 +2227,9 @@ MenuLevel(void)
         totalclocklock = totalclock;
 
         //drawscreen as fast as you can
+#ifdef EDUKE_ANDROID_VOIDSW
+        if(r_maxfps>0 && !engineFPSLimit(true)) continue;
+#endif
         DrawMenuLevelScreen();
 
         if (UsingMenus)
@@ -2778,7 +2824,9 @@ Control(int32_t argc, char const * const * argv)
     MONO_PRINT("InitGame done");
     MNU_InitMenus();
     InGame = TRUE;
+    SW_TRACE("intro begin");
     GameIntro();
+    SW_TRACE("intro returned");
     //NewGame = TRUE;
 
     while (!QuitFlag)
@@ -3045,10 +3093,17 @@ RunLevel(void)
 
         if (quitevent) CON_Quit();
 
+#ifdef EDUKE_ANDROID_VOIDSW
+        SW_ApplyAndroidRenderer();
+#endif
         //MONO_PRINT("Before MoveLoop");
         MoveLoop();
         //MONO_PRINT("After MoveLoop");
         //MONO_PRINT("Before DrawScreen");
+#ifdef EDUKE_ANDROID_VOIDSW
+        // Limit rendering only; simulation/input continue through the same move loop.
+        if(r_maxfps<=0 || engineFPSLimit(true))
+#endif
         drawscreen(Player + screenpeek);
         //MONO_PRINT("After DrawScreen");
 
@@ -3295,6 +3350,7 @@ int32_t app_main(int32_t argc, char const * const * argv)
 #endif
 #endif
 
+    SW_TRACE("app_main enter");
     SW_ExtPreInit(argc, argv);
 
 #if defined(PREFIX)
@@ -3345,6 +3401,7 @@ int32_t app_main(int32_t argc, char const * const * argv)
         LOG_F(INFO, "%s", tempbuf);
     }
 
+    SW_TRACE("voidsw.log opened");
     SW_ExtInit();
 
     for (cnt = 1; cnt < argc; ++cnt)
@@ -3384,8 +3441,9 @@ int32_t app_main(int32_t argc, char const * const * argv)
         g_noSetup = 1;
     }
 
+    SW_TRACE("config read");
     i = CONFIG_ReadSetup();
-
+    SW_TRACE("enginePreInit begin config=%d", i);
     if (enginePreInit())
     {
         wm_msgbox("Build Engine Initialization Error",
@@ -3407,7 +3465,9 @@ int32_t app_main(int32_t argc, char const * const * argv)
     }
 #endif
 
+    SW_TRACE("load groups");
     SW_LoadGroups();
+    SW_TRACE("groups loaded");
 
     if (!g_useCwd)
         SW_CleanupSearchPaths();
@@ -5029,7 +5089,11 @@ getinput(SW_PACKET *loc, SWBOOL tied)
     if (gs.MouseInvert)
         q16aimvel = -q16aimvel;
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    q16aimvel -= fix16_t(int64_t(info.dpitch) * fix16_one * turnamount / analogExtent);
+#else
     q16aimvel -= fix16_from_int(info.dpitch) * turnamount / analogExtent;
+#endif
     svel -= info.dx * keymove / analogExtent;
     vel -= info.dz * keymove / analogExtent;
 
@@ -5837,7 +5901,14 @@ StdRandomRange(int range)
 
 // [JM] Probably will need some doing over. !CHECKME!
 extern "C" void M32RunScript(const char *s) { UNREFERENCED_PARAMETER(s); }
-void G_Polymer_UnInit(void) { }
+void G_Polymer_UnInit(void)
+{
+#ifdef EDUKE_ANDROID_VOIDSW
+    extern int androidViewSprite;
+    androidViewSprite = -1;
+    polymer_setanimatesprites(nullptr, 0, 0, 0, 0, 0);
+#endif
+}
 void app_crashhandler(void) { }
 
 int osdcmd_restartvid(const osdfuncparm_t *parm)

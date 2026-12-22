@@ -1,5 +1,6 @@
 package com.codex.eduke32;
 
+import android.content.Intent;
 import android.graphics.Canvas;
 import android.hardware.display.DisplayManager;
 import android.view.Display;
@@ -24,6 +25,215 @@ import android.window.OnBackInvokedDispatcher;
 import org.libsdl.app.SDLActivity;
 
 public final class GameActivity extends SDLActivity {
+    private static native void nativeSaveNameResult(int request,String name,boolean accepted);
+    private static native void nativeSaveNameChanged(int request,String name);
+    private android.widget.EditText inlineSaveInput;
+    private int inlineSaveRequest=0;
+    private int previousSaveSoftInputMode;
+    private void finishInlineSave(boolean accepted) {
+        android.widget.EditText input=inlineSaveInput;int request=inlineSaveRequest;
+        if(input==null||request==0)return;
+        String text=input.getText().toString();
+        inlineSaveInput=null;inlineSaveRequest=0;
+        ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);
+        if(input.getParent() instanceof ViewGroup)((ViewGroup)input.getParent()).removeView(input);
+        getWindow().setSoftInputMode(previousSaveSoftInputMode);
+        if(mSurface!=null)mSurface.requestFocus();
+        nativeSaveNameResult(request,text,accepted);
+        restoreGameWindow();
+    }
+    @SuppressWarnings("unused") // libeduke_menu: editor is invisible; the game paints its native slot.
+    private void beginInlineSaveName(int request,String initial,boolean overwrite,int maxLength) {
+        runOnUiThread(() -> {
+            if(isFinishing()||isDestroyed()||mLayout==null){nativeSaveNameResult(request,"",false);return;}
+            if(inlineSaveInput!=null)finishInlineSave(false);
+            android.widget.EditText input=new android.widget.EditText(this){
+                @Override public boolean onKeyPreIme(int code,android.view.KeyEvent event){
+                    if(code==android.view.KeyEvent.KEYCODE_BACK && event.getAction()==android.view.KeyEvent.ACTION_UP){finishInlineSave(false);return true;}
+                    return super.onKeyPreIme(code,event);
+                }
+            };
+            inlineSaveInput=input;inlineSaveRequest=request;
+            previousSaveSoftInputMode=getWindow().getAttributes().softInputMode;
+            getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+            input.setSingleLine(true);input.setAlpha(0f);input.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+            input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE|android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            android.text.InputFilter ascii=(src,start,end,dest,dstart,dend)->{
+                StringBuilder out=new StringBuilder();for(int i=start;i<end;i++){char c=src.charAt(i);if(c>=32&&c<=126)out.append(c);}
+                return out.length()==end-start?null:out.toString();
+            };
+            input.setFilters(new android.text.InputFilter[]{ascii,new android.text.InputFilter.LengthFilter(Math.max(1,Math.min(79,maxLength)))});
+            input.setText(initial);input.selectAll();
+            input.addTextChangedListener(new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){if(inlineSaveInput==input)nativeSaveNameChanged(request,s.toString());}
+                public void afterTextChanged(android.text.Editable s){}
+            });
+            input.setOnEditorActionListener((v,action,event)->{
+                if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE||(event!=null&&event.getKeyCode()==android.view.KeyEvent.KEYCODE_ENTER&&event.getAction()==android.view.KeyEvent.ACTION_DOWN)){
+                    finishInlineSave(true);return true;}
+                return false;
+            });
+            mLayout.addView(input,new RelativeLayout.LayoutParams(1,1));
+            input.setFocusableInTouchMode(true);input.requestFocus();
+            input.postDelayed(()->{if(inlineSaveInput==input){input.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);}},100);
+        });
+    }
+    private volatile DemoExportWorker demoExport;
+    private static final int SAVE_DEMO_VIDEO = 3104;
+    private java.io.File pendingDemoSave;
+
+    @SuppressWarnings("unused") // Called on the SDL thread through JNI.
+    private boolean beginDemoExport(int height, int fps, int rate, int channels, int frameCount) {
+        if (demoExport != null && !demoExport.done()) return false;
+        demoExport = new DemoExportWorker(
+                () -> new DemoVideoExport(getExternalFilesDir(null) == null
+                        ? getFilesDir() : getExternalFilesDir(null), height, fps, rate, channels, frameCount),
+                this::finishDemoExport);
+        return true;
+    }
+
+    @SuppressWarnings("unused")
+    private boolean demoExportAcceptsFrame() {
+        return demoExport != null && demoExport.acceptsFrame();
+    }
+
+    @SuppressWarnings("unused")
+    private int demoExportProgress() {
+        return demoExport == null ? DemoExportWorker.FAILED : demoExport.progress();
+    }
+
+    @SuppressWarnings("unused")
+    private boolean writeDemoFrame(java.nio.ByteBuffer rgba, int width, int height,
+                                   java.nio.ByteBuffer pcm) {
+        return demoExport != null && demoExport.offer(rgba, width, height, pcm);
+    }
+
+    @SuppressWarnings("unused")
+    private boolean endDemoExport(boolean commit) {
+        if (demoExport == null) return false;
+        demoExport.end(commit);
+        return true;
+    }
+
+    private boolean demoSaveCancelled() {
+        return (demoExport != null && demoExport.cancelled()) || nativeDemoExportCancelled();
+    }
+
+    private boolean finishDemoExport(DemoVideoExport encoder) {
+        try {
+            if (demoSaveCancelled()) return false;
+            java.io.File file = encoder.finish();
+            if (demoSaveCancelled()) {
+                file.delete();
+                return false;
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                try {
+                    publishDemoVideo(file);
+                    file.delete();
+                    showDemoSave("Saved MP4 to Movies/EDuke32");
+                } catch (android.os.OperationCanceledException cancelled) {
+                    file.delete();
+                    return false;
+                } catch (java.io.IOException | RuntimeException failure) {
+                    android.util.Log.e("DemoExport", "Gallery save failed", failure);
+                    showDemoSave("Gallery save failed. MP4 kept at " + file.getPath());
+                }
+            } else {
+                runOnUiThread(() -> chooseDemoSaveLocation(file));
+            }
+            return true;
+        } catch (java.io.IOException | RuntimeException failure) {
+            android.util.Log.e("DemoExport", "Cannot finalize MP4", failure);
+            return false;
+        }
+    }
+
+    private void publishDemoVideo(java.io.File file) throws java.io.IOException {
+        android.content.ContentResolver resolver = getContentResolver();
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, file.getName());
+        values.put(android.provider.MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+        values.put(android.provider.MediaStore.Video.Media.RELATIVE_PATH,
+                android.os.Environment.DIRECTORY_MOVIES + "/EDuke32");
+        values.put(android.provider.MediaStore.Video.Media.IS_PENDING, 1);
+        android.net.Uri collection = android.provider.MediaStore.Video.Media.getContentUri(
+                android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        android.net.Uri item = resolver.insert(collection, values);
+        if (item == null) throw new java.io.IOException("Cannot create Gallery video");
+        boolean published = false;
+        try {
+            copyDemoVideo(file, item, true);
+            if (demoSaveCancelled()) throw new android.os.OperationCanceledException();
+            values.clear();
+            values.put(android.provider.MediaStore.Video.Media.IS_PENDING, 0);
+            published = resolver.update(item, values, null, null) == 1;
+            if (!published) throw new java.io.IOException("Cannot publish Gallery video");
+        } finally {
+            if (!published) resolver.delete(item, null, null);
+        }
+    }
+
+    private void copyDemoVideo(java.io.File file, android.net.Uri target, boolean cancellable)
+            throws java.io.IOException {
+        try (java.io.InputStream in = new java.io.FileInputStream(file);
+             java.io.OutputStream out = getContentResolver().openOutputStream(target, "w")) {
+            if (out == null) throw new java.io.IOException("Cannot open video destination");
+            byte[] buffer = new byte[64 * 1024];
+            for (int count; (count = in.read(buffer)) != -1; ) {
+                if (cancellable && demoSaveCancelled()) throw new android.os.OperationCanceledException();
+                out.write(buffer, 0, count);
+            }
+        }
+    }
+
+    private void chooseDemoSaveLocation(java.io.File file) {
+        Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("video/mp4")
+                .putExtra(Intent.EXTRA_TITLE, file.getName());
+        try {
+            pendingDemoSave = file;
+            startActivityForResult(save, SAVE_DEMO_VIDEO);
+        } catch (RuntimeException failure) {
+            pendingDemoSave = null;
+            showDemoSave("MP4 kept at " + file.getPath());
+        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != SAVE_DEMO_VIDEO || pendingDemoSave == null) return;
+        java.io.File file = pendingDemoSave;
+        pendingDemoSave = null;
+        android.net.Uri target = data == null ? null : data.getData();
+        if (result != RESULT_OK || target == null) {
+            showDemoSave("MP4 kept at " + file.getPath());
+            return;
+        }
+        new Thread(() -> {
+            try {
+                copyDemoVideo(file, target, false);
+                file.delete();
+                showDemoSave("Saved MP4 to the selected location");
+            } catch (java.io.IOException | RuntimeException failure) {
+                android.util.Log.e("DemoExport", "Save As failed", failure);
+                try {
+                    android.provider.DocumentsContract.deleteDocument(getContentResolver(), target);
+                } catch (java.io.FileNotFoundException | RuntimeException cleanupFailure) {
+                    android.util.Log.w("DemoExport", "Cannot remove incomplete Save As file", cleanupFailure);
+                }
+                showDemoSave("Copy failed. MP4 kept at " + file.getPath());
+            }
+        }, "Save demo video").start();
+    }
+
+    private void showDemoSave(String message) {
+        runOnUiThread(() -> android.widget.Toast.makeText(this, message,
+                android.widget.Toast.LENGTH_LONG).show());
+    }
+
     private static final int ACTION_FIRE = 0;
     private static final int ACTION_JUMP = 1;
     private static final int ACTION_USE = 2;
@@ -42,7 +252,8 @@ public final class GameActivity extends SDLActivity {
     private OnBackInvokedCallback systemBackCallback;
 
     private static native void nativeRuntimeOptions(boolean diagnostics, boolean mp3, int options);
-    private static native void nativeWorldTap(float x, float y);
+    private static native void nativeWorldTap(float x, float y, float capX, float capY);
+    private static native void nativeMenuPointer(int phase,float x,float y);
     private volatile int worldOptions;
     private boolean interactive() { return (worldOptions & 4) != 0; }
     private boolean hideUse() { return interactive() && (worldOptions & 8) == 0; }
@@ -151,6 +362,8 @@ public final class GameActivity extends SDLActivity {
         if (controlLayout != null) return super.dispatchTouchEvent(event);
         if (demoControls != null && demoControls.touch(event)) return true;
         if(mBrokenLibraries)return super.dispatchTouchEvent(event);
+        if(inlineSaveInput!=null){if(event.getActionMasked()==MotionEvent.ACTION_UP){inlineSaveInput.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(inlineSaveInput,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);}return true;}
+        if (touchControls != null) touchControls.trackSharedMenuPointer(event);
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN && nativeTouchMode() == 1) {
             if (touchControls != null) touchControls.cancelPointers();
@@ -169,6 +382,9 @@ public final class GameActivity extends SDLActivity {
     }
     private TouchControls touchControls;
     private static native long nativeDemoState();
+    private static native void nativeDemoExportAction();
+    private static native void nativeDemoExportInsets(int rightPerThousand, int bottomPerThousand);
+    private static native boolean nativeDemoExportCancelled();
     private static native void nativeDemoPause(boolean paused);
     private static native void nativeDemoSeek(int tick);
     private static native void nativeDemoPreview(int tick);
@@ -198,7 +414,13 @@ public final class GameActivity extends SDLActivity {
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("reattach");
     }
 
+    private final AndroidMusicPlayer soundtrack=new AndroidMusicPlayer();
+    public boolean androidMusic(int command,int track,int volume,boolean loop){
+        return soundtrack.control(command,track,volume,loop);
+    }
+
     @Override protected void onResume() {
+        soundtrack.background(false);
         super.onResume();
         hideGameSystemBars();
         if(mBrokenLibraries) { DiagnosticApp.stage("Game resume: native libraries unavailable");return; }
@@ -235,6 +457,7 @@ public final class GameActivity extends SDLActivity {
     }
 
     @Override protected void onPause() {
+        soundtrack.background(true);
         if(mBrokenLibraries) { super.onPause();return; }
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("pause");
         releaseFireSources();releaseTapActions();volumeKeyCaptured=false;
@@ -422,6 +645,7 @@ public final class GameActivity extends SDLActivity {
     }
 
     private void sendMenuBack() {
+        if(inlineSaveInput!=null){finishInlineSave(false);return;}
         if (controlLayout != null) {
             closeControlLayout();
             return;
@@ -492,10 +716,33 @@ public final class GameActivity extends SDLActivity {
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT));
         }
-        if (mSurface != null && GamePreset.fromId(getIntent().getStringExtra("game_preset")) == GamePreset.DUKE3D)
+        if (mSurface != null && GamePreset.fromId(getIntent().getStringExtra("game_preset")) == GamePreset.DUKE3D) {
             demoControls = new DemoPlaybackControls(mSurface, GameActivity::nativeDemoState,
-                    GameActivity::nativeDemoPause, GameActivity::nativeDemoSeek, GameActivity::nativeDemoPreview);
+                    GameActivity::nativeDemoPause, GameActivity::nativeDemoSeek, GameActivity::nativeDemoPreview,
+                    GameActivity::nativeDemoExportAction);
+            mSurface.setOnApplyWindowInsetsListener((view, insets) -> {
+                updateDemoExportInsets(view, insets);
+                return view.onApplyWindowInsets(insets);
+            });
+            mSurface.requestApplyInsets();
+        }
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS) syncDiagnostics();
+    }
+
+    private void updateDemoExportInsets(View surface, android.view.WindowInsets insets) {
+        if (surface.getWidth() == 0 || surface.getHeight() == 0) return;
+        int right = insets.getSystemWindowInsetRight();
+        int bottom = insets.getSystemWindowInsetBottom();
+        if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+            right = Math.max(right, insets.getDisplayCutout().getSafeInsetRight());
+            bottom = Math.max(bottom, insets.getDisplayCutout().getSafeInsetBottom());
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            android.graphics.Insets gestures = insets.getMandatorySystemGestureInsets();
+            right = Math.max(right, gestures.right);
+            bottom = Math.max(bottom, gestures.bottom);
+        }
+        nativeDemoExportInsets(right * 1000 / surface.getWidth(), bottom * 1000 / surface.getHeight());
     }
 
     private void restoreGameWindow() {
@@ -543,6 +790,7 @@ public final class GameActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        soundtrack.control(0,0,0,false);
         final String attempt=getIntent().getStringExtra(GameSession.REQUEST);
         DiagnosticApp.phase(attempt,"GameActivity.onDestroy finishing="+isFinishing()+" registered="+(session!=null));
         if (session != null) session.detach();
@@ -627,7 +875,30 @@ public final class GameActivity extends SDLActivity {
 
     @Override protected String[] getArguments() {
         java.util.ArrayList<String> args=new java.util.ArrayList<>();
-        if (GamePreset.fromId(getIntent().getStringExtra("game_preset")) == GamePreset.NBLOOD) {
+        GamePreset game = GamePreset.fromId(getIntent().getStringExtra("game_preset"));
+        if (game == GamePreset.SHADOWWARRIOR) {
+            String folder=getIntent().getStringExtra("session_folder");
+            args.add("-android-sw-session");
+            args.add(folder);
+            args.add(getIntent().getStringExtra("shadowwarrior_profile_dir"));
+            BatchLaunch.Routing route=new BatchLaunch.Routing(getIntent().getStringArrayExtra("game_arguments"));
+            DiagnosticApp.phase(getIntent().getStringExtra(GameSession.REQUEST),"VoidSW SDL arguments begin");
+            java.io.File root=new java.io.File(folder);
+            boolean nativeMidi=route.track!=null && route.track.toLowerCase(java.util.Locale.ROOT).endsWith(".mid");
+            soundtrack.configure(root,new ShadowMusic(root,nativeMidi?null:route.track));
+            if(nativeMidi) args.add("-android-sw-midi="+route.track);
+            if(route.nativeArgs.length==0 && !getIntent().getBooleanExtra("emergency_start",false)){
+                try {
+                    MapCatalog demos=MapCatalog.load(new java.io.File(folder),game,java.util.Collections.emptyList(),"-d",false);
+                    for(String demo:demos.names.values()){
+                        if(args.size()>=17)break;
+                        args.add("-attract="+demo);
+                    }
+                } catch(java.io.IOException ignored){ /* The ordinary menu remains available. */ }
+            }
+            DiagnosticApp.phase(getIntent().getStringExtra(GameSession.REQUEST),
+                    "VoidSW SDL arguments ready attract="+(args.size()-3)+" native="+route.nativeArgs.length);
+        } else if (game == GamePreset.NBLOOD) {
             args.add(getIntent().getStringExtra("nblood_data_dir"));
             args.add(getIntent().getStringExtra("nblood_profile_dir"));
         } else {
@@ -644,10 +915,7 @@ public final class GameActivity extends SDLActivity {
     @Override
     protected String[] getLibraries() {
         GamePreset selected = GamePreset.fromId(getIntent().getStringExtra("game_preset"));
-        String library = selected == GamePreset.NBLOOD ? "nblood" :
-                selected == GamePreset.REDNECK ? "redneck" :
-                selected == GamePreset.EXHUMED ? "exhumed" : "main";
-        return new String[] { "SDL2", "eduke_menu", library };
+        return new String[] { "SDL2", "eduke_menu", selected.nativeLibrary() };
     }
 
     private static final class TouchControls extends View {
@@ -792,8 +1060,10 @@ public final class GameActivity extends SDLActivity {
                 if (dx*dx + dy*dy > slop*slop) { tapId = -1; return; }
             }
             if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                if (activity.interactive() && hitButton(event.getX(),event.getY()) < 0)
-                    nativeWorldTap(p.x/getWidth(), p.y/getHeight());
+                if (activity.interactive() && hitButton(event.getX(),event.getY()) < 0) {
+                    float capPixels=12f*getResources().getDisplayMetrics().density;
+                    nativeWorldTap(p.x/getWidth(), p.y/getHeight(),capPixels/getWidth(),capPixels/getHeight());
+                }
                 tapId = -1;
             }
         }
@@ -859,7 +1129,7 @@ public final class GameActivity extends SDLActivity {
         }
         private void cancelPointers() {
             tapId = -1;
-            if (activity.interactive()) nativeWorldTap(-1,-1);
+            if (activity.interactive()) nativeWorldTap(-1,-1,0,0);
             mapPanPointer = -1;
             mapRotationActive = false;
             keyPointers.clear();
@@ -1036,6 +1306,42 @@ public final class GameActivity extends SDLActivity {
             }
         }
 
+        private int sharedMenuPointer=-1;
+        private final int[] menuSurfacePosition=new int[2];
+        private float menuX(MotionEvent event,int index){
+            View view=mSurface!=null?mSurface:this;
+            view.getLocationInWindow(menuSurfacePosition);
+            return (event.getX(index)-menuSurfacePosition[0])/Math.max(1,view.getWidth());
+        }
+        private float menuY(MotionEvent event,int index){
+            View view=mSurface!=null?mSurface:this;
+            view.getLocationInWindow(menuSurfacePosition);
+            return (event.getY(index)-menuSurfacePosition[1])/Math.max(1,view.getHeight());
+        }
+        private void trackSharedMenuPointer(MotionEvent event){
+            // Only SW's shared-list adapter consumes this stream. SDL still
+            // receives the untouched event for native dialogs and other games.
+            if(GamePreset.fromId(activity.getIntent().getStringExtra("game_preset"))!=GamePreset.SHADOWWARRIOR)return;
+            // Capture at Activity dispatch, before SDL or an overlay can consume the gesture.
+            int mode=nativeTouchMode();
+            if((mode!=3 && mode!=4) || event.getActionMasked()==MotionEvent.ACTION_CANCEL){
+                if(sharedMenuPointer>=0)nativeMenuPointer(3,0,0);
+                sharedMenuPointer=-1;return;
+            }
+            int action=event.getActionMasked(),index=event.getActionIndex();
+            if(action==MotionEvent.ACTION_DOWN && event.getPointerCount()>0){
+                sharedMenuPointer=event.getPointerId(index);
+                nativeMenuPointer(0,menuX(event,index),menuY(event,index));
+            }else if(sharedMenuPointer>=0){
+                index=event.findPointerIndex(sharedMenuPointer);
+                if(index<0){nativeMenuPointer(3,0,0);sharedMenuPointer=-1;return;}
+                if(action==MotionEvent.ACTION_MOVE)nativeMenuPointer(1,menuX(event,index),menuY(event,index));
+                else if((action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP)&&event.getActionIndex()==index){
+                    nativeMenuPointer(2,menuX(event,index),menuY(event,index));
+                    sharedMenuPointer=-1;
+                }
+            }
+        }
         @Override public boolean onTouchEvent(MotionEvent event) {
             updateInputMode();
             if (event.getActionMasked() == MotionEvent.ACTION_CANCEL && TouchScreenMode.routesShortcutKeys(inputMode)) {

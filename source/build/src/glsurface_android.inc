@@ -299,6 +299,14 @@ bool glsurface_initialize(vec2_t size)
     return true;
 }
 
+#ifdef EDUKE_ANDROID_VOIDSW
+void SW_ForgetLostPaletteGL()
+{
+    // Retain the CPU frame until videoAllocateBuffers rebuilds it.
+    program = vertexArray = quad = textures[0] = textures[1] = 0;
+}
+#endif
+
 void glsurface_destroy()
 {
     DO_FREE_AND_NULL(pixels);

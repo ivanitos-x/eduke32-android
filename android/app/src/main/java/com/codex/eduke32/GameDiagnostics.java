@@ -14,6 +14,7 @@ final class GameDiagnostics {
     private static File record(Context c) { return new File(c.getFilesDir(), "last-game-diagnostics.json"); }
 
     static String logName(String preset) {
+        if ("shadowwarrior".equals(preset)) return "voidsw.log";
         if ("nblood".equals(preset)) return "nblood.log";
         if ("redneck".equals(preset)) return "rednukem.log";
         if ("exhumed".equals(preset)) return "pcexhumed.log";
@@ -36,6 +37,13 @@ final class GameDiagnostics {
                     .put("log",log.getAbsolutePath()).put("oldModified",log.lastModified())
                     .put("oldLength",log.length());
             write(c,data);
+            if ("shadowwarrior".equals(preset) && org.libsdl.app.BuildConfig.DIAGNOSTICS) {
+                File trace=File.createTempFile("voidsw-startup-", ".log", c.getCacheDir());
+                StorageText.write(trace,"VoidSW session "+data.getString("request")+" pid="+Process.myPid()+"\n");
+                data.put("startup",trace.getAbsolutePath());
+                write(c,data);
+                android.system.Os.setenv("VOIDSW_STARTUP_LOG",trace.getAbsolutePath(),true);
+            }
         } catch (Exception e) { DiagnosticApp.stage("Cannot record diagnostic session: "+e.getClass().getSimpleName()); }
     }
 
@@ -60,11 +68,25 @@ final class GameDiagnostics {
     }
 
     static final class Session { final long started; final int pid; Session(long started,int pid) { this.started=started; this.pid=pid; } }
-    static Session append(Context c, PrintWriter out) {
+    static boolean matchesAttempt(String latest, String recorded) {
+        return "unknown".equals(latest) || latest.equals(recorded);
+    }
+
+    static Session append(Context c, PrintWriter out, String latest) {
         out.println("\n=== Last started game session ===");
         try {
             JSONObject data=read(c);
             if (data==null) { out.println("No recorded game session."); return null; }
+            if (!matchesAttempt(latest,data.optString("request"))) {
+                out.println("Current launch did not register a matching game session. Previous logs omitted.");
+                return null;
+            }
+            if (data.has("startup")) {
+                out.println("VoidSW native startup checkpoints");
+                File trace=new File(data.getString("startup"));
+                if (trace.isFile()) DiagnosticExcerpt.append(out,trace,128*1024);
+                else out.println("Startup trace unavailable.");
+            }
             long started=data.getLong("started");
             out.println("preset="+data.getString("preset")+" renderer="+data.optString("renderer","unknown")
                     +" pid="+data.getInt("pid")+" request="+data.optString("request","unknown")

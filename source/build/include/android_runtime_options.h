@@ -7,6 +7,7 @@ void AndroidSetInteractive(bool enabled);
 void AndroidSetShowUse(bool enabled);
 void AndroidSetBloodLights(bool enabled);
 bool AndroidTakeWorldTap(float *x, float *y);
+bool AndroidTakeWorldTap(float *x, float *y, float *capX, float *capY);
 
 // One copy in libeduke_menu. The engine owns playback and refreshes on its game thread.
 bool AndroidMusicMp3Enabled();

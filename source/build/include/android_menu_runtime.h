@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-enum class AndroidMenuScreen : uint8_t { Main, Pause, Options, GameSetup, TouchSetup, TouchSensitivity, Video };
+enum class AndroidMenuScreen : uint8_t { Main, Pause, Options, GameSetup, TouchSetup, TouchSensitivity, Video, ConfirmQuit };
 
 enum class AndroidMenuItem : uint8_t
 {
@@ -12,7 +12,7 @@ enum class AndroidMenuItem : uint8_t
     ParentalLock, AutoAim, QuickSwitch, CrouchLock, SaveSetup, Cheats,
     Sensitivity, Buttons, Arrange,
     RunSensitivity, StrafeSensitivity, LookSensitivity, TurnSensitivity, Spacer, Invert,
-    Renderer, FrameLimit, Apply, TextureFilter, Anisotropy, PolymerSetup, FPSCounter, YShearing, Diagnostics, Interactive, ShowUse,
+    Renderer, FrameLimit, Apply, TextureFilter, Anisotropy, PolymerSetup, FPSCounter, YShearing, Diagnostics, Interactive, ShowUse, ConfirmYes, ConfirmNo,
 };
 
 inline constexpr int AndroidMenuTextureFilterCount = 6;
@@ -33,6 +33,48 @@ struct AndroidMenuMetrics
 
 using AndroidMenuGetRow = AndroidMenuRowMetrics (*)(const void *, int);
 using AndroidMenuIsRowActive = bool (*)(const void *, int);
+struct AndroidMenuHitBox { int left, top, right, bottom; bool active; };
+using AndroidMenuGetHitBox = AndroidMenuHitBox (*)(const void *, int);
+// Common 320x200 list presentation. Game adapters supply only text, state,
+// and native tile/font painting; geometry and visibility live here.
+using AndroidMenuDrawRow = void (*)(void *, int, AndroidMenuHitBox, bool);
+AndroidMenuHitBox AndroidMenuListRow(int count, int current, int index, const void *context, AndroidMenuIsRowActive visible);
+void AndroidMenuDrawList(int count, int current, void *context, AndroidMenuIsRowActive visible, AndroidMenuDrawRow draw);
+int32_t AndroidMenuAdvanceRow(int32_t height, int32_t margin, int32_t spacing);
+struct AndroidMenuDragState { int offset=0,origin=0,pressX=0,pressY=0; bool active=false,dragged=false; int sliderRow=-1; bool sliderDragging=false; };
+void AndroidMenuDragBegin(AndroidMenuDragState &state,int x,int y);
+bool AndroidMenuDragMove(AndroidMenuDragState &state,int x,int y,int maxOffset);
+bool AndroidMenuDragEnd(AndroidMenuDragState &state,int x,int y,int maxOffset);
+// One common gesture state machine: focus follows motion, lists scroll, and
+// only a stationary tap activates an action. Adapters supply visible hit boxes.
+struct AndroidMenuSliderRange { int step=0,maxStep=0; };
+using AndroidMenuGetSlider = AndroidMenuSliderRange (*)(const void *,int);
+struct AndroidMenuSliderTrack { int left,right,y,knob; };
+double AndroidMenuSliderFraction(int x,int left,int right);
+int AndroidMenuSliderStepAt(int x,int left,int right,int maxStep);
+AndroidMenuSliderTrack AndroidMenuSliderLayout(AndroidMenuHitBox row,AndroidMenuSliderRange range);
+struct AndroidMenuGestureResult { int focus=-1; bool activate=false, back=false; int sliderStep=-1; };
+AndroidMenuGestureResult AndroidMenuListGesture(AndroidMenuDragState &state,int phase,int x,int y,int count,
+    int maxOffset,bool allowBack,const void *context,AndroidMenuGetHitBox getBox,AndroidMenuGetSlider getSlider=nullptr);
+int AndroidMenuListScrollMax(int count,const void *context,AndroidMenuIsRowActive visible);
+int AndroidMenuListEnsureVisible(int count,int current,int scroll,const void *context,AndroidMenuIsRowActive visible);
+AndroidMenuHitBox AndroidMenuListRowScrolled(int count,int index,int scroll,const void *context,AndroidMenuIsRowActive visible);
+void AndroidMenuDrawListScrolled(int count,int current,int scroll,void *context,AndroidMenuIsRowActive visible,AndroidMenuDrawRow draw);
+// Raw pointer events are queued from Android independently of SDL mouse coalescing.
+struct AndroidMenuPointer { int phase; float x,y; }; // 0 down, 1 move, 2 up, 3 cancel
+void AndroidMenuPushPointer(AndroidMenuPointer event);
+bool AndroidMenuTakePointer(AndroidMenuPointer &event);
+void AndroidMenuClearPointers();
+// Common Duke-style save slot geometry and one-shot save-name transactions.
+AndroidMenuHitBox AndroidMenuSaveSlotRow(int index,int count,bool enabled);
+struct AndroidMenuSaveNameResult { int status=0; char name[80]{}; }; // 0 pending, 1 accepted, -1 cancelled
+int AndroidMenuBeginSaveName();
+void AndroidMenuUpdateSaveName(int request,const char *name);
+void AndroidMenuSubmitSaveName(int request,const char *name,bool accepted);
+AndroidMenuSaveNameResult AndroidMenuPollSaveName(int request);
+int AndroidMenuRequestSaveName(const char *initial,bool overwrite,int maxLength);
+void AndroidMenuTextKeyboard(bool enabled);
+
 
 // RS_AUTO | RS_ALIGN_L coordinates, relative to the physical left edge.
 struct AndroidFpsPosition { int x, y, zoom; };
@@ -44,6 +86,8 @@ AndroidFpsPosition AndroidGetFpsPosition(int width, int height);
 const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count);
 AndroidMenuMetrics AndroidMenuMeasure(int count, int32_t top, int32_t bottom, const void *context, AndroidMenuGetRow getRow);
 int AndroidMenuMove(int count, int current, AndroidMenuMovement movement, const void *context, AndroidMenuIsRowActive isActive);
+int AndroidMenuPickRow(int count, int pressX, int pressY, int releaseX, int releaseY, const void *context, AndroidMenuGetHitBox getBox);
+int AndroidMenuSwipeRows(int pressX, int pressY, int releaseX, int releaseY);
 int32_t AndroidMenuScrollToRow(int32_t scroll, int32_t top, int32_t bottom, int32_t rowTop, int32_t rowBottom);
 int AndroidMenuFrameRates(int *rates, int capacity);
 const char *AndroidMenuTextureFilterName(int index);

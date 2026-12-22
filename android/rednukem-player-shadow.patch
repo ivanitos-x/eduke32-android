@@ -1,0 +1,19 @@
+--- a/source/game/src/menus.cpp
++++ b/source/game/src/menus.cpp
+@@ -1317,6 +1317,8 @@
+ static MenuRangeInt32_t MEO_POLYMER_LIGHTPASSES = MAKE_MENURANGE(&r_pr_maxlightpasses, &MF_Bluefont, 1, 10, 1, 10, 1);
+ static MenuEntry_t ME_POLYMER_LIGHTPASSES = MAKE_MENUENTRY("Lights per surface:", &MF_Bluefont, &MEF_SmallOptions, &MEO_POLYMER_LIGHTPASSES, RangeInt32);
+ 
++static MenuOption_t MEO_PLAYER_SHADOW = MAKE_MENUOPTION(&MF_Bluefont, &MEOS_OffOn, &pr_playerShadow);
++static MenuEntry_t ME_PLAYER_SHADOW = MAKE_MENUENTRY("Player Shadow:", &MF_Bluefont, &MEF_SmallOptions, &MEO_PLAYER_SHADOW, Option);
+ static MenuOption_t MEO_POLYMER_SHADOWS = MAKE_MENUOPTION(&MF_Bluefont, &MEOS_OffOn, &pr_shadows);
+ static MenuEntry_t ME_POLYMER_SHADOWS = MAKE_MENUENTRY("Dynamic shadows:", &MF_Bluefont, &MEF_SmallOptions, &MEO_POLYMER_SHADOWS, Option);
+ 
+@@ -1367,6 +1369,7 @@
+     &ME_POLYMER_LIGHTS,
+     &ME_POLYMER_LIGHTPASSES,
+     &ME_POLYMER_SHADOWS,
++    &ME_PLAYER_SHADOW,
+     &ME_POLYMER_SHADOWCOUNT,
+ #ifdef __ANDROID__
+     &ME_POLYMER_RESET,

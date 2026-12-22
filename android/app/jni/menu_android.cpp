@@ -121,7 +121,7 @@ Java_com_codex_eduke32_GameActivity_nativeLiveRenderer(JNIEnv *, jclass, jint mo
 namespace {
 constexpr int diagnosticBit = 1, mp3Bit = 2, interactiveBit = 4, showUseBit = 8, bloodBit = 16;
 std::mutex tapLock;
-struct WorldTap { float x, y; Uint32 ticks; bool pending; };
+struct WorldTap { float x, y, capX, capY; Uint32 ticks; bool pending; };
 WorldTap tap{};
 std::atomic<int> runtimeFlags{mp3Bit};
 
@@ -153,13 +153,19 @@ void AndroidSetShowUse(bool enabled) { setOption(showUseBit, enabled); }
 void AndroidSetBloodLights(bool enabled) { setOption(bloodBit, enabled); }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_codex_eduke32_GameActivity_nativeWorldTap(JNIEnv *, jclass, jfloat x, jfloat y)
+Java_com_codex_eduke32_GameActivity_nativeWorldTap(JNIEnv *, jclass, jfloat x, jfloat y, jfloat capX, jfloat capY)
 {
     std::lock_guard<std::mutex> guard(tapLock);
-    tap = {x, y, SDL_GetTicks(), AndroidInteractiveEnabled() && x >= 0 && x < 1 && y >= 0 && y < 1};
+    tap = {x, y, capX, capY, SDL_GetTicks(), AndroidInteractiveEnabled() && x >= 0 && x < 1 && y >= 0 && y < 1};
 }
 
 bool AndroidTakeWorldTap(float *x, float *y)
+{
+    float capX,capY;
+    return AndroidTakeWorldTap(x,y,&capX,&capY);
+}
+
+bool AndroidTakeWorldTap(float *x, float *y, float *capX, float *capY)
 {
     std::lock_guard<std::mutex> guard(tapLock);
     if (!tap.pending) return false;
@@ -167,6 +173,8 @@ bool AndroidTakeWorldTap(float *x, float *y)
     if (!AndroidInteractiveEnabled() || SDL_GetTicks() - tap.ticks > 200) return false;
     *x = tap.x;
     *y = tap.y;
+    *capX = tap.capX;
+    *capY = tap.capY;
 #if DIAGNOSTICS
     if (AndroidDiagnosticsEnabled()) SDL_Log("Interactive world tap accepted x=%.3f y=%.3f", *x, *y);
 #endif
@@ -192,3 +200,39 @@ void AndroidReportDisplay(const char *gpu, int renderer, int width, int height, 
     }
 }
 #endif
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_codex_eduke32_GameActivity_nativeMenuPointer(JNIEnv *,jclass,jint phase,jfloat x,jfloat y)
+{
+    AndroidMenuPushPointer({phase,x,y});
+}
+
+// Native games keep their save file logic. Android owns text entry and
+// delivers exactly one confirmed name or cancellation back to the game thread.
+int AndroidMenuRequestSaveName(const char *initial,bool overwrite,int maxLength)
+{
+    int const request=AndroidMenuBeginSaveName();
+    AndroidMenuUpdateSaveName(request,initial?initial:"");
+    GameActivity game;
+    if(auto method=game.method("beginInlineSaveName","(ILjava/lang/String;ZI)V")){
+        auto name=game.env->NewStringUTF(initial?initial:"");
+        if(name){game.env->CallVoidMethod(game.activity,method,request,name,jboolean(overwrite),jint(maxLength));
+            game.env->DeleteLocalRef(name);
+            if(!game.env->ExceptionCheck())return request;}
+    }
+    AndroidMenuSubmitSaveName(request,nullptr,false);return request;
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_codex_eduke32_GameActivity_nativeSaveNameChanged(JNIEnv *env,jclass,jint request,jstring name)
+{
+    auto chars=name?env->GetStringUTFChars(name,nullptr):nullptr;
+    if(chars){AndroidMenuUpdateSaveName(request,chars);env->ReleaseStringUTFChars(name,chars);}
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_codex_eduke32_GameActivity_nativeSaveNameResult(JNIEnv *env,jclass,jint request,jstring name,jboolean accepted)
+{
+    auto chars=name?env->GetStringUTFChars(name,nullptr):nullptr;
+    AndroidMenuSubmitSaveName(request,chars,accepted);
+    if(chars)env->ReleaseStringUTFChars(name,chars);
+}
+void AndroidMenuTextKeyboard(bool enabled){if(enabled)SDL_StartTextInput();else SDL_StopTextInput();}

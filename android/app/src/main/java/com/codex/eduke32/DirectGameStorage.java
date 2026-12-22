@@ -50,7 +50,7 @@ final class DirectGameStorage {
         File directory = selected(activity, preset);
         if (directory == null || !directory.isDirectory())
             directory = Environment.getExternalStorageDirectory();
-        browse(activity, directory, selection);
+        browse(activity, directory, preset == GamePreset.SHADOWWARRIOR, selection);
     }
 
     private static int dp(Activity activity, int value) {
@@ -74,7 +74,7 @@ final class DirectGameStorage {
         return row;
     }
 
-    private static void browse(Activity activity, File directory, Selection selection) {
+    private static void browse(Activity activity, File directory, boolean readOnly, Selection selection) {
         LinearLayout panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackgroundColor(0xff141b25);
@@ -98,7 +98,7 @@ final class DirectGameStorage {
         if (parent != null) {
             panel.addView(folderRow(activity, "↑  Parent folder", () -> {
                 dialog.dismiss();
-                browse(activity, parent, selection);
+                browse(activity, parent, readOnly, selection);
             }));
         }
         ScrollView scroll = new ScrollView(activity);
@@ -113,7 +113,7 @@ final class DirectGameStorage {
             for (File entry : entries)
                 rows.addView(folderRow(activity, entry.getName() + "  ›", () -> {
                     dialog.dismiss();
-                    browse(activity, entry, selection);
+                    browse(activity, entry, readOnly, selection);
                 }));
         } else {
             TextView empty = new TextView(activity);
@@ -134,7 +134,8 @@ final class DirectGameStorage {
         use.setOnClickListener(view -> {
             try {
                 File root = directory.getCanonicalFile();
-                checkWritable(root);
+                if (readOnly) checkReadable(root);
+                else checkWritable(root);
                 selection.accept(root);
                 dialog.dismiss();
             } catch (Exception error) {
@@ -146,9 +147,13 @@ final class DirectGameStorage {
         dialog.show();
     }
 
-    static void checkWritable(File root) throws IOException {
+    static void checkReadable(File root) throws IOException {
         if (!root.isDirectory() || !root.canRead() || root.list() == null)
             throw new IOException("Cannot read game folder: "+root);
+    }
+
+    static void checkWritable(File root) throws IOException {
+        checkReadable(root);
         File probe = File.createTempFile(".eduke-access-", ".tmp",root);
         File renamed = new File(probe.getPath()+".rename");
         try {
