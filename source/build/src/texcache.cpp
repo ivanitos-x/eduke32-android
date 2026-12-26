@@ -4,6 +4,9 @@
 #include "build.h"
 #include "engine_priv.h"
 #include "lz4.h"
+#ifdef __ANDROID__
+#include "android_voxel_cache.h"
+#endif
 #include "hightile.h"
 #include "polymost.h"
 #include "texcache.h"
@@ -939,9 +942,16 @@ voxmodel_t* voxcache_fetchvoxmodel(const char* const cacheid)
 
     texcache.dataFilePos = texcache.entries[i]->offset;
 
+#ifdef __ANDROID__
+    static_assert(sizeof(voxd) == 16 && sizeof(GLfloat) == 4 && sizeof(GLuint) == 4);
+    AndroidVoxelCache::Layout sizes;
+    if (texcache_readdata(&voxd, sizeof(voxd)) ||
+        !AndroidVoxelCache::layout(voxd.qcnt, voxd.mytexx, voxd.mytexy, voxd.compressed_size, sizes))
+#else
     if (texcache_readdata(&voxd, sizeof(voxd)) || voxd.compressed_size <= 0 ||
         voxd.qcnt <= 0 || voxd.mytexx <= 0 || voxd.mytexy <= 0 ||
         uint64_t(voxd.mytexx)*voxd.mytexy > INT32_MAX/4 || voxd.qcnt > INT32_MAX/104)
+#endif
     {
         Xfree(vm);
         return NULL;
@@ -950,6 +960,12 @@ voxmodel_t* voxcache_fetchvoxmodel(const char* const cacheid)
     vm->mytexx = voxd.mytexx;
     vm->mytexy = voxd.mytexy;
     vm->qcnt = voxd.qcnt;
+#ifdef __ANDROID__
+    vertexsize = sizes.vertices;
+    indexsize = sizes.indices;
+    mytexsize = sizes.pixels;
+    totalsize = sizes.total;
+#else
     INITVARS_VOXSIZES(vertexsize, indexsize, mytexsize, totalsize);
 
     if (totalsize > INT32_MAX || voxd.compressed_size > LZ4_compressBound((int)totalsize))
@@ -957,6 +973,7 @@ voxmodel_t* voxcache_fetchvoxmodel(const char* const cacheid)
         Xfree(vm);
         return NULL;
     }
+#endif
     char* compressed_data = (char*)Xmalloc(voxd.compressed_size);
     if (texcache_readdata(compressed_data, voxd.compressed_size))
     {
@@ -966,10 +983,16 @@ voxmodel_t* voxcache_fetchvoxmodel(const char* const cacheid)
     }
 
     char* decompressed_data = (char*)Xmalloc(totalsize);
+#ifdef __ANDROID__
+    bool const decoded = AndroidVoxelCache::decode(compressed_data, voxd.compressed_size, decompressed_data, totalsize);
+    Xfree(compressed_data);
+    if (!decoded)
+#else
     auto bytes = LZ4_decompress_safe(compressed_data, decompressed_data, voxd.compressed_size, totalsize);
     Xfree(compressed_data);
 
     if (bytes < 0 || (size_t)bytes != totalsize)
+#endif
     {
         Xfree(decompressed_data);
         Xfree(vm);

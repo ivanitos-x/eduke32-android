@@ -916,7 +916,7 @@ string(SUBSTRING "${vox_original}" ${end_original} -1 vox_suffix)
 math(EXPR reader_size "${end_validated} - ${begin_validated}")
 string(SUBSTRING "${vox_validated}" ${begin_validated} ${reader_size} vox_reader)
 list(REMOVE_ITEM blood_engine "${vox_source}")
-file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/nblood-texcache.cpp" CONTENT "${vox_prefix}${vox_reader}${vox_suffix}" @ONLY)
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/nblood-texcache.cpp" CONTENT "#include \"${EDUKE_ROOT}/source/build/include/android_voxel_cache.h\"\n${vox_prefix}${vox_reader}${vox_suffix}" @ONLY)
 list(APPEND blood_engine "${CMAKE_CURRENT_BINARY_DIR}/nblood-texcache.cpp")
 
 add_library(nblood SHARED nblood_android.cpp "${blood_config_generated}" "${blood_input_generated}"
