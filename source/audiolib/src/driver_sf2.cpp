@@ -28,6 +28,20 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 int SF2_EffectSampleBlockSize = 16;
 
+#ifdef __ANDROID__
+#define TSF_EXPLICIT_CONFIG
+#include "tsf.h"
+
+static void* SF2_Allocate(void*, size_t size) { return Xmalloc(size); }
+static void* SF2_Reallocate(void*, void* ptr, size_t size) { return Xrealloc(ptr, size); }
+static void SF2_Release(void*, void* ptr) { Xfree(ptr); }
+static tsf_config SF2_Config()
+{
+    return {{nullptr, SF2_Allocate, SF2_Reallocate, SF2_Release}, &SF2_EffectSampleBlockSize};
+}
+#define TSF_DEFAULT_CONFIG SF2_Config
+#endif
+
 #define TSF_IMPLEMENTATION
 #ifndef __ANDROID__
 #define TSF_NO_STDIO

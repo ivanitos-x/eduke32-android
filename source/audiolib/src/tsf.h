@@ -89,6 +89,29 @@ struct tsf_stream
 // Generic SoundFont loading method using the stream structure above
 TSFDEF tsf* tsf_load(struct tsf_stream* stream);
 
+#ifdef TSF_EXPLICIT_CONFIG
+#include <stddef.h>
+// Callbacks and effect-block pointer must remain valid until all copies close.
+// The config is copied; stream/data remain borrowed only during loading.
+struct tsf_allocator
+{
+    void* context;
+    void* (*allocate)(void*, size_t);
+    void* (*reallocate)(void*, void*, size_t);
+    void (*release)(void*, void*);
+};
+struct tsf_config
+{
+    struct tsf_allocator allocator;
+    const int* effectBlockSamples;
+};
+TSFDEF tsf* tsf_load_configured(struct tsf_stream* stream, const struct tsf_config* config);
+TSFDEF tsf* tsf_load_memory_configured(const void* buffer, int size, const struct tsf_config* config);
+#ifndef TSF_NO_STDIO
+TSFDEF tsf* tsf_load_filename_configured(const char* filename, const struct tsf_config* config);
+#endif
+#endif
+
 // Copy a tsf instance from an existing one, use tsf_close to close it as well.
 // All copied tsf instances and their original instance are linked, and share the underlying soundfont.
 // This allows loading a soundfont only once, but using it for multiple independent playbacks.
@@ -291,6 +314,20 @@ TSFDEF float tsf_channel_get_tuning(tsf* f, int channel);
 #  define TSF_REALLOC realloc
 #endif
 
+#ifdef TSF_EXPLICIT_CONFIG
+// Allocation always follows the owning handle; bootstrap allocations use
+// the constructor's supplied config before the handle exists.
+#define TSF_ALLOC_FOR(c,n) ((c).allocator.allocate((c).allocator.context, (n)))
+#define TSF_REALLOC_FOR(c,p,n) ((c).allocator.reallocate((c).allocator.context, (p), (n)))
+#define TSF_FREE_FOR(c,p) ((c).allocator.release((c).allocator.context, (p)))
+#define TSF_EFFECT_BLOCK(f) (*(f)->config.effectBlockSamples)
+#else
+#define TSF_ALLOC_FOR(c,n) TSF_MALLOC(n)
+#define TSF_REALLOC_FOR(c,p,n) TSF_REALLOC(p,n)
+#define TSF_FREE_FOR(c,p) TSF_FREE(p)
+#define TSF_EFFECT_BLOCK(f) TSF_RENDER_EFFECTSAMPLEBLOCK
+#endif
+
 #if !defined(TSF_MEMCPY) || !defined(TSF_MEMSET)
 #  include <string.h>
 #  define TSF_MEMCPY  memcpy
@@ -354,12 +391,19 @@ struct tsf
 	float outSampleRate;
 	float globalGainDB;
 	int* refCount;
+#ifdef TSF_EXPLICIT_CONFIG
+    struct tsf_config config;
+#endif
 };
 
 #ifndef TSF_NO_STDIO
 static int tsf_stream_stdio_read(FILE* f, void* ptr, unsigned int size) { return (int)fread(ptr, 1, size, f); }
 static int tsf_stream_stdio_skip(FILE* f, unsigned int count) { return !fseek(f, count, SEEK_CUR); }
+#ifdef TSF_EXPLICIT_CONFIG
+TSFDEF tsf* tsf_load_filename_configured(const char* filename, const struct tsf_config* config)
+#else
 TSFDEF tsf* tsf_load_filename(const char* filename)
+#endif
 {
 	tsf* res;
 	struct tsf_stream stream = { TSF_NULL, (int(*)(void*,void*,unsigned int))&tsf_stream_stdio_read, (int(*)(void*,unsigned int))&tsf_stream_stdio_skip };
@@ -374,24 +418,50 @@ TSFDEF tsf* tsf_load_filename(const char* filename)
 		return TSF_NULL;
 	}
 	stream.data = f;
+#ifdef TSF_EXPLICIT_CONFIG
+    res = tsf_load_configured(&stream, config);
+#else
 	res = tsf_load(&stream);
+#endif
 	fclose(f);
 	return res;
 }
+#ifdef TSF_EXPLICIT_CONFIG
+TSFDEF tsf* tsf_load_filename(const char* filename)
+{
+    const struct tsf_config config = TSF_DEFAULT_CONFIG();
+    return tsf_load_filename_configured(filename, &config);
+}
+#endif
 #endif
 
 struct tsf_stream_memory { const char* buffer; unsigned int total, pos; };
 static int tsf_stream_memory_read(struct tsf_stream_memory* m, void* ptr, unsigned int size) { if (size > m->total - m->pos) size = m->total - m->pos; TSF_MEMCPY(ptr, m->buffer+m->pos, size); m->pos += size; return size; }
 static int tsf_stream_memory_skip(struct tsf_stream_memory* m, unsigned int count) { if (m->pos + count > m->total) return 0; m->pos += count; return 1; }
+#ifdef TSF_EXPLICIT_CONFIG
+TSFDEF tsf* tsf_load_memory_configured(const void* buffer, int size, const struct tsf_config* config)
+#else
 TSFDEF tsf* tsf_load_memory(const void* buffer, int size)
+#endif
 {
 	struct tsf_stream stream = { TSF_NULL, (int(*)(void*,void*,unsigned int))&tsf_stream_memory_read, (int(*)(void*,unsigned int))&tsf_stream_memory_skip };
 	struct tsf_stream_memory f = { 0, 0, 0 };
 	f.buffer = (const char*)buffer;
 	f.total = size;
 	stream.data = &f;
+#ifdef TSF_EXPLICIT_CONFIG
+    return tsf_load_configured(&stream, config);
+#else
 	return tsf_load(&stream);
+#endif
 }
+#ifdef TSF_EXPLICIT_CONFIG
+TSFDEF tsf* tsf_load_memory(const void* buffer, int size)
+{
+    const struct tsf_config config = TSF_DEFAULT_CONFIG();
+    return tsf_load_memory_configured(buffer, size, &config);
+}
+#endif
 
 enum { TSF_LOOPMODE_NONE, TSF_LOOPMODE_CONTINUOUS, TSF_LOOPMODE_SUSTAIN };
 
@@ -722,7 +792,7 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 	// Read each preset.
 	struct tsf_hydra_phdr *pphdr, *pphdrMax;
 	res->presetNum = hydra->phdrNum - 1;
-	res->presets = (struct tsf_preset*)TSF_MALLOC(res->presetNum * sizeof(struct tsf_preset));
+	res->presets = (struct tsf_preset*)TSF_ALLOC_FOR(res->config,res->presetNum * sizeof(struct tsf_preset));
 	if (!res->presets) return 0;
 	else { int i; for (i = 0; i != res->presetNum; i++) res->presets[i].regions = TSF_NULL; }
 	for (pphdr = hydra->phdrs, pphdrMax = pphdr + hydra->phdrNum - 1; pphdr != pphdrMax; pphdr++)
@@ -773,11 +843,11 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 			}
 		}
 
-		preset->regions = (struct tsf_region*)TSF_MALLOC(preset->regionNum * sizeof(struct tsf_region));
+		preset->regions = (struct tsf_region*)TSF_ALLOC_FOR(res->config,preset->regionNum * sizeof(struct tsf_region));
 		if (!preset->regions)
 		{
-			int i; for (i = 0; i != res->presetNum; i++) TSF_FREE(res->presets[i].regions);
-			TSF_FREE(res->presets);
+			int i; for (i = 0; i != res->presetNum; i++) TSF_FREE_FOR(res->config,res->presets[i].regions);
+			TSF_FREE_FOR(res->config,res->presets);
 			return 0;
 		}
 		tsf_region_clear(&globalRegion, TSF_TRUE);
@@ -875,12 +945,16 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 	return 1;
 }
 
-static int tsf_load_samples(float** pFloatBuffer, unsigned int* pSmplCount, struct tsf_riffchunk *chunkSmpl, struct tsf_stream* stream)
+static int tsf_load_samples(float** pFloatBuffer, unsigned int* pSmplCount, struct tsf_riffchunk *chunkSmpl, struct tsf_stream* stream
+#ifdef TSF_EXPLICIT_CONFIG
+    , const struct tsf_config* config
+#endif
+)
 {
 	// Inline convert the samples from short to float
 	float *res, *out; const short *in;
 	*pSmplCount = chunkSmpl->size / (unsigned int)sizeof(short);
-	*pFloatBuffer = (float*)TSF_MALLOC(*pSmplCount * sizeof(float));
+	*pFloatBuffer = (float*)TSF_ALLOC_FOR(*config,*pSmplCount * sizeof(float));
 	if (!*pFloatBuffer || !stream->read(stream->data, *pFloatBuffer, chunkSmpl->size)) return 0;
 	for (res = *pFloatBuffer, out = res + *pSmplCount, in = (short*)res + *pSmplCount; out != res;)
 		*(--out) = (float)(*(--in) / 32767.0);
@@ -1167,7 +1241,15 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 	while (numSamples)
 	{
 		float gainMono, gainLeft, gainRight;
-		int blockSamples = (numSamples > TSF_RENDER_EFFECTSAMPLEBLOCK ? TSF_RENDER_EFFECTSAMPLEBLOCK : numSamples);
+		#ifdef TSF_EXPLICIT_CONFIG
+        // The owner's live setting can change after construction. Read it
+        // once and always make progress, including for invalid values.
+        int effectBlock = TSF_EFFECT_BLOCK(f);
+        effectBlock = (effectBlock < 1 ? 1 : (effectBlock > 64 ? 64 : effectBlock));
+        int blockSamples = (numSamples > effectBlock ? effectBlock : numSamples);
+#else
+        int blockSamples = (numSamples > TSF_EFFECT_BLOCK(f) ? TSF_EFFECT_BLOCK(f) : numSamples);
+#endif
 		numSamples -= blockSamples;
 
 		if (dynamicLowpass)
@@ -1293,8 +1375,18 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 	if (tmpLowpass.active || dynamicLowpass) v->lowpass = tmpLowpass;
 }
 
+#ifdef TSF_EXPLICIT_CONFIG
+TSFDEF tsf* tsf_load_configured(struct tsf_stream* stream, const struct tsf_config* config)
+#else
 TSFDEF tsf* tsf_load(struct tsf_stream* stream)
+#endif
 {
+#ifdef TSF_EXPLICIT_CONFIG
+    if (!config || !config->allocator.allocate || !config->allocator.reallocate ||
+        !config->allocator.release || !config->effectBlockSamples ||
+        *config->effectBlockSamples < 1 || *config->effectBlockSamples > 64)
+        return TSF_NULL;
+#endif
 	tsf* res = TSF_NULL;
 	struct tsf_riffchunk chunkHead;
 	struct tsf_riffchunk chunkList;
@@ -1321,7 +1413,7 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 					{ \
 						int num = chunk.size / chunkName##SizeInFile, i; \
 						hydra.chunkName##Num = num; \
-						hydra.chunkName##s = (struct tsf_hydra_##chunkName*)TSF_MALLOC(num * sizeof(struct tsf_hydra_##chunkName)); \
+						hydra.chunkName##s = (struct tsf_hydra_##chunkName*)TSF_ALLOC_FOR(*config,num * sizeof(struct tsf_hydra_##chunkName)); \
 						if (!hydra.chunkName##s) goto out_of_memory; \
 						for (i = 0; i < num; ++i) tsf_hydra_read_##chunkName(&hydra.chunkName##s[i], stream); \
 					}
@@ -1344,7 +1436,11 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 			{
 				if (TSF_FourCCEquals(chunk.id, "smpl") && !floatBuffer && chunk.size >= sizeof(short))
 				{
-					if (!tsf_load_samples(&floatBuffer, &smplCount, &chunk, stream)) goto out_of_memory;
+					if (!tsf_load_samples(&floatBuffer, &smplCount, &chunk, stream
+#ifdef TSF_EXPLICIT_CONFIG
+                    , config
+#endif
+                )) goto out_of_memory;
 				}
 				else stream->skip(stream->data, chunk.size);
 			}
@@ -1361,8 +1457,11 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 	}
 	else
 	{
-		res = (tsf*)TSF_MALLOC(sizeof(tsf));
+		res = (tsf*)TSF_ALLOC_FOR(*config,sizeof(tsf));
 		if (res) TSF_MEMSET(res, 0, sizeof(tsf));
+#ifdef TSF_EXPLICIT_CONFIG
+        if (res) res->config = *config;
+#endif
 		if (!res || !tsf_load_presets(res, &hydra, smplCount)) goto out_of_memory;
 		res->outSampleRate = 44100.0f;
 		res->fontSamples = floatBuffer;
@@ -1371,16 +1470,23 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 	if (0)
 	{
 		out_of_memory:
-		TSF_FREE(res);
+		TSF_FREE_FOR(*config,res);
 		res = TSF_NULL;
 		//if (e) *e = TSF_OUT_OF_MEMORY;
 	}
-	TSF_FREE(hydra.phdrs); TSF_FREE(hydra.pbags); TSF_FREE(hydra.pmods);
-	TSF_FREE(hydra.pgens); TSF_FREE(hydra.insts); TSF_FREE(hydra.ibags);
-	TSF_FREE(hydra.imods); TSF_FREE(hydra.igens); TSF_FREE(hydra.shdrs);
-	TSF_FREE(floatBuffer);
+	TSF_FREE_FOR(*config,hydra.phdrs); TSF_FREE_FOR(*config,hydra.pbags); TSF_FREE_FOR(*config,hydra.pmods);
+	TSF_FREE_FOR(*config,hydra.pgens); TSF_FREE_FOR(*config,hydra.insts); TSF_FREE_FOR(*config,hydra.ibags);
+	TSF_FREE_FOR(*config,hydra.imods); TSF_FREE_FOR(*config,hydra.igens); TSF_FREE_FOR(*config,hydra.shdrs);
+	TSF_FREE_FOR(*config,floatBuffer);
 	return res;
 }
+#ifdef TSF_EXPLICIT_CONFIG
+TSFDEF tsf* tsf_load(struct tsf_stream* stream)
+{
+    const struct tsf_config config = TSF_DEFAULT_CONFIG();
+    return tsf_load_configured(stream, &config);
+}
+#endif
 
 TSFDEF tsf* tsf_copy(tsf* f)
 {
@@ -1388,11 +1494,11 @@ TSFDEF tsf* tsf_copy(tsf* f)
 	if (!f) return TSF_NULL;
 	if (!f->refCount)
 	{
-		f->refCount = (int*)TSF_MALLOC(sizeof(int));
+		f->refCount = (int*)TSF_ALLOC_FOR(f->config,sizeof(int));
 		if (!f->refCount) return TSF_NULL;
 		*f->refCount = 1;
 	}
-	res = (tsf*)TSF_MALLOC(sizeof(tsf));
+	res = (tsf*)TSF_ALLOC_FOR(f->config,sizeof(tsf));
 	if (!res) return TSF_NULL;
 	TSF_MEMCPY(res, f, sizeof(tsf));
 	res->voices = TSF_NULL;
@@ -1408,14 +1514,14 @@ TSFDEF void tsf_close(tsf* f)
 	if (!f->refCount || !--(*f->refCount))
 	{
 		struct tsf_preset *preset = f->presets, *presetEnd = preset + f->presetNum;
-		for (; preset != presetEnd; preset++) TSF_FREE(preset->regions);
-		TSF_FREE(f->presets);
-		TSF_FREE(f->fontSamples);
-		TSF_FREE(f->refCount);
+		for (; preset != presetEnd; preset++) TSF_FREE_FOR(f->config,preset->regions);
+		TSF_FREE_FOR(f->config,f->presets);
+		TSF_FREE_FOR(f->config,f->fontSamples);
+		TSF_FREE_FOR(f->config,f->refCount);
 	}
-	TSF_FREE(f->channels);
-	TSF_FREE(f->voices);
-	TSF_FREE(f);
+	TSF_FREE_FOR(f->config,f->channels);
+	TSF_FREE_FOR(f->config,f->voices);
+	TSF_FREE_FOR(f->config,f);
 }
 
 TSFDEF void tsf_reset(tsf* f)
@@ -1424,7 +1530,7 @@ TSFDEF void tsf_reset(tsf* f)
 	for (; v != vEnd; v++)
 		if (v->playingPreset != -1 && (v->ampenv.segment < TSF_SEGMENT_RELEASE || v->ampenv.parameters.release))
 			tsf_voice_endquick(f, v);
-	if (f->channels) { TSF_FREE(f->channels); f->channels = TSF_NULL; }
+	if (f->channels) { TSF_FREE_FOR(f->config,f->channels); f->channels = TSF_NULL; }
 }
 
 TSFDEF int tsf_get_presetindex(const tsf* f, int bank, int preset_number)
@@ -1469,7 +1575,7 @@ TSFDEF int tsf_set_max_voices(tsf* f, int max_voices)
 {
 	int i = f->voiceNum;
 	int newVoiceNum = (f->voiceNum > max_voices ? f->voiceNum : max_voices);
-	struct tsf_voice *newVoices = (struct tsf_voice*)TSF_REALLOC(f->voices, newVoiceNum * sizeof(struct tsf_voice));
+	struct tsf_voice *newVoices = (struct tsf_voice*)TSF_REALLOC_FOR(f->config,f->voices, newVoiceNum * sizeof(struct tsf_voice));
 	if (!newVoices) return 0;
 	f->voices = newVoices;
 	f->voiceNum = f->maxVoiceNum = newVoiceNum;
@@ -1531,7 +1637,7 @@ TSFDEF int tsf_note_on(tsf* f, int preset_index, int key, float vel)
 				// Allocate more voices so we don't need to kill one off.
 				struct tsf_voice* newVoices;
 				f->voiceNum += 4;
-				newVoices = (struct tsf_voice*)TSF_REALLOC(f->voices, f->voiceNum * sizeof(struct tsf_voice));
+				newVoices = (struct tsf_voice*)TSF_REALLOC_FOR(f->config,f->voices, f->voiceNum * sizeof(struct tsf_voice));
 				if (!newVoices) return 0;
 				f->voices = newVoices;
 				voice = &f->voices[f->voiceNum - 4];
@@ -1689,7 +1795,7 @@ static struct tsf_channel* tsf_channel_init(tsf* f, int channel)
 	if (f->channels && channel < f->channels->channelNum) return &f->channels->channels[channel];
 	if (!f->channels)
 	{
-		f->channels = (struct tsf_channels*)TSF_MALLOC(sizeof(struct tsf_channels) + sizeof(struct tsf_channel) * channel);
+		f->channels = (struct tsf_channels*)TSF_ALLOC_FOR(f->config,sizeof(struct tsf_channels) + sizeof(struct tsf_channel) * channel);
 		if (!f->channels) return TSF_NULL;
 		f->channels->setupVoice = &tsf_channel_setup_voice;
 		f->channels->channelNum = 0;
@@ -1697,7 +1803,7 @@ static struct tsf_channel* tsf_channel_init(tsf* f, int channel)
 	}
 	else
 	{
-		struct tsf_channels *newChannels = (struct tsf_channels*)TSF_REALLOC(f->channels, sizeof(struct tsf_channels) + sizeof(struct tsf_channel) * channel);
+		struct tsf_channels *newChannels = (struct tsf_channels*)TSF_REALLOC_FOR(f->config,f->channels, sizeof(struct tsf_channels) + sizeof(struct tsf_channel) * channel);
 		if (!newChannels) return TSF_NULL;
 		f->channels = newChannels;
 	}
