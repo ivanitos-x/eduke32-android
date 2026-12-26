@@ -19,6 +19,7 @@ Ken Silverman's official web site: http://www.advsys.net/ken
 #include "polymost.h"
 #ifdef __ANDROID__
 #include "android_texture_mip.h"
+#include "android_art_expand.h"
 #endif
 #include "microprofile.h"
 #include "tilepacker.h"
@@ -2205,6 +2206,29 @@ void gloadtile_art(int32_t dapic, int32_t dapal, int32_t tintpalnum, int32_t das
         {
             const int dofullbright = !(picanm[dapic].sf & PICANM_NOFULLBRIGHT_BIT) && !(globalflags & GLOBAL_NO_GL_FULLBRIGHT);
 
+#ifdef __ANDROID__
+            // Brightness and tint depend only on the remapped index. Keep the
+            // engine's exact color arithmetic and globals on this side of the ABI.
+            static_assert(sizeof(coltype) == 4 && offsetof(coltype, a) == 3);
+            uint8_t rgb[256][3];
+            for (int i = 0; i < 256; ++i)
+            {
+                palette_t c{};
+                bricolor(&c, i);
+                coltype color{ uint8_t(c.r), uint8_t(c.g), uint8_t(c.b), 255 };
+                if (!fullbrightloadingpass && tintpalnum >= 0)
+                    hictinting_applypixcolor(&color, tintpalnum, true);
+                rgb[i][0] = color.r;
+                rgb[i][1] = color.g;
+                rgb[i][2] = color.b;
+            }
+            unsigned const artFlags = AndroidTexture_expandArt(
+                (uint8_t const *)waloff[dapic], tsiz.x, tsiz.y, pic, siz.x, siz.y,
+                (uint8_t const *)palookup[dapal] + dashade * 256, rgb, PaletteIndexFullbright,
+                dameth & DAMETH_CLAMPED, dofullbright, fullbrightloadingpass);
+            hasalpha = !!(artFlags & ANDROID_ART_ALPHA);
+            hasfullbright = !!(artFlags & ANDROID_ART_FULLBRIGHT);
+#else
             for (bssize_t y = 0; y < siz.y; y++)
             {
                 coltype *wpptr = &pic[y * siz.x];
@@ -2263,6 +2287,7 @@ void gloadtile_art(int32_t dapic, int32_t dapal, int32_t tintpalnum, int32_t das
                     wpptr->b = tmpR;
                 }
             }
+#endif
         }
 
         if (doalloc) glGenTextures(1,(GLuint *)&pth->glpic); //# of textures (make OpenGL allocate structure)
