@@ -56,8 +56,13 @@ static void testFree(void* p){check(active!=nullptr,"ambient allocator");ledgerF
 #define TSF_FREE testFree
 #define TSF_RENDER_EFFECTSAMPLEBLOCK effectBlock
 #endif
+// For split parity compile with -DTSF_TEST_SPLIT and link core_tsf.cpp.
+#ifdef TSF_TEST_SPLIT
+#include "android_tsf_client.inc"
+#else
 #define TSF_IMPLEMENTATION
 #include "tsf.h"
+#endif
 
 struct Scope { Ledger *prev; int old; Scope(Ledger &l,int b=16):prev(active),old(effectBlock){active=&l;effectBlock=b;l.block=b;} ~Scope(){active=prev;effectBlock=old;} };
 struct NoAmbient {
@@ -196,6 +201,9 @@ int main(){
     balanced(l);
 #ifndef TSF_TEST_BASELINE
     {Scope s(l);auto f=tsf_load_memory(bytes.data(),(int)bytes.size());check(f!=nullptr,"legacy constructor");closeHandle(f);}
+    {Scope s(l);auto f=tsf_load_filename(filename);check(f!=nullptr,"default file constructor");closeHandle(f);}
+    {Scope s(l);Stream data{&bytes};tsf_stream stream{&data,readStream,skipStream};
+        auto f=tsf_load(&stream);check(f && data.reads>12,"default stream constructor");closeHandle(f);}
     balanced(l);
     {Scope s(l);auto config=configFor(l);config.allocator.allocate=nullptr;
         check(!tsf_load_memory_configured(bytes.data(),(int)bytes.size(),&config),"invalid configured allocator");

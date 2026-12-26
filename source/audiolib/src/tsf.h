@@ -67,11 +67,15 @@ typedef struct tsf tsf;
 
 #ifndef TSF_NO_STDIO
 // Directly load a SoundFont from a .sf2 file path
+#ifndef TSF_CONFIGURED_ONLY
 TSFDEF tsf* tsf_load_filename(const char* filename);
+#endif
 #endif
 
 // Load a SoundFont from a block of memory
+#ifndef TSF_CONFIGURED_ONLY
 TSFDEF tsf* tsf_load_memory(const void* buffer, int size);
+#endif
 
 // Stream structure for the generic loading
 struct tsf_stream
@@ -87,7 +91,9 @@ struct tsf_stream
 };
 
 // Generic SoundFont loading method using the stream structure above
+#ifndef TSF_CONFIGURED_ONLY
 TSFDEF tsf* tsf_load(struct tsf_stream* stream);
+#endif
 
 #ifdef TSF_EXPLICIT_CONFIG
 #include <stddef.h>
@@ -426,7 +432,7 @@ TSFDEF tsf* tsf_load_filename(const char* filename)
 	fclose(f);
 	return res;
 }
-#ifdef TSF_EXPLICIT_CONFIG
+#if defined(TSF_EXPLICIT_CONFIG) && !defined(TSF_CONFIGURED_ONLY)
 TSFDEF tsf* tsf_load_filename(const char* filename)
 {
     const struct tsf_config config = TSF_DEFAULT_CONFIG();
@@ -455,7 +461,7 @@ TSFDEF tsf* tsf_load_memory(const void* buffer, int size)
 	return tsf_load(&stream);
 #endif
 }
-#ifdef TSF_EXPLICIT_CONFIG
+#if defined(TSF_EXPLICIT_CONFIG) && !defined(TSF_CONFIGURED_ONLY)
 TSFDEF tsf* tsf_load_memory(const void* buffer, int size)
 {
     const struct tsf_config config = TSF_DEFAULT_CONFIG();
@@ -1480,7 +1486,7 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 	TSF_FREE_FOR(*config,floatBuffer);
 	return res;
 }
-#ifdef TSF_EXPLICIT_CONFIG
+#if defined(TSF_EXPLICIT_CONFIG) && !defined(TSF_CONFIGURED_ONLY)
 TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 {
     const struct tsf_config config = TSF_DEFAULT_CONFIG();

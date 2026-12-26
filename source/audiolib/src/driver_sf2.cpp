@@ -40,12 +40,11 @@ static tsf_config SF2_Config()
     return {{nullptr, SF2_Allocate, SF2_Reallocate, SF2_Release}, &SF2_EffectSampleBlockSize};
 }
 #define TSF_DEFAULT_CONFIG SF2_Config
-#endif
-
+#include "android_tsf_client.inc"
+#undef TSF_DEFAULT_CONFIG
+#else
 #define TSF_IMPLEMENTATION
-#ifndef __ANDROID__
 #define TSF_NO_STDIO
-#endif
 #define TSF_RENDER_EFFECTSAMPLEBLOCK SF2_EffectSampleBlockSize
 #define TSF_MALLOC  Xmalloc
 #define TSF_REALLOC Xrealloc
@@ -54,6 +53,7 @@ static tsf_config SF2_Config()
 #define TSF_MEMSET Bmemset
 
 #include "tsf.h"
+#endif
 
 static tsf *sf2_synth;
 char        SF2_BankFile[BMAX_PATH];
