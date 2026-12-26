@@ -412,6 +412,8 @@ static inline buildvfs_kfd openfrompath_internal(const char *fn, char **where, i
     return -1;
 }
 
+#include "android_saf_virtual_resource.inc"
+
 buildvfs_kfd openfrompath(const char *fn, int32_t flags, int32_t mode)
 {
     char *pfn = NULL;
@@ -743,7 +745,7 @@ static int32_t check_filename_mismatch(const char * const filename, int ofs)
 static int32_t kopen_internal(const char *filename, char **lastpfn, char searchfirst, char checkcase, char tryzip, int32_t newhandle, uint8_t *arraygrp, intptr_t *arrayhan, int32_t *arraypos)
 {
     buildvfs_kfd fil;
-    if (searchfirst == 0 && (fil = openfrompath_internal(filename, lastpfn, BO_BINARY|BO_RDONLY, BS_IREAD)) >= 0)
+    if (searchfirst == 0 && (fil = openGameResourceFromPath(filename, lastpfn, BO_BINARY|BO_RDONLY, BS_IREAD)) >= 0)
     {
 #ifdef FILENAME_CASE_CHECK
         if (checkcase && check_filename_casing_fn && check_filename_casing_fn())

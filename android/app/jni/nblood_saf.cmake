@@ -1,5 +1,6 @@
 set(saf_header "${EDUKE_ROOT}/source/build/include/android_saf_io.h")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${saf_header}")
+set(saf_resource "${EDUKE_ROOT}/source/build/include/android_saf_virtual_resource.inc")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${saf_header}" "${saf_resource}")
 foreach(unit vfs kplib common)
     set(original "${blood_root}/build/src/${unit}.cpp")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
@@ -36,7 +37,12 @@ foreach(unit vfs kplib common)
 #ifndef USE_PHYSFS
 #ifdef WITHKPLIB
     if (!(type & BUILDVFS_FIND_NOCURDIR))]=] body "${body}")
-        if(NOT body MATCHES "safOpenRead" OR NOT body MATCHES "safListEntries")
+        string(REPLACE "\nbuildvfs_kfd openfrompath(const char *fn, int32_t flags, int32_t mode)\n"
+            "\n#include \"${saf_resource}\"\n\nbuildvfs_kfd openfrompath(const char *fn, int32_t flags, int32_t mode)\n" body "${body}")
+        string(REPLACE "(fil = openfrompath_internal(filename, lastpfn, BO_BINARY|BO_RDONLY, BS_IREAD))"
+            "(fil = openGameResourceFromPath(filename, lastpfn, BO_BINARY|BO_RDONLY, BS_IREAD))" body "${body}")
+        if(NOT body MATCHES "safOpenRead" OR NOT body MATCHES "safListEntries" OR
+           NOT body MATCHES "android_saf_virtual_resource.inc" OR NOT body MATCHES "openGameResourceFromPath")
             message(FATAL_ERROR "NBlood scoped VFS adaptation did not match pinned source")
         endif()
         set(body "#include \"${saf_header}\"\n${body}")
