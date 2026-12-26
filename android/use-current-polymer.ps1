@@ -1,17 +1,27 @@
 # Ordinary links consume the pinned response. SAF consumes the resulting ordinary link.
 function Use-SharedCoreUnits {
-    param([string] $Link, [string] $CoreLibrary, [switch] $Saf)
+    param([string] $Link, [string] $CoreLibrary, [string] $Commands, [switch] $Saf)
     if (!(Test-Path -LiteralPath $CoreLibrary -PathType Leaf)) { throw 'Build the shared Android core library first.' }
     $core = '"' + $CoreLibrary.Replace('\','/') + '"'
     $old = [regex]::Matches($Link, '"[^"\r\n]+[\\/]libeduke_core\.so"')
     if ($old.Count -ne [int]$Saf.IsPresent -or [regex]::Matches($Link, 'libeduke_core\.so').Count -ne $old.Count) { throw "Unexpected eduke_core count: $($old.Count)" }
-    foreach ($unit in 'lz4.c.o','xxhash.c.o','opl3.cpp.o','pitch.cpp.o') {
+    foreach ($unit in 'lz4.c.o','xxhash.c.o','opl3.cpp.o','pitch.cpp.o','mix.cpp.o','mixst.cpp.o') {
         $pattern = [regex]::Escape($unit)
         $objects = [regex]::Matches($Link, '"[^"\r\n]+[\\/]' + $pattern + '"')
         if ($objects.Count -ne [int](!$Saf) -or [regex]::Matches($Link, $pattern).Count -ne $objects.Count) { throw "Unexpected $unit object count: $($objects.Count)" }
         if (!$Saf) { $Link = $Link.Replace($objects[0].Value, '') }
     }
-    if ($Saf) { return $Link.Replace($old[0].Value, $core) }
+    # These two legacy clients use Duke's VoiceNode layout and local mixer globals.
+    $dir = Join-Path (Split-Path $Commands) 'CMakeFiles/eduke_core.dir'
+    $adapter = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter 'pcm_adapter.cpp.o')
+    if ($adapter.Count -ne 1) { throw 'Build exactly one Duke PCM adapter first.' }
+    $object = '"' + $adapter[0].FullName.Replace('\','/') + '"'
+    $prior = [regex]::Matches($Link, '"[^"\r\n]+[\\/]pcm_adapter\.cpp\.o"')
+    if ($prior.Count -ne [int]$Saf.IsPresent -or [regex]::Matches($Link,'pcm_adapter\.cpp\.o').Count -ne $prior.Count) {
+        throw 'Missing or duplicate PCM adapter'
+    }
+    if ($Saf) { return $Link.Replace($prior[0].Value, $object).Replace($old[0].Value, $core) }
+    $Link += [Environment]::NewLine + $object
     return $Link + [Environment]::NewLine + $core
 }
 

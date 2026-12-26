@@ -24,7 +24,6 @@ template uint32_t MV_MixMono<uint8_t, int16_t>(struct VoiceNode * const voice, u
 template uint32_t MV_MixStereo<uint8_t, int16_t>(struct VoiceNode * const voice, uint32_t length);
 template uint32_t MV_MixMono<int16_t, int16_t>(struct VoiceNode * const voice, uint32_t length);
 template uint32_t MV_MixStereo<int16_t, int16_t>(struct VoiceNode * const voice, uint32_t length);
-template void MV_Reverb<int16_t>(char const *src, char * const dest, const fix16_t volume, int count);
 
 /*
  length = count of samples to mix
@@ -93,16 +92,4 @@ uint32_t MV_MixStereo(struct VoiceNode * const voice, uint32_t length)
     return position;
 }
 
-template <typename T>
-void MV_Reverb(char const *src, char * const dest, const fix16_t volume, int count)
-{
-    auto input  = (T const *)src;
-    auto output = (T *)dest;
-
-    do
-    {
-        auto const isample0 = CONVERT_SAMPLE_TO_SIGNED<T>(*input++);
-        *output++ = CONVERT_SAMPLE_FROM_SIGNED<T>(SCALE_SAMPLE(isample0, volume));
-    }
-    while (--count > 0);
-}
+#include "mix_reverb.inc"

@@ -4,14 +4,15 @@ set(core_units)
 foreach(unit IN ITEMS colmatch crc32 fix16 tilepacker)
     list(APPEND core_units "${EDUKE_ROOT}/source/build/src/${unit}.cpp")
 endforeach()
-foreach(unit IN ITEMS mix mixst gmtimbre opl3 pitch)
+foreach(unit IN ITEMS gmtimbre opl3 pitch)
     list(APPEND core_units "${EDUKE_ROOT}/source/audiolib/src/${unit}.cpp")
 endforeach()
 
 set(codec_units
     "${EDUKE_ROOT}/source/build/src/lz4.c"
     "${EDUKE_ROOT}/source/build/src/xxhash.c")
-add_library(eduke_core SHARED ${core_units} ${codec_units} core_music.cpp core_mp3.cpp core_input.cpp)
+add_library(eduke_core SHARED ${core_units} ${codec_units} core_music.cpp core_mp3.cpp core_input.cpp
+    core_pcm.cpp pcm_adapter.cpp)
 target_include_directories(eduke_core PRIVATE
     "${EDUKE_ROOT}/source/build/include" "${EDUKE_ROOT}/source/audiolib/include"
     "${EDUKE_ROOT}/source/audiolib/src" "${EDUKE_ROOT}/source/glad/include"
@@ -22,6 +23,10 @@ target_compile_options(eduke_core PRIVATE -funsigned-char -fno-strict-aliasing -
 target_link_libraries(eduke_core PRIVATE SDL2 m)
 
 if(TARGET nblood)
+    # Compile the same callback adapter with NBlood's own VoiceNode and task type.
+    target_sources(nblood PRIVATE pcm_adapter.cpp)
+    set_property(SOURCE pcm_adapter.cpp APPEND PROPERTY COMPILE_OPTIONS
+        "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,nblood>:-I${blood_root}/audiolib/src>")
     # NBlood keeps its own headers. A revision change must not silently change its ABI.
     foreach(file IN ITEMS
             build/src/lz4.c build/src/xxhash.c build/include/lz4.h build/include/xxhash.h build/include/xxhash_config.h
@@ -41,13 +46,16 @@ foreach(client IN ITEMS main voidsw nblood)
     if(TARGET ${client})
         get_target_property(client_units ${client} SOURCES)
         if(client STREQUAL "nblood")
+            set(audio_dir "${blood_root}/audiolib/src")
             set(shared_units
                 "${blood_root}/build/src/lz4.c" "${blood_root}/build/src/xxhash.c"
                 "${blood_root}/audiolib/src/opl3.cpp" "${blood_root}/audiolib/src/pitch.cpp")
         else()
+            set(audio_dir "${EDUKE_ROOT}/source/audiolib/src")
             set(shared_units ${core_units} ${codec_units})
             set_property(TARGET ${client} PROPERTY EDUKE_CORE_CLIENT ON)
         endif()
+        list(APPEND shared_units "${audio_dir}/mix.cpp" "${audio_dir}/mixst.cpp")
         foreach(unit IN LISTS shared_units)
             list(LENGTH client_units before)
             list(REMOVE_ITEM client_units "${unit}")
