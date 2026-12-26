@@ -306,6 +306,15 @@ void buildgl_bindSamplerObject(int texunit, int32_t pth_method)
     }
 }
 
+#ifdef __ANDROID__
+#include "android_unproject.h"
+
+int buildgl_unprojectMatrixToViewport(vec3f_t win, const float *modelMatrix, const float *projMatrix, const int *viewport, float *objx, float *objy, float *objz)
+{
+    float const window[3] = { win.x, win.y, win.z };
+    return AndroidMath_unproject(window, modelMatrix, projMatrix, viewport, objx, objy, objz);
+}
+#else
 static inline void buildgl_multMatrix4f(const float *a, const float *b, float *r)
 {
     for (int i=0, j; i<4; i++)
@@ -414,6 +423,7 @@ int buildgl_unprojectMatrixToViewport(vec3f_t win, const float *modelMatrix, con
 
     return 1;
 }
+#endif
 
 void buildgl_setPerspective(float fovy, float aspect, float zNear, float zFar)
 {
