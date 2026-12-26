@@ -17,6 +17,9 @@ Ken Silverman's official web site: http://www.advsys.net/ken
 #include "kplib.h"
 #include "mdsprite.h"
 #include "polymost.h"
+#ifdef __ANDROID__
+#include "android_texture_mip.h"
+#endif
 #include "microprofile.h"
 #include "tilepacker.h"
 #include "colmatch.h"
@@ -1855,6 +1858,10 @@ void uploadtexture(int32_t doalloc, vec2_t siz, int32_t texfmt,
         vec2_t const siz3 = { max(1, siz2.x >> 1), max(1, siz2.y >> 1) };  // this came from the GL_ARB_texture_non_power_of_two spec
         //x3 = ((x2+1)>>1); y3 = ((y2+1)>>1);
 
+#ifdef __ANDROID__
+        static_assert(sizeof(coltype) == 4 && offsetof(coltype, a) == 3);
+        AndroidTexture_mipRGBA8(pic, siz2.x, siz2.y);
+#else
         for (bssize_t y=0; y<siz3.y; y++)
         {
             coltype *wpptr = &pic[y*siz3.x];
@@ -1888,6 +1895,7 @@ void uploadtexture(int32_t doalloc, vec2_t siz, int32_t texfmt,
                 //if (wpptr->a) wpptr->a = 255;
             }
         }
+#endif
 
         if (!nomiptransfix)
         {

@@ -983,6 +983,27 @@ void polymost_glinit()
     string(REPLACE "    if (!gotcache && glinfo.texcompr && glusetexcache && glusetexcompr == 2 && dapic < MAXUSERTILES)"
         "    if (!gotcache && waloff[dapic] && glinfo.texcompr && glusetexcache && glusetexcompr == 2 && dapic < MAXUSERTILES)"
         polymost_contents "${polymost_contents}")
+    # Share only the RGBA reduction. Refuse to replace a divergent upstream loop.
+    set(mip_source "${EDUKE_ROOT}/source/build/src/polymost.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${mip_source}")
+    file(READ "${mip_source}" mip_source_text)
+    string(FIND "${polymost_contents}" "        for (bssize_t y=0; y<siz3.y; y++)" mip_begin)
+    string(FIND "${polymost_contents}" "        if (!nomiptransfix)" mip_end)
+    if(mip_begin LESS 0 OR mip_end LESS mip_begin)
+        message(FATAL_ERROR "Missing NBlood mip reduction")
+    endif()
+    math(EXPR mip_length "${mip_end} - ${mip_begin}")
+    string(SUBSTRING "${polymost_contents}" ${mip_begin} ${mip_length} mip_loop)
+    string(STRIP "${mip_loop}" mip_body)
+    string(FIND "${mip_source_text}" "#else\n        ${mip_body}\n#endif" mip_match)
+    if(mip_match LESS 0)
+        message(FATAL_ERROR "NBlood mip reduction differs from Build")
+    endif()
+    string(REPLACE "${mip_loop}" [=[        static_assert(sizeof(coltype) == 4 && offsetof(coltype, a) == 3);
+        AndroidTexture_mipRGBA8(pic, siz2.x, siz2.y);
+
+]=] polymost_contents "${polymost_contents}")
+    set(polymost_contents "#include \"${EDUKE_ROOT}/source/build/include/android_texture_mip.h\"\n${polymost_contents}")
     set(polymost_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-polymost.cpp")
     nblood_diagnostics(polymost_contents)
     file(CONFIGURE OUTPUT "${polymost_generated}" CONTENT "${polymost_contents}" @ONLY)
