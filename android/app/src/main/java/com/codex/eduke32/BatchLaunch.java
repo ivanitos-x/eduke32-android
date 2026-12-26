@@ -84,6 +84,9 @@ final class BatchLaunch {
         return parse(source,root,game,mp3,false);
     }
     static BatchLaunch parse(String source,File root,GamePreset game,boolean mp3,boolean editing)throws IOException{
+        return parseTree(source,ResourceTree.local(root),game,mp3,editing);
+    }
+    static BatchLaunch parseTree(String source,ResourceTree root,GamePreset game,boolean mp3,boolean editing)throws IOException{
         BatchLaunch result=new BatchLaunch();
         if (game == GamePreset.SHADOWWARRIOR && source.trim().isEmpty()) return result;
         boolean found=false;
@@ -106,9 +109,9 @@ final class BatchLaunch {
                 if(words.size()==2 && words.get(0).equalsIgnoreCase("/d"))words.remove(0);
                 if(words.size()!=1)throw new IOException("Expected cd /d folder");
                 String dir=words.get(0);
-                scoped(root,dir);
+                checkResource(root,dir);
                 if(!dir.equals("./") && !dir.equals("."))result.cwd+=(dir.startsWith("./")?dir.substring(2):dir)+"/";
-                scoped(root,result.cwd);
+                checkResource(root,result.cwd);
                 continue;
             }
             if(game==GamePreset.SHADOWWARRIOR && exe.matches("(sw|voidsw)([.]exe)?"))exe="eduke32";
@@ -120,7 +123,7 @@ final class BatchLaunch {
         if(!found)throw new IOException("Expected eduke32");
         for(Map.Entry<String,String> request:result.requested.entrySet()){
             String flag=request.getKey(), value=request.getValue();
-            MapCatalog catalog=MapCatalog.load(root,game,result.mounts,flag,result.script);
+            MapCatalog catalog=MapCatalog.loadTree(root,game,result.mounts,flag,result.script);
             result.catalogs.put(flag,catalog);
             if(!mp3 && flag.equals("-music"))
                 catalog.names.values().removeIf(n->n.toLowerCase(Locale.ROOT).endsWith(".mp3"));
@@ -131,7 +134,7 @@ final class BatchLaunch {
                 result.warnings.add(game==GamePreset.NBLOOD?"NBlood has no MP3 decoder":"MP3 playback is disabled");
                 continue;
             }
-            String resolved=catalog.resolve(root,value);
+            String resolved=catalog.resolveTree(root,value);
             if(!editing && resolved==null && flag.equals("-d"))
                 throw new IOException("Demo unavailable or incompatible: "+value);
             if(resolved==null){result.warnings.add("Unavailable or incompatible "+flag+" file: "+value);continue;}
@@ -152,11 +155,11 @@ final class BatchLaunch {
             result.warnings.add("MIDI bank only applies to MIDI tracks");
         }
         if(result.maps!=null){
-            result.maps=MapCatalog.load(root,game,result.mounts);
+            result.maps=MapCatalog.loadTree(root,game,result.mounts);
             String resolved=result.map==null?null:result.maps.names.get(result.map);
             if(resolved==null && result.map!=null && (result.map.contains("/") || result.map.contains("\\"))){
-                File loose=scoped(root,result.map);
-                if(loose!=null && loose.isFile() && loose.length()>0 && result.map.toLowerCase(Locale.ROOT).endsWith(".map")
+                String loose=ResourceTree.relative(result.map);
+                if(root!=null && root.isFile(loose) && root.length(loose)>0 && result.map.toLowerCase(Locale.ROOT).endsWith(".map")
                         && result.map.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<240)resolved=result.map;
             }
             if(resolved==null)result.warnings.add(result.map==null?"-map needs a map":"Unavailable map: "+result.map);
@@ -170,6 +173,8 @@ final class BatchLaunch {
         return result;
     }
 
+    private static void checkResource(ResourceTree root,String path)throws IOException{ResourceTree.relative(path);if(root!=null)root.check(path);}
+
     static String option(String word){
         String flag=word.toLowerCase(Locale.ROOT);
         if(Arrays.asList(FLAGS).contains(flag))return flag;
@@ -178,7 +183,7 @@ final class BatchLaunch {
     static boolean repeatable(String flag){return flag.equals("-j") || flag.equals("-g");}
     static boolean takesValue(String flag){return !flag.equals("-debug") && !flag.equals("-forcegl");}
 
-    private void validate(List<String> words,File root,GamePreset game)throws IOException {
+    private void validate(List<String> words,ResourceTree root,GamePreset game)throws IOException {
         Set<String> seen=new HashSet<>();
         for(int i=0;i<words.size();i++){
             String raw=words.get(i), flag=raw.toLowerCase(Locale.ROOT);
@@ -196,9 +201,9 @@ final class BatchLaunch {
             } else if(i+1<words.size() && !words.get(i+1).startsWith("-"))value=words.get(++i);
             if(definition(flag)){
                 if(!value.isEmpty()){
-                    scoped(root,value);
+                    checkResource(root,value);
                     value=cwd+value;
-                    scoped(root,value);
+                    checkResource(root,value);
                     if(flag.equals("-x"))script=true;
                 }
                 requested.put(flag,value);
@@ -210,9 +215,9 @@ final class BatchLaunch {
                 if(flag.equals("-midibank") && game==GamePreset.EXHUMED)
                     throw new IOException("Exhumed uses CD audio, not a MIDI bank");
                 if(!value.isEmpty()){
-                    scoped(root,value);
+                    checkResource(root,value);
                     value=cwd+value;
-                    scoped(root,value);
+                    checkResource(root,value);
                     String lower=value.toLowerCase(Locale.ROOT);
                     if(flag.equals("-d") && !MapCatalog.demoType(game,lower))
                         throw new IOException("Incompatible demo format for "+game.title);
@@ -230,18 +235,18 @@ final class BatchLaunch {
 
                 maps=new MapCatalog();
                 if(!value.isEmpty()){
-                    scoped(root,value);
+                    checkResource(root,value);
                     map=cwd+value;
-                    scoped(root,map);
+                    checkResource(root,map);
                 }
                 continue;
             }
             if(value.isEmpty()){warnings.add(flag+" needs a path");continue;}
-            scoped(root,value);
+            checkResource(root,value);
             value=cwd+value;
-            File file=scoped(root,value);
+            String file=ResourceTree.relative(value);
             boolean dir=flag.equals("-j")||flag.equals("-game_dir");
-            if(file==null || !(dir?file.isDirectory():file.isFile())){
+            if(root==null || !(dir?root.isDirectory(file):root.isFile(file))){
                 warnings.add("Unavailable: "+value);
                 continue;
             }

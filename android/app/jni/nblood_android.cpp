@@ -59,6 +59,7 @@ bool NBloodDrawPolymerVoxel(tspriteptr_t sprite)
     return (unsigned)voxelId < MAXVOXELS && polymer_voxdraw(voxmodels[voxelId], sprite, voxelId);
 }
 #endif
+#include "../../../source/build/include/android_core_input.h"
 #include "../../../source/build/include/android_touch_input.h"
 
 #include "../../../source/build/include/android_map_gestures.inc"
@@ -129,6 +130,10 @@ static int LaunchBlood(int argc, char **argv)
     char *arguments[] = {program, useCurrentDirectory, searchDirectory.data(),
                          argc == 5 ? argv[3] : nullptr, argc == 5 ? argv[4] : nullptr, nullptr};
     loadTouchSensitivity();
+    if(getenv("EDUKE32_SAF_READ_TREE")){
+        char *scoped[]={program,useCurrentDirectory,argc==5?argv[3]:nullptr,argc==5?argv[4]:nullptr,nullptr};
+        return nblood_android_main(argc-1,scoped);
+    }
     return nblood_android_main(argc, arguments);
 }
 
@@ -175,17 +180,14 @@ void key(SDL_Scancode scancode, bool down)
 void action(int number, bool down)
 {
     if (number < 0 || number >= NUMGAMEFUNCTIONS) return;
+    if (!CoreInput::updateHolders(actionHolders[number], down)) return;
     uint64_t const mask = uint64_t{1} << number;
-    auto &holders = actionHolders[number];
     if (down)
     {
-        if (holders++ == 0)
-        {
-            buttons.fetch_or(mask);
-            pressed.fetch_or(mask);
-        }
+        buttons.fetch_or(mask);
+        pressed.fetch_or(mask);
     }
-    else if (holders && --holders == 0) buttons.fetch_and(~mask);
+    else buttons.fetch_and(~mask);
 }
 }
 

@@ -199,6 +199,27 @@ void AndroidReportDisplay(const char *gpu, int renderer, int width, int height, 
         game.env->DeleteLocalRef(name);
     }
 }
+
+void AndroidReportTileInspector(const char *line, const char *caption, int width, int height, const uint32_t *argb)
+{
+    GameActivity game;
+    if (auto id = game.method("updateTileInspector", "(Ljava/lang/String;Ljava/lang/String;II[I)V"))
+    {
+        auto text = game.env->NewStringUTF(line ? line : "");
+        auto title = game.env->NewStringUTF(caption ? caption : "");
+        jintArray data = nullptr;
+        if (argb && width > 0 && height > 0 && width <= 96 && height <= 96) {
+            data = game.env->NewIntArray(width*height);
+            if (data)
+                game.env->SetIntArrayRegion(data, 0, width*height, reinterpret_cast<const jint *>(argb));
+        }
+        if (text && title && !game.env->ExceptionCheck())
+            game.env->CallVoidMethod(game.activity, id, text, title, width, height, data);
+        if (data) game.env->DeleteLocalRef(data);
+        if (title) game.env->DeleteLocalRef(title);
+        if (text) game.env->DeleteLocalRef(text);
+    }
+}
 #endif
 
 extern "C" JNIEXPORT void JNICALL

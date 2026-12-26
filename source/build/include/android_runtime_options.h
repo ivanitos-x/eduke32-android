@@ -1,4 +1,5 @@
 #pragma once
+#include <stdint.h>
 
 bool AndroidInteractiveEnabled();
 bool AndroidShowUseEnabled();
@@ -24,6 +25,8 @@ inline void AndroidApplyMusicMp3(bool enabled)
 bool AndroidDiagnosticsEnabled();
 void AndroidSetDiagnostics(bool enabled);
 void AndroidReportDisplay(const char *gpu, int renderer, int width, int height, int fps, int hz);
+// Render/game-thread-only diagnostic snapshot; pixel data is copied synchronously.
+void AndroidReportTileInspector(const char *line, const char *caption, int width, int height, const uint32_t *argb);
 #else
 inline bool AndroidDiagnosticsEnabled() { return false; }
 #endif

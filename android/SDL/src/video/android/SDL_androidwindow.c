@@ -82,9 +82,17 @@ int Android_CreateWindow(_THIS, SDL_Window *window)
        incompatible with vkCreateAndroidSurfaceKHR */
 #ifdef SDL_VIDEO_OPENGL_EGL
     if (window->flags & SDL_WINDOW_OPENGL) {
+        data->drawable_generation = 1;
+        /* Publish the window for lifecycle callbacks during driver setup. */
+        window->driverdata = data;
+        Android_Window = window;
+        SDL_UnlockMutex(Android_ActivityMutex);
         data->egl_surface = SDL_EGL_CreateSurface(_this, (NativeWindowType)data->native_window);
-
+        SDL_LockMutex(Android_ActivityMutex);
         if (data->egl_surface == EGL_NO_SURFACE) {
+            Android_Window = NULL;
+            window->driverdata = NULL;
+            if (data->pending_window) ANativeWindow_release(data->pending_window);
             ANativeWindow_release(data->native_window);
             SDL_free(data);
             retval = -1;
@@ -110,16 +118,15 @@ void Android_SetWindowTitle(_THIS, SDL_Window *window)
 
 void Android_SetWindowFullscreen(_THIS, SDL_Window *window, SDL_VideoDisplay *display, SDL_bool fullscreen)
 {
+    /* SetWindowStyle may wait for a UI resize callback taking this lock. */
+    if (window == Android_Window && !window->is_destroying) {
+        Android_JNI_SetWindowStyle(fullscreen);
+    }
     SDL_LockMutex(Android_ActivityMutex);
 
     if (window == Android_Window) {
         SDL_WindowData *data;
         int old_w, old_h, new_w, new_h;
-
-        /* If the window is being destroyed don't change visible state */
-        if (!window->is_destroying) {
-            Android_JNI_SetWindowStyle(fullscreen);
-        }
 
         /* Ensure our size matches reality after we've executed the window style change.
          *
@@ -172,29 +179,26 @@ void Android_SetWindowResizable(_THIS, SDL_Window *window, SDL_bool resizable)
 
 void Android_DestroyWindow(_THIS, SDL_Window *window)
 {
+    SDL_WindowData *data = NULL;
+    /* EDuke32: detach before driver teardown so UI callbacks see no window
+       while SDL's video thread releases the last surface. */
     SDL_LockMutex(Android_ActivityMutex);
-
     if (window == Android_Window) {
         Android_Window = NULL;
-
-        if (window->driverdata) {
-            SDL_WindowData *data = (SDL_WindowData *)window->driverdata;
-
-#ifdef SDL_VIDEO_OPENGL_EGL
-            if (data->egl_surface != EGL_NO_SURFACE) {
-                SDL_EGL_DestroySurface(_this, data->egl_surface);
-            }
-#endif
-
-            if (data->native_window) {
-                ANativeWindow_release(data->native_window);
-            }
-            SDL_free(window->driverdata);
-            window->driverdata = NULL;
-        }
+        data = (SDL_WindowData *)window->driverdata;
+        window->driverdata = NULL;
     }
-
     SDL_UnlockMutex(Android_ActivityMutex);
+    if (data) {
+#ifdef SDL_VIDEO_OPENGL_EGL
+        if (data->egl_surface != EGL_NO_SURFACE) {
+            SDL_EGL_DestroySurface(_this, data->egl_surface);
+        }
+        if (data->pending_window) ANativeWindow_release(data->pending_window);
+#endif
+        if (data->native_window) ANativeWindow_release(data->native_window);
+        SDL_free(data);
+    }
 }
 
 SDL_bool Android_GetWindowWMInfo(_THIS, SDL_Window *window, SDL_SysWMinfo *info)

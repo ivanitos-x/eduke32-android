@@ -47,35 +47,26 @@ int Android_GLES_MakeCurrent(_THIS, SDL_Window *window, SDL_GLContext context)
 
 SDL_GLContext Android_GLES_CreateContext(_THIS, SDL_Window *window)
 {
-    SDL_GLContext ret;
-
+    /* EDuke32: surface lifetime belongs to the video thread. Never keep
+       the UI input lock across an EGL call, including context recovery. */
+    EGLSurface surface;
     Android_ActivityMutex_Lock_Running();
-
-    ret = SDL_EGL_CreateContext(_this, ((SDL_WindowData *)window->driverdata)->egl_surface);
-
+    surface = ((SDL_WindowData *)window->driverdata)->egl_surface;
     SDL_UnlockMutex(Android_ActivityMutex);
-
-    return ret;
+    return SDL_EGL_CreateContext(_this, surface);
 }
 
 int Android_GLES_SwapWindow(_THIS, SDL_Window *window)
 {
-    int retval;
-
+    SDL_WindowData *data;
+    EGLSurface surface;
     SDL_LockMutex(Android_ActivityMutex);
-
-    /* The following two calls existed in the original Java code
-     * If you happen to have a device that's affected by their removal,
-     * please report to our bug tracker. -- Gabriel
-     */
-
-    /*_this->egl_data->eglWaitNative(EGL_CORE_NATIVE_ENGINE);
-    _this->egl_data->eglWaitGL();*/
-    retval = SDL_EGL_SwapBuffers(_this, ((SDL_WindowData *)window->driverdata)->egl_surface);
-
+    data = (SDL_WindowData *)window->driverdata;
+    surface = data && !data->surface_invalid && !data->backup_done ? data->egl_surface : EGL_NO_SURFACE;
     SDL_UnlockMutex(Android_ActivityMutex);
-
-    return retval;
+    /* A compositor fence may wait indefinitely. The UI can still send
+       touch, focus, resize and pause while the video thread is here. */
+    return surface == EGL_NO_SURFACE ? 0 : SDL_EGL_SwapBuffers(_this, surface);
 }
 
 int Android_GLES_LoadLibrary(_THIS, const char *path)

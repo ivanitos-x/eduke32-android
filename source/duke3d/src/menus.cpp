@@ -33,6 +33,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 #include "demo.h"
 #include "duke3d.h"
+#include "android_linked_water.h"
 #include "in_android.h"
 #include "input.h"
 #include "osdcmds.h"
@@ -908,7 +909,14 @@ static MenuEntry_t *MEL_VIDEOSETUP[] = {
     &ME_VIDEOSETUP_APPLY,
 };
 #endif
+#if defined(__ANDROID__) && defined(POLYMER)
+static MenuOption_t MEO_ANDROID_TRANSPARENT_WATER = MAKE_MENUOPTION(&MF_Redfont, &MEOS_OffOn, &pr_linkedwater);
+static MenuEntry_t ME_ANDROID_TRANSPARENT_WATER = MAKE_MENUENTRY("Transparent Water:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_ANDROID_TRANSPARENT_WATER, Option);
+#endif
 static MenuEntry_t *MEL_DISPLAYSETUP[] = {
+#if defined(__ANDROID__) && defined(POLYMER)
+    &ME_ANDROID_TRANSPARENT_WATER,
+#endif
     &ME_DISPLAYSETUP_SCREENSETUP,
     &ME_DISPLAYSETUP_COLORCORR,
 #if defined(__ANDROID__) || !defined(EDUKE32_ANDROID_MENU)
@@ -2698,6 +2706,9 @@ static void Menu_Pre(MenuID_t cm)
         break;
 
     case MENU_DISPLAYSETUP:
+#if defined(__ANDROID__) && defined(POLYMER)
+        MenuEntry_HideOnCondition(&ME_ANDROID_TRANSPARENT_WATER, videoGetRenderMode()!=REND_POLYMER);
+#endif
         Menu_PopulateLanguages();
         MenuEntry_HideOnCondition(&ME_DISPLAYSETUP_VOXELS, !g_haveVoxels);
 #ifdef USE_OPENGL
@@ -2802,6 +2813,7 @@ static void Menu_Pre(MenuID_t cm)
     {
 #ifdef __ANDROID__
         Menu_UpdateAndroidVideoSetup();
+        MenuEntry_HideOnCondition(&ME_VIDEOSETUP_APPLY, true);
 #else
         Menu_PopulateVideoSetup();
 #endif
@@ -4435,6 +4447,12 @@ static int32_t Menu_EntryOptionModify(MenuEntry_t *entry, int32_t newOption)
 static void Menu_EntryOptionDidModify(MenuEntry_t *entry)
 {
 #ifdef __ANDROID__
+    if (entry == &ME_ANDROID_RENDERER)
+        Menu_ApplyAndroidRenderer();
+#if defined(POLYMER)
+    if (entry == &ME_ANDROID_TRANSPARENT_WATER)
+        CONFIG_WriteSetup(0);
+#endif
     if (entry == &ME_VIDEOSETUP_FRAMELIMIT)
         Menu_ApplyAndroidFrameLimit();
     Menu_ApplyRuntimeOption(entry);

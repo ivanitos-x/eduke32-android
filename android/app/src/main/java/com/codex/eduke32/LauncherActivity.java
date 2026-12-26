@@ -50,6 +50,7 @@ public class LauncherActivity extends Activity {
 
     private File baseConfigDir() { return new File(getFilesDir(), ".config/eduke32"); }
     private File presetConfigDir() {
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT)return scopedProfile(preset,safPrefFor(preset));
         if (preset == GamePreset.SHADOWWARRIOR) return new File(baseConfigDir(), "presets/shadowwarrior");
         File direct=DirectGameStorage.selected(this,preset);
         if (direct != null && preset == GamePreset.NBLOOD) return new File(direct, "nblood-android");
@@ -177,8 +178,10 @@ public class LauncherActivity extends Activity {
     private void nameCustomPreset(String existingId) {
         org.json.JSONObject entries = customPresets();
         org.json.JSONObject existing = existingId == null ? null : entries.optJSONObject(existingId);
-        File folder = DirectGameStorage.selected(this, preset);
-        if (existing == null && folder == null) {
+        boolean scoped=org.libsdl.app.BuildConfig.SAF_EXPERIMENT;
+        File folder = scoped?null:DirectGameStorage.selected(this, preset);
+        String uri=scoped?safPref("saf_tree"):"";
+        if (existing == null && (scoped?uri.isEmpty():folder==null)) {
             Toast.makeText(this, "Select a game folder first", Toast.LENGTH_LONG).show();
             return;
         }
@@ -186,7 +189,7 @@ public class LauncherActivity extends Activity {
         String batch = getSharedPreferences("launcher_settings", MODE_PRIVATE).getString(gameId + "_batch", "");
         android.widget.EditText name = new android.widget.EditText(this);
         name.setSingleLine(true);
-        name.setText(existing == null ? folder.getName() : existing.optString("name"));
+        name.setText(existing == null ? (scoped?safFolderLabel("saf_tree"):folder.getName()) : existing.optString("name"));
         LinearLayout panel = presetDialogContent(existing == null ? "Save as preset" : "Rename preset");
         name.setTextColor(0xFFF4F6F8);
         name.setBackgroundTintList(ColorStateList.valueOf(0xFF70B3FF));
@@ -202,7 +205,8 @@ public class LauncherActivity extends Activity {
                 org.json.JSONObject entry = existing == null ? new org.json.JSONObject() : existing;
                 if (existing == null) {
                     entry.put("game", gameId);
-                    entry.put("folder", folder.getAbsolutePath());
+                    if(scoped)entry.put("saf_uri",uri);
+                    else entry.put("folder", folder.getAbsolutePath());
                     entry.put("batch", batch);
                 }
                 entry.put("name", title);
@@ -284,6 +288,13 @@ public class LauncherActivity extends Activity {
         android.content.SharedPreferences settings = getSharedPreferences("launcher_settings", MODE_PRIVATE);
         String savedId = settings.getString("active_custom_preset", null);
         if ("".equals(savedId)) return "";
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){
+            if(savedId==null)return "";
+            org.json.JSONObject entry=presets.optJSONObject(savedId);
+            return entry!=null&&preset.id.equals(entry.optString("game"))
+                    &&safPref("saf_tree").equals(entry.optString("saf_uri"))
+                    &&settings.getString(preset.id+"_batch","").equals(entry.optString("batch"))?savedId:"";
+        }
         File folder = DirectGameStorage.selected(this, preset);
         if (folder == null) return "";
         String batch = settings.getString(preset.id + "_batch", "");
@@ -303,6 +314,28 @@ public class LauncherActivity extends Activity {
             GamePreset base = GamePreset.fromId(entry.getString("game"));
             if (!base.id.equals(entry.getString("game")) || !available(base))
                 throw new java.io.IOException("This game is unavailable");
+            if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){
+                String uri=entry.optString("saf_uri");
+                if(!hasScopedGrant(uri)) {
+                    pendingScopedCustom=id;
+                    Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    if(android.os.Build.VERSION.SDK_INT>=26)
+                        picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI,DocumentsContract.buildDocumentUri(Uri.parse(uri).getAuthority(),DocumentsContract.getTreeDocumentId(Uri.parse(uri))));
+                    Toast.makeText(this,"Grant access to "+DocumentsContract.getTreeDocumentId(Uri.parse(uri)),Toast.LENGTH_LONG).show();
+                    startActivityForResult(picker,PICK_SAF_CUSTOM);
+                    return false;
+                }
+                String batch=entry.optString("batch");
+                if(!batch.isEmpty()){
+                    if(!batch.equals(new File(batch).getName()))throw new java.io.IOException("Invalid saved BAT name");
+                    new SafReadTree(this,Uri.parse(uri)).resourceTree().readText(batch,65536);
+                }
+                getSharedPreferences("launcher_settings",MODE_PRIVATE).edit()
+                    .putString(base.id+"_saf_tree",uri).putString("game_preset",base.id)
+                    .putString(base.id+"_batch",batch).putString("active_custom_preset",id).apply();
+                showLauncher();return true;
+            }
             File folder = new File(entry.getString("folder"));
             if (!folder.isAbsolute() || !folder.isDirectory())
                 throw new java.io.IOException("The saved game folder is missing");
@@ -348,6 +381,15 @@ public class LauncherActivity extends Activity {
 
     private boolean selectBuiltInPreset(GamePreset base) {
         try {
+            if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){
+                android.content.SharedPreferences settings=getSharedPreferences("launcher_settings",MODE_PRIVATE);
+                String uri=settings.getString(base.id+"_builtin_saf_tree",safPrefFor(base));
+                settings.edit().putString(base.id+"_saf_tree",uri)
+                    .putString(base.id+"_builtin_saf_tree",uri)
+                    .putString("game_preset",base.id).putString("active_custom_preset","")
+                    .putString(base.id+"_batch",settings.getString(base.id+"_builtin_batch","")).apply();
+                return true;
+            }
             rememberBuiltInPreset(base);
             android.content.SharedPreferences settings = getSharedPreferences("launcher_settings", MODE_PRIVATE);
             String folder = settings.getString(base.id + "_builtin_folder", "");
@@ -386,6 +428,13 @@ public class LauncherActivity extends Activity {
     }
 
     private String readBatch(File root,String name)throws java.io.IOException {
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){
+            SafReadTree scoped=safTree("saf_tree");
+            if(scoped==null)throw new java.io.IOException("Select a game folder");
+            ResourceTree resources=scoped.resourceTree();
+            if(!resources.isFile(name))return scoped.recoverBatch(name);
+            return resources.readText(name,65536);
+        }
         File file=BatchLaunch.scoped(root,name);
         if(file!=null && !file.exists() && presetBackup!=null){
             File backups=StorageText.batchBackups(root,presetBackup.recoveryDirectory());
@@ -401,6 +450,20 @@ public class LauncherActivity extends Activity {
         return folder==null?presetConfigDir():new File(folder);
     }
 
+    private ResourceTree argumentResources(File root){
+        if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT)return ResourceTree.local(root);
+        SafReadTree tree=safTree("saf_tree");
+        return tree==null?null:tree.resourceTree();
+    }
+    private String[] argumentScripts(File root)throws java.io.IOException{
+        if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT)return BatchLaunch.scripts(root);
+        ResourceTree tree=argumentResources(root);
+        if(tree==null)throw new java.io.IOException("Select a game folder");
+        java.util.List<String> files=new java.util.ArrayList<>();
+        for(String name:tree.list(""))if(name.toLowerCase(java.util.Locale.ROOT).endsWith(".bat")&&tree.isFile(name))files.add(name);
+        java.util.Collections.sort(files,String.CASE_INSENSITIVE_ORDER);
+        return files.toArray(new String[0]);
+    }
     private TextView launchChip(String text,boolean resource,int pad){
         TextView chip=new TextView(this);
         chip.setText(text);
@@ -569,10 +632,10 @@ public class LauncherActivity extends Activity {
             buttons[action].setOnClickListener(v->{
                 String titleText=load?"Load BAT":"Save As";
                 try {
-                    String[] names=BatchLaunch.scripts(root);
+                    String[] names=argumentScripts(root);
                     if(!load){saveBatch(root,names,input.getText().toString(),finishSave);return;}
-                    File backups=StorageText.batchBackups(root,presetBackup.recoveryDirectory());
-                    if(backups.isDirectory()){
+                    File backups=presetBackup==null?null:StorageText.batchBackups(root,presetBackup.recoveryDirectory());
+                    if(backups!=null&&backups.isDirectory()){
                         batchDialog().setTitle(titleText)
                                 .setItems(names,(d,i)->loadBatchIntoEditor(root,names[i],input))
                                 .setNeutralButton("Restore BAT",(d,w)->restoreBatch(root,backups,input))
@@ -620,7 +683,7 @@ public class LauncherActivity extends Activity {
             int end=input.getSelectionStart();
             if(end<0 || worker.isShutdown())return;
             worker.execute(()->{
-                ArgumentHints hints=new ArgumentHints(text,end,root,game,org.libsdl.app.BuildConfig.DIAGNOSTICS,mp3Enabled());
+                ArgumentHints hints=new ArgumentHints(text,end,argumentResources(root),game,org.libsdl.app.BuildConfig.DIAGNOSTICS,mp3Enabled());
                 runOnUiThread(()->{
                     if(ticket!=revision[0] || !dialog.isShowing())return;
                     int color=hints.error?0xffff5656:hints.warning?0xffffbd33:0xfff4f6f8;
@@ -799,6 +862,12 @@ public class LauncherActivity extends Activity {
             File target=new File(root,n);
             Runnable write=()->{
                 try {
+                    if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){
+                        SafReadTree tree=safTree("saf_tree");
+                        if(tree==null)throw new java.io.IOException("Select game folder");
+                        tree.writeBatch(n,source);
+                        selectSavedBatch(n);dialog.dismiss();finishSave.run();return;
+                    }
                     if(!BatchLaunch.scoped(root,n).equals(new File(root.getCanonicalFile(),n)))
                         throw new java.io.IOException("Linked file");
                     StorageText.saveBatch(target,source,presetBackup.recoveryDirectory());
@@ -807,7 +876,7 @@ public class LauncherActivity extends Activity {
                     finishSave.run();
                 }catch(Exception e){name.setError(e.getMessage());}
             };
-            if(target.exists())batchDialog().setMessage("Overwrite "+n+"?")
+            if(target.exists() || (org.libsdl.app.BuildConfig.SAF_EXPERIMENT && java.util.Arrays.asList(names).stream().anyMatch(oldName->oldName.equalsIgnoreCase(n))))batchDialog().setMessage("Overwrite "+n+"?")
                     .setPositiveButton("Overwrite",(d,w)->write.run()).setNegativeButton("Cancel",null).show();
             else write.run();
         });
@@ -876,13 +945,16 @@ public class LauncherActivity extends Activity {
     }
     private void launchError(String message) { Toast.makeText(this,message,Toast.LENGTH_LONG).show(); }
 
-    private String addonKey(){return "addon:"+argumentKey()+":"+resourceRoot().getAbsolutePath();}
+    private String addonKey(){return "addon:"+argumentKey()+":"+(org.libsdl.app.BuildConfig.SAF_EXPERIMENT?safPref("saf_tree"):resourceRoot().getAbsolutePath());}
+    private java.util.List<AddonCatalog.Choice> findAddons(){
+        return org.libsdl.app.BuildConfig.SAF_EXPERIMENT?AddonCatalog.findTree(preset,argumentResources(resourceRoot())):AddonCatalog.find(preset,resourceRoot());
+    }
     private AddonCatalog.Choice selectedAddon(){
-        return AddonCatalog.selected(AddonCatalog.find(preset,resourceRoot()),
+        return AddonCatalog.selected(findAddons(),
                 getSharedPreferences("launcher_settings",MODE_PRIVATE).getString(addonKey(),"original"));
     }
     private void chooseAddon(){
-        java.util.List<AddonCatalog.Choice> choices=AddonCatalog.find(preset,resourceRoot());
+        java.util.List<AddonCatalog.Choice> choices=findAddons();
         if(choices.size()<2){launchError("No complete add-on found.");return;}
         AddonCatalog.Choice current=AddonCatalog.selected(choices,getSharedPreferences("launcher_settings",MODE_PRIVATE).getString(addonKey(),"original"));
         String[] labels=new String[choices.size()];for(int i=0;i<labels.length;i++)labels[i]=preset==GamePreset.NBLOOD&&choices.get(i).id.equals("original")?"Original game (BLOOD.INI)":choices.get(i).title;
@@ -897,7 +969,9 @@ public class LauncherActivity extends Activity {
         final String request = java.util.UUID.randomUUID().toString();
         final String presetKey=argumentKey();
         final GamePreset game = preset;
-        final String folder = readGameDir();
+        final boolean scoped=org.libsdl.app.BuildConfig.SAF_EXPERIMENT;
+        final String scopedUri=scoped?safPrefFor(game):"";
+        final String folder = scoped?(game==GamePreset.NBLOOD||game==GamePreset.SHADOWWARRIOR?"saf://":null):readGameDir();
         final File profile;
         final AddonCatalog.Choice addon;
         final String[] args;
@@ -915,7 +989,7 @@ public class LauncherActivity extends Activity {
             this.renderer=renderer;
             this.emergency=emergency;
             addon=(emergency||injected)?AddonCatalog.ORIGINAL:selectedAddon();
-            File baseProfile=game==GamePreset.SHADOWWARRIOR?presetConfigDir():
+            File baseProfile=scoped?scopedProfile(game,scopedUri):game==GamePreset.SHADOWWARRIOR?presetConfigDir():
                     game==GamePreset.NBLOOD&&folder!=null?new File(folder,"nblood-android"):
                     folder!=null?new File(folder):presetConfigDir();
             profile=game==GamePreset.SHADOWWARRIOR&&!addon.id.equals("original")?
@@ -925,11 +999,16 @@ public class LauncherActivity extends Activity {
             if (!available(game) || !game.id.equals(prefs.getString("game_preset","duke3d"))
                     || (!custom.isEmpty() && !custom.equals(activeCustomPreset(customPresets()))))
                 throw new java.io.IOException("Preset changed or deleted. Select a game again.");
-            if ((folder != null && !new File(folder).isDirectory()) || missingStandaloneData(game,folder)!=null
+            if(scoped){
+                if(!hasScopedGrant(scopedUri))throw new java.io.IOException("Select a game folder");
+                ResourceTree tree=new SafReadTree(LauncherActivity.this,Uri.parse(scopedUri)).resourceTree();
+                for(String name:requiredData(game))if(!tree.isFile(name))throw new java.io.IOException("Missing game data: "+name);
+            }
+            if (!scoped && ((folder != null && !new File(folder).isDirectory()) || missingStandaloneData(game,folder)!=null
                     || (game==GamePreset.BLOODCM && (folder==null || !isBloodCmFolder(new File(folder))))
-                    || (game==GamePreset.DUKE3D && folder==null && !gameData.isFile()))
+                    || (game==GamePreset.DUKE3D && folder==null && !gameData.isFile())))
                 throw new java.io.IOException("Game data missing. Check the selected folder.");
-            if (folder != null) {
+            if (!scoped && folder != null) {
                 if (game == GamePreset.SHADOWWARRIOR) DirectGameStorage.checkReadable(new File(folder));
                 else DirectGameStorage.checkWritable(new File(folder));
             }
@@ -938,7 +1017,7 @@ public class LauncherActivity extends Activity {
             args=AddonCatalog.args(addon,parsed.args);
             debug=parsed.debug && org.libsdl.app.BuildConfig.DIAGNOSTICS;
             org.json.JSONArray key=new org.json.JSONArray(java.util.Arrays.asList(
-                    LaunchIdentity.fields(game.id,custom,folder,profile.getAbsolutePath(),emergency,debug,args)));
+                    LaunchIdentity.fields(game.id,scoped?custom+"|"+scopedUri:custom,folder,profile.getAbsolutePath(),emergency,debug,args)));
             // Renderer is mutable within this session. A change must never hit requestStop.
             signature=key.toString();
         }
@@ -968,7 +1047,7 @@ public class LauncherActivity extends Activity {
         switching=true;
         new Thread(()->{
             try{
-                BatchLaunch parsed=emergency?new BatchLaunch():BatchLaunch.read(source,root,game,mp3Enabled());
+                BatchLaunch parsed=emergency?new BatchLaunch():BatchLaunch.parseTree(source,argumentResources(root),game,mp3Enabled(),false);
                 if(demo!=null && (!parsed.warnings.isEmpty() || parsed.args.isEmpty()))
                     throw new java.io.IOException("Demo unavailable for selected engine");
                 runOnUiThread(()->{
@@ -1053,8 +1132,8 @@ public class LauncherActivity extends Activity {
             if (GameSession.pid(this)!=0) throw new java.io.IOException("A game is already starting.");
             File base=baseConfigDir();
             if(!base.isDirectory()&&!base.mkdirs())throw new java.io.IOException("Cannot create config folder");
-            File direct=DirectGameStorage.selected(this,plan.game);
-            if (direct == null && plan.folder != null) {
+            File direct=plan.scoped?null:DirectGameStorage.selected(this,plan.game);
+            if (!plan.scoped && direct == null && plan.folder != null) {
                 direct = new File(plan.folder);
                 if (plan.game == GamePreset.SHADOWWARRIOR) DirectGameStorage.checkReadable(direct);
                 else DirectGameStorage.checkWritable(direct);
@@ -1063,13 +1142,19 @@ public class LauncherActivity extends Activity {
                 if (plan.game == GamePreset.SHADOWWARRIOR) DirectGameStorage.checkReadable(direct);
                 else DirectGameStorage.checkWritable(direct);
             }
-            if (plan.game == GamePreset.NBLOOD || plan.game == GamePreset.SHADOWWARRIOR) {
+            if (plan.scoped || plan.game == GamePreset.NBLOOD || plan.game == GamePreset.SHADOWWARRIOR) {
                 File profile = plan.profile;
                 if (!profile.isDirectory() && !profile.mkdirs())
                     throw new java.io.IOException("Could not create the game profile");
                 DirectGameStorage.checkWritable(profile);
             }
-            if((!plan.emergency || plan.game == GamePreset.SHADOWWARRIOR) && !writeRendererConfig(plan.emergency ? RendererMode.CLASSIC : plan.renderer, plan.game==GamePreset.SHADOWWARRIOR?plan.profile:presetConfigDir()))
+            if(plan.scoped){
+                SaveFolderSync.prepareScoped(this,plan.game,Uri.parse(plan.scopedUri),plan.profile,plan.addon.id.equals("original"));
+                try{android.system.Os.symlink(new File(baseConfigDir(),"GeneralUser GS SoftSynth v1.44.sf2").getAbsolutePath(),
+                        new File(plan.profile,"generaluser.sf2").getAbsolutePath());}
+                catch(android.system.ErrnoException e){if(e.errno!=android.system.OsConstants.EEXIST)throw e;}
+            }
+            if((!plan.emergency || plan.game == GamePreset.SHADOWWARRIOR) && !writeRendererConfig(plan.emergency ? RendererMode.CLASSIC : plan.renderer, (plan.scoped||plan.game==GamePreset.SHADOWWARRIOR)?plan.profile:presetConfigDir()))
                 throw new java.io.IOException("Could not save renderer settings");
             Intent intent=new Intent(this,GameActivity.class);
             intent.putExtra("game_preset",plan.game.id);
@@ -1080,8 +1165,19 @@ public class LauncherActivity extends Activity {
             intent.putExtra("emergency_start",plan.emergency);
             intent.putExtra("game_arguments",plan.args.clone());
             intent.putExtra("session_debug",plan.debug);
+            if(plan.scoped){
+                intent.putExtra("saf_tree",plan.scopedUri);
+                intent.putExtra("saf_profile",plan.profile.getAbsolutePath());
+                java.util.List<String> directories=new java.util.ArrayList<>();
+                for(int i=0;i<plan.args.length;i++){
+                    String option=plan.args[i];
+                    if(option.regionMatches(true,0,"-j",0,2)&&option.length()>2)directories.add(option.substring(2));
+                    else if((option.equalsIgnoreCase("-game_dir")||option.equalsIgnoreCase("-j"))&&i+1<plan.args.length)directories.add(plan.args[++i]);
+                }
+                intent.putExtra("saf_search_dirs",directories.toArray(new String[0]));
+            }
             if (plan.game==GamePreset.NBLOOD) {
-                intent.putExtra("nblood_data_dir",plan.folder);
+                intent.putExtra("nblood_data_dir",plan.scoped?"saf://":plan.folder);
                 intent.putExtra("nblood_profile_dir",plan.profile.getAbsolutePath());
             }
             if (plan.game == GamePreset.SHADOWWARRIOR)
@@ -1106,23 +1202,40 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        presetBackup = new PresetBackup(this);
-        touchLayoutBackup = new TouchLayoutBackup(this);
-        if (state != null) backupAccessPending = state.getBoolean("backup_access_pending");
+        if (!org.libsdl.app.BuildConfig.SAF_EXPERIMENT) {
+            presetBackup = new PresetBackup(this);
+            touchLayoutBackup = new TouchLayoutBackup(this);
+        }
+        if (state != null) {backupAccessPending = state.getBoolean("backup_access_pending");pendingScopedCustom=state.getString("pending_scoped_custom");}
         if(state!=null && state.containsKey("pending_direct_preset"))pendingDirectPreset=GamePreset.fromId(state.getString("pending_direct_preset"));
         File configDir = new File(getFilesDir(), ".config/eduke32");
         gameData = new File(configDir, "DUKE3D.GRP");
         gameDirMarker = new File(configDir, "android-game-dir.txt");
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT)activateScopedBackup();
         showLauncher();
+    }
+    private void activateScopedBackup() {
+        try {
+            if(!ScopedLauncherBackup.activate(this))return;
+            new TouchLayoutBackup(this).migrate();
+            ScopedLauncherBackup.saveExistingBatRecovery(this);
+        }catch(Exception e){launchError(e.getMessage());}
     }
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putBoolean("backup_access_pending", backupAccessPending);
+        if(pendingScopedCustom!=null)state.putString("pending_scoped_custom",pendingScopedCustom);
         if(pendingDirectPreset!=null)state.putString("pending_direct_preset",pendingDirectPreset.id);
     }
 
     private void syncPresetBackup() {
-        if (presetBackup == null) return;
+        if (presetBackup == null) {
+            if (org.libsdl.app.BuildConfig.SAF_EXPERIMENT && ScopedLauncherBackup.enabled(this)) {
+                try { ScopedLauncherBackup.savePresets(this); new TouchLayoutBackup(this).migrate(); }
+                catch(Exception error){ if(!backupWarningShown){backupWarningShown=true;Toast.makeText(this,"Scoped backup: "+error.getMessage(),Toast.LENGTH_LONG).show();} }
+            }
+            return;
+        }
         try {
             if(!presetBackup.accessible())return;
             try { presetBackup.autoSave(); }
@@ -1195,7 +1308,7 @@ public class LauncherActivity extends Activity {
         banner.setScaleType(ImageView.ScaleType.FIT_CENTER);
         if (preset == GamePreset.BLOODCM) {
             File group = folder == null ? null : childIgnoringCase(new File(folder), "BloodCM.grp");
-            Bitmap artwork = BloodCmArtwork.load(group, new File(getCacheDir(), "bloodcm-banner"));
+            Bitmap artwork = org.libsdl.app.BuildConfig.SAF_EXPERIMENT?BloodCmArtwork.loadTree(argumentResources(resourceRoot())):BloodCmArtwork.load(group, new File(getCacheDir(), "bloodcm-banner"));
             if (artwork != null) banner.setImageBitmap(artwork);
             else banner.setVisibility(View.GONE);
         } else {
@@ -1249,10 +1362,10 @@ public class LauncherActivity extends Activity {
         android.util.TypedValue feedback = new android.util.TypedValue();
         if (getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, feedback, true))
             telegram.setBackgroundResource(feedback.resourceId);
-        telegram.setImageResource(org.libsdl.app.R.drawable.ic_telegram_plane);
+        telegram.setImageResource(org.libsdl.app.R.drawable.ic_launcher_settings);
         telegram.setScaleType(ImageView.ScaleType.CENTER);
-        telegram.setContentDescription("EDuke32 Android on Telegram");
-        telegram.setOnClickListener(view -> openTelegram());
+        telegram.setContentDescription("Launcher settings");
+        telegram.setOnClickListener(view -> openLauncherSettings());
         int telegramTarget = (int) Math.ceil(48 * density);
         header.addView(telegram, new LinearLayout.LayoutParams(telegramTarget, telegramTarget));
 
@@ -1263,6 +1376,7 @@ public class LauncherActivity extends Activity {
                 ? folder != null && missingData == null
                 : preset == GamePreset.BLOODCM
                 ? folder != null && isBloodCmFolder(new File(folder)) : gameData.isFile() || folder != null;
+        if (org.libsdl.app.BuildConfig.SAF_EXPERIMENT) gameReady = hasScopedGrant(safPref("saf_tree"));
         TextView status = new TextView(this);
         status.setText(gameReady ? "✓  Game data ready · "
                 + preset.title
@@ -1273,10 +1387,12 @@ public class LauncherActivity extends Activity {
         File directFolder=DirectGameStorage.selected(this,preset);
         if(directFolder!=null)status.append((preset == GamePreset.SHADOWWARRIOR ? "\nData folder: " : "\nRead/write folder: ")
                 + directFolder.getAbsolutePath());
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT && !safPref("saf_tree").isEmpty())
+            status.append((gameReady?"\nGame folder: ":"\nAccess required to saved folder: ")+safFolderLabel("saf_tree"));
         status.setTextColor(gameReady ? 0xFFB7C4D3 : textSecondary);
         status.setPadding(0, (int) (5 * density), 0, (int) (9 * density));
         content.addView(status, new LinearLayout.LayoutParams(-1, -2));
-        if (gameReady && preset == GamePreset.DUKE3D) {
+        if (gameReady && preset == GamePreset.DUKE3D && !org.libsdl.app.BuildConfig.SAF_EXPERIMENT) {
             final CharSequence folderLine = directFolder == null ? "" : "\nRead/write folder: " + directFolder.getAbsolutePath();
             grpVersionWorker.execute(() -> {
                 String version = detectGrpVersion(folder);
@@ -1293,12 +1409,12 @@ public class LauncherActivity extends Activity {
                         : preset == GamePreset.BLOODCM ? "Select the folder containing BloodCM.grp and blcons"
                         : "Manage game files and custom content",
                 () -> {
-                    if (preset == GamePreset.SHADOWWARRIOR)
+                    if (preset == GamePreset.SHADOWWARRIOR && !org.libsdl.app.BuildConfig.SAF_EXPERIMENT)
                         showLauncherChoices("Shadow Warrior data", new String[]{"Use existing folder", "Import a copy"},
                                 -1, which -> { if (which == 0) chooseGameFolder(); else chooseImportedFolder(); });
                     else chooseGameFolder();
                 }, surface, textPrimary, textSecondary, blue, density);
-        java.util.List<AddonCatalog.Choice> additions=AddonCatalog.find(preset,resourceRoot());
+        java.util.List<AddonCatalog.Choice> additions=findAddons();
         if(additions.size()>1) {
             AddonCatalog.Choice chosen=AddonCatalog.selected(additions,getSharedPreferences("launcher_settings",MODE_PRIVATE).getString(addonKey(),"original"));
             addLauncherAction(content,"ADD",preset==GamePreset.NBLOOD?"Campaign (INI)":"Add-on",preset==GamePreset.NBLOOD&&chosen.id.equals("original")?"Original game (BLOOD.INI)":chosen.title,this::chooseAddon,surface,textPrimary,textSecondary,blue,density);
@@ -1405,14 +1521,60 @@ public class LauncherActivity extends Activity {
         setContentView(stack);
     }
 
+    private void openLauncherSettings() {
+        LinearLayout panel=presetDialogContent("Launcher settings");
+        android.app.Dialog dialog=showPresetDialog(panel);
+        LinearLayout tg=(LinearLayout)presetAction(panel,"TG","Telegram","@duke3dandroid",()->{dialog.dismiss();openTelegram();});
+        View old=tg.getChildAt(0);
+        android.widget.ImageView logo=new android.widget.ImageView(this);
+        logo.setImageResource(org.libsdl.app.R.drawable.ic_telegram_plane);
+        logo.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        logo.setContentDescription("Telegram");
+        android.view.ViewGroup.LayoutParams logoParams=old.getLayoutParams();
+        tg.removeViewAt(0);tg.addView(logo,0,logoParams);
+        presetAction(panel,"i","About","EDuke32 Android",()->{
+            dialog.dismiss();
+            try {
+                android.content.pm.PackageInfo p=getPackageManager().getPackageInfo(getPackageName(),0);
+                batchDialog().setTitle("About EDuke32 Android").setMessage("Version "+p.versionName+" (build "+p.versionCode+")\n"+
+                    (org.libsdl.app.BuildConfig.SAF_EXPERIMENT?"Experimental SAF Debug":org.libsdl.app.BuildConfig.DEBUG?"Debug":"Release")+
+                    "\nBuild Engine game port. Original game data is not included.")
+                    .setPositiveButton("OK",null).show();
+            }catch(Exception e){launchError(e.getMessage());}
+        });
+        presetAction(panel,"UP","Updates","Official stable releases",()->{
+            dialog.dismiss();
+            batchDialog().setTitle("Updates").setMessage(
+                "Open official GitHub Releases to check the latest stable build. "+
+                (org.libsdl.app.BuildConfig.SAF_EXPERIMENT?"This experimental package is separate from Release. ":"")+
+                "No automatic download or installation.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Open releases",(d,w)->{
+                    try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/ivanitos-x/eduke32-android/releases/latest")));}
+                    catch(Exception e){launchError(e.getMessage());}
+                }).show();
+        });
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT)
+            presetAction(panel,"BAK","Select backup folder",
+                ScopedLauncherBackup.selected(this)==null?"Not granted":"Documents/EDuke32",
+                ()->{dialog.dismiss();openScopedBackupSettings();});
+    }
+    private void openScopedBackupSettings() {
+        Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        if(android.os.Build.VERSION.SDK_INT>=26) {
+            Uri initial=ScopedLauncherBackup.selected(this);
+            picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI,initial==null
+                ?DocumentsContract.buildDocumentUri("com.android.externalstorage.documents","primary:Documents"):initial);
+        }
+        startActivityForResult(picker,PICK_SAF_BACKUP);
+    }
     private void openTelegram() {
-        android.net.Uri link = android.net.Uri.parse("https://t.me/duke3dandroid");
+        android.net.Uri link = android.net.Uri.parse("tg://resolve?domain=duke3dandroid");
         Intent view = new Intent(Intent.ACTION_VIEW, link);
         try {
             startActivity(view);
         } catch (android.content.ActivityNotFoundException unavailable) {
-            Intent browser = new Intent(Intent.ACTION_VIEW, link);
-            browser.setSelector(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER));
+            Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse("https://telegram.me/duke3dandroid"));
             try {
                 startActivity(browser);
             } catch (android.content.ActivityNotFoundException noBrowser) {
@@ -1469,7 +1631,7 @@ public class LauncherActivity extends Activity {
         return stagedConfig.renameTo(configFile);
     }
 
-    private static String missingStandaloneData(GamePreset preset, String folder) {
+    private static String[] requiredData(GamePreset preset) {
         String[] required;
         if (preset == GamePreset.REDNECK) required = new String[] {"REDNECK.GRP"};
         else if (preset == GamePreset.EXHUMED) required = new String[] {"STUFF.DAT", "DEMO.VCR", "BOOK.MOV"};
@@ -1480,7 +1642,13 @@ public class LauncherActivity extends Activity {
             System.arraycopy(core, 0, required, 0, core.length);
             for (int i = 0; i < 18; i++) required[core.length + i] = String.format(Locale.ROOT, "TILES%03d.ART", i);
         }
-        else return null;
+        else if(preset==GamePreset.BLOODCM)required=new String[]{"BloodCM.grp","blcons/bloodcm.con"};
+        else required=new String[]{"DUKE3D.GRP"};
+        return required;
+    }
+    private static String missingStandaloneData(GamePreset preset,String folder){
+        if(preset==GamePreset.DUKE3D||preset==GamePreset.BLOODCM)return null;
+        String[] required=requiredData(preset);
         File[] files = folder == null ? null : new File(folder).listFiles();
         java.util.Set<String> available = new java.util.HashSet<>();
         if (files != null) for (File file : files) {
@@ -1744,6 +1912,48 @@ public class LauncherActivity extends Activity {
         }
     }
 
+    private static final int PICK_SAF_FOLDER = 1099, PICK_SAF_MOD=1098, PICK_SAF_BACKUP=1097, PICK_SAF_CUSTOM=1096;
+    private String pendingScopedCustom;
+    private String safPrefFor(GamePreset game){
+        android.content.SharedPreferences settings=getSharedPreferences("launcher_settings",MODE_PRIVATE);
+        String key=game.id+"_saf_tree";
+        String uri=settings.getString(key,null);
+        if(uri==null&&game==GamePreset.DUKE3D){
+            uri=getPreferences(MODE_PRIVATE).getString("saf_tree","");
+            if(!uri.isEmpty())settings.edit().putString(key,uri).putString(game.id+"_builtin_saf_tree",uri).apply();
+        }
+        return uri==null?"":uri;
+    }
+    private String safPref(String key){return key.equals("saf_tree")?safPrefFor(preset):getPreferences(MODE_PRIVATE).getString(key,"");}
+    private boolean hasScopedGrant(String value){
+        if(value==null||value.isEmpty())return false;
+        return SafReadTree.grantFor(this,Uri.parse(value))!=null;
+    }
+    private String safFolderLabel(String key){
+        String value=safPref(key);
+        return value.isEmpty()?"Not selected":android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(value));
+    }
+    private void pickSafFolder(int request){
+        Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        pendingDirectPreset=preset;
+        if(request==PICK_SAF_FOLDER&&android.os.Build.VERSION.SDK_INT>=26) {
+            String existing=safPref("saf_tree");
+            if(!existing.isEmpty()&&!hasScopedGrant(existing))try{
+                Uri u=Uri.parse(existing);
+                picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI,DocumentsContract.buildDocumentUri(u.getAuthority(),DocumentsContract.getTreeDocumentId(u)));
+            }catch(Exception ignored){}
+        }
+        startActivityForResult(picker,request);
+    }
+    private SafReadTree safTree(String key){
+        String value=safPref(key);
+        return !hasScopedGrant(value)?null:new SafReadTree(this,Uri.parse(value));
+    }
+    private File scopedProfile(GamePreset game,String uri){
+        // Each selected tree has its own writable settings, saves and cache.
+        return new File(baseConfigDir(),"saf-profiles/"+game.id+"/"+java.util.UUID.nameUUIDFromBytes(uri.getBytes(StandardCharsets.UTF_8)));
+    }
     private void chooseImportedFolder() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         if (preset == GamePreset.SHADOWWARRIOR)
@@ -1752,6 +1962,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void chooseGameFolder() {
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){pickSafFolder(PICK_SAF_FOLDER);return;}
         pendingDirectPreset = preset;
         if (DirectGameStorage.hasAccess(this)) chooseDirectFolder();
         else DirectGameStorage.requestAccess(this);
@@ -1826,6 +2037,48 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (org.libsdl.app.BuildConfig.SAF_EXPERIMENT) {
+            if(requestCode==PICK_SAF_BACKUP) {
+                if(resultCode==RESULT_OK && data!=null && data.getData()!=null) {
+                    try {
+                        ScopedLauncherBackup.bind(this,data.getData(),data.getFlags());
+                        activateScopedBackup();
+                        showLauncher();
+
+                    } catch(Exception error){launchError(error.getMessage());}
+                }
+                return;
+            }
+            if(requestCode==PICK_SAF_CUSTOM) {
+                String id=pendingScopedCustom;pendingScopedCustom=null;
+                if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null&&id!=null)try {
+                    org.json.JSONObject entry=customPresets().getJSONObject(id);
+                    Uri expected=Uri.parse(entry.getString("saf_uri")), actual=data.getData();
+                    if(!SafReadTree.covers(actual,expected))
+                        throw new java.io.IOException("Select the saved preset folder");
+                    getContentResolver().takePersistableUriPermission(actual,data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+                    selectCustomPreset(id,entry);
+                }catch(Exception e){launchError(e.getMessage());}
+                return;
+            }
+            if((requestCode==PICK_SAF_FOLDER||requestCode==PICK_SAF_MOD) && resultCode==RESULT_OK && data!=null && data.getData()!=null) {
+                try {
+                    getContentResolver().takePersistableUriPermission(data.getData(),data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+                    GamePreset selected=pendingDirectPreset==null?preset:pendingDirectPreset;
+                    pendingDirectPreset=null;
+                    if(requestCode!=PICK_SAF_FOLDER)return;
+                    String uri=data.getData().toString();
+                    String previous=safPrefFor(selected);
+                    if(!previous.isEmpty()&&SafReadTree.covers(Uri.parse(uri),Uri.parse(previous))) {showLauncher();return;}
+                    getSharedPreferences("launcher_settings",MODE_PRIVATE).edit()
+                        .putString(selected.id+"_saf_tree",uri).putString(selected.id+"_builtin_saf_tree",uri)
+                        .putString("active_custom_preset","").putString(selected.id+"_builtin_batch","")
+                        .remove(selected.id+"_batch").apply();
+                    showLauncher();
+                }catch(Exception error){launchError(error.getMessage());}
+            }
+            return;
+        }
         if(requestCode==DirectGameStorage.ACCESS) {
             if (backupAccessPending) {
                 backupAccessPending = false;
@@ -2012,6 +2265,7 @@ public class LauncherActivity extends Activity {
     }
 
     private String readGameDir() {
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT)return null;
         File direct=DirectGameStorage.selected(this,preset);
         if(direct!=null)return direct.getAbsolutePath();
         if ("".equals(getSharedPreferences("launcher_settings", MODE_PRIVATE)

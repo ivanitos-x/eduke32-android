@@ -8,6 +8,17 @@ using namespace CoreInput;
 static std::vector<std::pair<int,int>> events;
 static void emit(int down,int action) { events.emplace_back(down,action); }
 int main() {
+    // NBlood counts repeated downs, including overlapping standard/custom actions.
+    unsigned holders = 0;
+    assert(!updateHolders(holders,false) && holders==0);
+    assert(updateHolders(holders,true) && holders==1);
+    assert(!updateHolders(holders,true) && holders==2);
+    assert(!updateHolders(holders,false) && holders==1);
+    assert(updateHolders(holders,false) && holders==0);
+    assert(updateHolders(holders,true));
+    holders = 0; // reset while held
+    assert(!updateHolders(holders,false) && holders==0);
+
     Bindings b{};
     for (int &v:b.standard) v=-1;
     for (int &v:b.custom) v=-1;
@@ -31,6 +42,18 @@ int main() {
     assert(events[4]==std::make_pair(1,12) && events[5]==std::make_pair(0,12));
     route(b,Mode::Menu,0,true,true); route(b,Mode::Menu,0,false,true);
     assert(events.size()==6);
+    // The other four clients deduplicate per source before counting holders.
+    for (int id : {-1,16,1024}) route(b,Mode::Game,id,true,false);
+    for (int id : {-1,21,255,320,1024}) route(b,Mode::Game,id,true,true);
+    route(b,Mode::Menu,9,true,false);
+    route(b,Mode::Game,9,false,false);
+    assert(events.size()==8 && events[6]==std::make_pair(1,0x100) && events[7]==std::make_pair(0,0x100));
+    route(b,Mode::Game,0,true,false);
+    route(b,Mode::Game,256+5,true,true);
+    release(b);
+    route(b,Mode::Menu,0,false,false);
+    route(b,Mode::Menu,256+5,false,true);
+    assert(events.size()==10 && events[8]==std::make_pair(1,5) && events[9]==std::make_pair(0,5));
     float x=0,y=0; move(1,1); movement(&x,&y);
     assert(std::fabs(x-.7071f)<.001f && std::fabs(y-.7071f)<.001f);
     look(.01f,-.02f,false);

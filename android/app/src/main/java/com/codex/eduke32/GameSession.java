@@ -26,6 +26,11 @@ final class GameSession extends BroadcastReceiver {
             if (id==null || signature==null || !(id+"\n"+signature).equals(StorageText.read(pending(c)))) return false;
             org.json.JSONArray plan=new org.json.JSONArray(signature);
             String game=plan.getString(0);
+            if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){
+                String tree=i.getStringExtra("saf_tree"),profile=i.getStringExtra("saf_profile");
+                if(tree==null||profile==null||!plan.getString(LaunchIdentity.CUSTOM).endsWith("|"+tree)
+                        ||!profile.equals(plan.getString(LaunchIdentity.PROFILE)))return false;
+            }
             String folder=i.getStringExtra("session_folder");
             if (folder==null || !game.equals(i.getStringExtra("game_preset"))
                     || !game.equals(GamePreset.fromId(game).id)) return false;

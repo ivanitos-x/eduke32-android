@@ -55,6 +55,10 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "interpso.h"
 #include "sector.h"
 #include "config.h"
+#if defined(__ANDROID__) && DIAGNOSTICS
+#include "android_probe.h"
+#include "android_tile_inspector.h"
+#endif
 
 static int OverlapDraw = FALSE;
 extern SWBOOL QuitFlag, LocationInfo, ConPanel, SpriteInfo, PauseKeySet;
@@ -2239,6 +2243,10 @@ short ScreenSavePic = FALSE;
 void
 drawscreen(PLAYERp pp)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    // Demo playback and nested draw calls also bypass RunLevel's FPS gate.
+    if (!SW_AndroidDrawable()) { SW_AndroidHiddenIdle(); return; }
+#endif
     extern SWBOOL DemoMode,CameraTestMode;
     int tx, ty, tz;
     fix16_t tq16horiz, tq16ang;
@@ -2253,6 +2261,13 @@ drawscreen(PLAYERp pp)
     void DoPlayerDiveMeter(PLAYERp pp);
 
     int const viewingRange = viewingrange;
+
+#if defined(__ANDROID__) && DIAGNOSTICS
+    bool const inspectTile = AndroidProbeEnabled() && !MenuInputMode && !HelpInputMode &&
+        !GamePaused && !DemoMode && !CameraTestMode && !ScreenSavePic && !FAF_DebugView &&
+        dimensionmode == 3 && !TEST(pp->Flags, PF_VIEW_FROM_CAMERA|PF_VIEW_FROM_OUTSIDE);
+    if (!inspectTile) AndroidTileInspector::clear();
+#endif
 
     if (HelpInputMode)
     {
@@ -2420,6 +2435,14 @@ drawscreen(PLAYERp pp)
 
     renderSetAspect(Blrintf(float(viewingrange) * tanf(gs.FOV * (fPI/360.f))), yxaspect);
 
+#if defined(__ANDROID__) && DIAGNOSTICS
+    if (inspectTile && (unsigned)tsectnum < (unsigned)numsectors)
+        AndroidTileInspector::sample(timerGetTicks(), camerapp->PlayerSprite,
+            tx, ty, tz, tsectnum, fix16_to_int(tq16ang), fix16_to_float(tq16horiz), 100.f,
+            [](int i) { return sprite[i].statnum < STAT_DONT_DRAW && sprite[i].statnum != STAT_FAF_COPY; });
+    else AndroidTileInspector::clear();
+#endif
+
     if (FAF_DebugView)
         videoClearViewableArea(255L);
 
@@ -2585,6 +2608,10 @@ drawscreen(PLAYERp pp)
         MNU_DrawMenu();
     else
         SecretInfo(pp);
+#ifdef EDUKE_ANDROID_VOIDSW
+    extern void SW_DrawDeath();
+    if (!UsingMenus && !ConInputMode) SW_DrawDeath();
+#endif
 
     videoNextPage();
 

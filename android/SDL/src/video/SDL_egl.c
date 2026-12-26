@@ -1110,11 +1110,21 @@ int SDL_EGL_MakeCurrent(_THIS, EGLSurface egl_surface, SDL_GLContext context)
      * with a valid context and invalid surface, so we have to check for both here.
      */
     if (!egl_context || (!egl_surface && !_this->gl_allow_no_surface)) {
+#ifdef __ANDROID__
+        if (!_this->egl_data->eglMakeCurrent(_this->egl_data->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT))
+            return SDL_EGL_SetError("Unable to unbind EGL context", "eglMakeCurrent");
+#else
         _this->egl_data->eglMakeCurrent(_this->egl_data->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+#endif
     } else {
         if (!_this->egl_data->eglMakeCurrent(_this->egl_data->egl_display,
                                              egl_surface, egl_surface, egl_context)) {
+#ifdef __ANDROID__
+            _this->egl_data->android_bind_error = _this->egl_data->eglGetError();
+            return SDL_EGL_SetErrorEx("Unable to make EGL context current", "eglMakeCurrent", _this->egl_data->android_bind_error);
+#else
             return SDL_EGL_SetError("Unable to make EGL context current", "eglMakeCurrent");
+#endif
         }
     }
 

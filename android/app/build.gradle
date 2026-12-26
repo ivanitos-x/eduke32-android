@@ -2,6 +2,8 @@ plugins { id "com.android.application" }
 
 def diagnosticsOverride = providers.gradleProperty("DIAGNOSTICS").orNull
 if (diagnosticsOverride != null && !(diagnosticsOverride in ["true", "false"])) throw new GradleException("DIAGNOSTICS must be true or false")
+def safExperiment = providers.gradleProperty("SAF_EXPERIMENT").orNull == "true"
+if (safExperiment && gradle.startParameter.taskNames.any { it.toLowerCase(java.util.Locale.ROOT).contains("release") }) throw new GradleException("SAF experiment is Debug only")
 def debugDiagnostics = diagnosticsOverride ?: "true"
 def releaseDiagnostics = "false"
 if (diagnosticsOverride == "true" && gradle.startParameter.taskNames.any { it.toLowerCase(java.util.Locale.ROOT).contains("release") }) {
@@ -17,6 +19,7 @@ if (debugDukeBaseline != null && ["arm64-v8a/libmain.so", "java/DemoFramePixels.
 gradle.taskGraph.whenReady { graph ->
     if (debugDukeBaseline != null && graph.allTasks.any { it.project == project && it.name.contains("Release") })
         throw new GradleException("The Duke Debug baseline is only for private Debug validation")
+    if (safExperiment && graph.allTasks.any { it.project == project && it.name == "packageDebug" } && ["libredneck.so","libexhumed.so"].any { !rootProject.file("build/saf-adapters/arm64-v8a/"+it).isFile() }) throw new GradleException("Build SAF adapters first")
     if (nbloodSource == null && graph.allTasks.any {
         it.project == project && (it.name in ["packageDebug", "packageRelease", "packageDebugBundle", "packageReleaseBundle"]
                 || it.name in ["bundleDebug", "bundleRelease"])
@@ -77,11 +80,12 @@ android {
     buildTypes {
         debug {
             minifyEnabled false
-            applicationIdSuffix ".debug"
-            versionNameSuffix "-debug"
+            applicationIdSuffix (safExperiment ? ".saf" : ".debug")
+            buildConfigField "boolean", "SAF_EXPERIMENT", safExperiment.toString()
+            versionNameSuffix (safExperiment ? "-saf-debug" : "-debug")
             debuggable true
             buildConfigField "boolean", "DIAGNOSTICS", debugDiagnostics
-            resValue "string", "eduke_name", "EDuke32 ${appVersion.getProperty('VERSION_NAME')} Debug"
+            resValue "string", "eduke_name", (safExperiment ? "EDuke32 SAF Debug" : "EDuke32 ${appVersion.getProperty('VERSION_NAME')} Debug")
             externalNativeBuild { cmake {
                 arguments "-DDIAGNOSTICS=" + (debugDiagnostics == "true" ? "ON" : "OFF")
                 if (debugDukeBaseline != null) arguments "-DANDROID_USE_DEBUG_DUKE_BASELINE=ON"
@@ -92,18 +96,21 @@ android {
             minifyEnabled false
             debuggable false
             buildConfigField "boolean", "DIAGNOSTICS", releaseDiagnostics
+            buildConfigField "boolean", "SAF_EXPERIMENT", "false"
             externalNativeBuild { cmake { arguments "-DDIAGNOSTICS=OFF" } }
             if (signingFile.isFile()) signingConfig signingConfigs.sharedKey
         }
     }
     sourceSets {
         main {
+            if (safExperiment) jniLibs.srcDirs = [rootProject.file("build/saf-adapters")]
             java.srcDirs += ["../SDL/android-project/app/src/main/java"]
             res.srcDirs += ["../SDL/android-project/app/src/main/res"]
             if (debugDukeBaseline != null)
                 java.exclude "com/codex/eduke32/DemoFramePixels.java", "com/codex/eduke32/DemoVideoExport.java"
         }
         debug {
+            if (safExperiment) manifest.srcFile 'src/saf/AndroidManifest.xml'
             java.srcDirs += [debugDiagnostics == 'true' ? 'src/diagnostics/java' : 'src/noDiagnostics/java']
             if (debugDukeBaseline != null) {
                 jniLibs.srcDir rootProject.file(debugDukeBaseline)
@@ -115,7 +122,8 @@ android {
     externalNativeBuild {
         cmake { path file("jni/CMakeLists.txt"); version "3.22.1" }
     }
-    androidResources { noCompress "sf2" }
+    // SAF package may compress the bundled bank: AndroidInstallBundledSoundFont streams it through AAsset_read.
+    androidResources { if (!safExperiment) noCompress "sf2" }
     packaging { jniLibs { useLegacyPackaging = true } }
 }
 

@@ -70,20 +70,103 @@ static int SDL_NumberOfEvents(Uint32 type)
 }
 
 #ifdef SDL_VIDEO_OPENGL_EGL
+/* EDuke32: only the SDL video thread retires an active EGL/native pair,
+   after unbinding. The UI publishes at most one unused replacement. */
+static SDL_bool android_replace_surface(SDL_WindowData *data)
+{
+    SDL_VideoDevice *_this = SDL_GetVideoDevice();
+    ANativeWindow *old_window, *replacement;
+    EGLSurface old_surface;
+    SDL_LockMutex(Android_ActivityMutex);
+    if (!data->surface_invalid) {
+        SDL_UnlockMutex(Android_ActivityMutex);
+        return SDL_TRUE;
+    }
+    old_surface = data->egl_surface;
+    old_window = data->native_window;
+    replacement = data->pending_window;
+    data->pending_window = NULL;
+    data->native_window = replacement;
+    data->egl_surface = EGL_NO_SURFACE;
+    data->surface_invalid = replacement ? SDL_FALSE : SDL_TRUE;
+    SDL_UnlockMutex(Android_ActivityMutex);
+
+    if (old_surface != EGL_NO_SURFACE) SDL_EGL_DestroySurface(_this, old_surface);
+    if (old_window) ANativeWindow_release(old_window);
+    if (!replacement) return SDL_FALSE;
+    data->egl_surface = SDL_EGL_CreateSurface(_this, (NativeWindowType)replacement);
+    if (data->egl_surface == EGL_NO_SURFACE) {
+        SDL_LockMutex(Android_ActivityMutex);
+        if (!data->surface_invalid) {
+            data->pending_window = replacement;
+            data->native_window = NULL;
+            data->surface_invalid = SDL_TRUE;
+        }
+        SDL_UnlockMutex(Android_ActivityMutex);
+        return SDL_FALSE;
+    }
+    /* A destroy/create can race the driver call. Never bind an obsolete
+       generation. Its resources remain owned here for retirement on retry. */
+    SDL_LockMutex(Android_ActivityMutex);
+    if (data->surface_invalid) {
+        SDL_UnlockMutex(Android_ActivityMutex);
+        return SDL_FALSE;
+    }
+    if (++data->drawable_generation == 0) data->drawable_generation = 1;
+    SDL_UnlockMutex(Android_ActivityMutex);
+    return SDL_TRUE;
+}
+
 static void android_egl_context_restore(SDL_Window *window)
 {
     if (window) {
         SDL_Event event;
         SDL_WindowData *data = (SDL_WindowData *)window->driverdata;
-        SDL_GL_MakeCurrent(window, NULL);
+        SDL_VideoDevice *video = SDL_GetVideoDevice();
+        if (!(window->flags & SDL_WINDOW_OPENGL) || !video || !video->egl_data ||
+            !data->backup_done || !android_replace_surface(data)) return;
+        video->egl_data->android_bind_error = EGL_SUCCESS;
         if (SDL_GL_MakeCurrent(window, (SDL_GLContext)data->egl_context) < 0) {
-            /* The context is no longer valid, create a new one */
-            data->egl_context = (EGLContext)SDL_GL_CreateContext(window);
-            SDL_GL_MakeCurrent(window, (SDL_GLContext)data->egl_context);
+            EGLint error = video->egl_data->android_bind_error;
+            EGLContext replacement;
+            if (error != EGL_CONTEXT_LOST && error != EGL_BAD_CONTEXT) {
+                /* A stale drawable is not evidence that the GL objects died.
+                   Transfer our unbound native reference for one retry. */
+                if (error == EGL_BAD_SURFACE || error == EGL_BAD_NATIVE_WINDOW) {
+                    SDL_LockMutex(Android_ActivityMutex);
+                    if (!data->surface_invalid) {
+                        data->pending_window = data->native_window;
+                        data->native_window = NULL;
+                        data->surface_invalid = SDL_TRUE;
+                    }
+                    SDL_UnlockMutex(Android_ActivityMutex);
+                }
+                return;
+            }
+            replacement = (EGLContext)SDL_GL_CreateContext(window);
+            if (!replacement) return;
+            data->egl_context = replacement;
             event.type = SDL_RENDER_DEVICE_RESET;
             SDL_PushEvent(&event);
         }
         data->backup_done = 0;
+    }
+}
+
+static void android_egl_context_backup(SDL_Window *window);
+
+static void android_retry_context(SDL_VideoData *video)
+{
+    if (Android_Window && !video->isPaused && !video->isPausing &&
+        (Android_Window->flags & SDL_WINDOW_OPENGL) && !SDL_IsVideoContextExternal()) {
+        SDL_WindowData *data = (SDL_WindowData *)Android_Window->driverdata;
+        SDL_bool replace;
+        SDL_LockMutex(Android_ActivityMutex);
+        replace = data->surface_invalid && data->pending_window;
+        SDL_UnlockMutex(Android_ActivityMutex);
+        if ((!replace && !data->backup_done) || SDL_HasEvent(SDL_QUIT) || SDL_SemValue(Android_PauseSem)) return;
+        if (replace) android_egl_context_backup(Android_Window);
+        if (data->backup_done) android_egl_context_restore(Android_Window);
     }
 }
 
@@ -92,10 +175,10 @@ static void android_egl_context_backup(SDL_Window *window)
     if (window) {
         /* Keep a copy of the EGL Context so we can try to restore it when we resume */
         SDL_WindowData *data = (SDL_WindowData *)window->driverdata;
+        if (!(window->flags & SDL_WINDOW_OPENGL) || data->backup_done) return;
         data->egl_context = SDL_GL_GetCurrentContext();
         /* We need to do this so the EGLSurface can be freed */
-        SDL_GL_MakeCurrent(window, NULL);
-        data->backup_done = 1;
+        if (SDL_GL_MakeCurrent(window, NULL) == 0) data->backup_done = SDL_TRUE;
     }
 }
 #endif
@@ -110,6 +193,9 @@ static void android_egl_context_backup(SDL_Window *window)
 void Android_PumpEvents_Blocking(_THIS)
 {
     SDL_VideoData *videodata = (SDL_VideoData *)_this->driverdata;
+#ifdef SDL_VIDEO_OPENGL_EGL
+    android_retry_context(videodata);
+#endif
 
     if (videodata->isPaused) {
         SDL_bool isContextExternal = SDL_IsVideoContextExternal();
@@ -117,9 +203,7 @@ void Android_PumpEvents_Blocking(_THIS)
 #ifdef SDL_VIDEO_OPENGL_EGL
         /* Make sure this is the last thing we do before pausing */
         if (!isContextExternal) {
-            SDL_LockMutex(Android_ActivityMutex);
             android_egl_context_backup(Android_Window);
-            SDL_UnlockMutex(Android_ActivityMutex);
         }
 #endif
 
@@ -143,9 +227,7 @@ void Android_PumpEvents_Blocking(_THIS)
             /* Restore the GL Context from here, as this operation is thread dependent */
 #ifdef SDL_VIDEO_OPENGL_EGL
             if (!isContextExternal && !SDL_HasEvent(SDL_QUIT)) {
-                SDL_LockMutex(Android_ActivityMutex);
                 android_egl_context_restore(Android_Window);
-                SDL_UnlockMutex(Android_ActivityMutex);
             }
 #endif
 
@@ -184,6 +266,9 @@ void Android_PumpEvents_NonBlocking(_THIS)
 {
     SDL_VideoData *videodata = (SDL_VideoData *)_this->driverdata;
     static int backup_context = 0;
+#ifdef SDL_VIDEO_OPENGL_EGL
+    android_retry_context(videodata);
+#endif
 
     if (videodata->isPaused) {
 
@@ -192,9 +277,7 @@ void Android_PumpEvents_NonBlocking(_THIS)
 
 #ifdef SDL_VIDEO_OPENGL_EGL
             if (!isContextExternal) {
-                SDL_LockMutex(Android_ActivityMutex);
                 android_egl_context_backup(Android_Window);
-                SDL_UnlockMutex(Android_ActivityMutex);
             }
 #endif
 
@@ -225,9 +308,7 @@ void Android_PumpEvents_NonBlocking(_THIS)
 #ifdef SDL_VIDEO_OPENGL_EGL
             /* Restore the GL Context from here, as this operation is thread dependent */
             if (!isContextExternal && !SDL_HasEvent(SDL_QUIT)) {
-                SDL_LockMutex(Android_ActivityMutex);
                 android_egl_context_restore(Android_Window);
-                SDL_UnlockMutex(Android_ActivityMutex);
             }
 #endif
 

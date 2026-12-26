@@ -460,7 +460,7 @@ DemoPlayBack(void)
             handleevents();
             OSD_DispatchQueued();
 #ifdef EDUKE_ANDROID_VOIDSW
-            SW_ApplyAndroidRenderer();
+            if (SW_AndroidDrawable()) SW_ApplyAndroidRenderer();
 #endif
 
             TRAVERSE_CONNECT(pnum)

@@ -29,6 +29,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "sbar.h"
 
 #include "vfs.h"
+#if defined(__ANDROID__) && DIAGNOSTICS
+#include "android_tile_inspector.h"
+#endif
 
 static uint8_t precachehightile[2][bitmap_size(MAXTILES)];
 static int32_t g_precacheCount;
@@ -1904,6 +1907,9 @@ static void G_CheckIfStateless()
 
 int G_EnterLevel(int gameMode)
 {
+#if defined(__ANDROID__) && DIAGNOSTICS
+    AndroidTileInspector::clear();
+#endif
     vote_map = vote_episode = voting = -1;
 
     ud.respawn_monsters  = ud.m_respawn_monsters;

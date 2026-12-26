@@ -167,6 +167,8 @@ static void UpdateValidModes(int bpp, int fs)
 }
 #ifdef EDUKE_ANDROID_VOIDSW
 #include "android_menu_runtime.h"
+#include "android_death_prompt.h"
+#include "android_death_draw.inc"
 #include "android_menu_video_settings.h"
 #include "android_runtime_options.h"
 
@@ -247,6 +249,15 @@ MenuItem sound_i[] =
 };
 
 MenuGroup soundgroup = {110,5,"^Sound",sound_i,pic_optionstitl,0,m_defshade, NULL,NULL, 0};
+#ifdef EDUKE_ANDROID_VOIDSW
+static bool swSoundDirty;
+static void SW_SaveSoundChanges()
+{
+    if (!swSoundDirty) return;
+    CONFIG_WriteSetup();
+    swSoundDirty = false;
+}
+#endif
 
 MenuItem parental_i[] =
 {
@@ -794,12 +805,11 @@ static bool SW_CommonStep(MenuGroup *group,MenuItem &item,int delta)
         case SW_OPT_SHEAR: r_yshearing=!r_yshearing;break;
         case SW_OPT_FPS: LocationInfo=!LocationInfo;break;
         case SW_OPT_FRAMELIMIT: {
-            int rates[17]; int const n=AndroidMenuFrameRates(rates,16);rates[n]=-2;
-            int index=0;
-            for(int i=0;i<=n;++i) if(rates[i]==r_maxfps){index=i;break;}
-            r_maxfps=rates[SW_Cycle(index,n+1,delta)];
-            g_frameDelay=calcFrameDelay(r_maxfps);
-            AndroidMenuSelectFrameRate(r_maxfps);
+            AndroidMenuFrameLimits limits;
+            limits.read();
+            int const index = limits.indexOf(r_maxfps);
+            r_maxfps = limits.values[SW_Cycle(index < 0 ? 0 : index, limits.rateCount + 1, delta)];
+            AndroidVideoApplyFrameLimit();
             break; }
         case SW_OPT_LIGHTS: lighting=SW_Cycle(lighting,3,delta);polymer=true;break;
         case SW_OPT_PASSES: passes=clamp(passes+delta,1,PR_MAXPLANELIGHTS);polymer=true;break;
@@ -2079,6 +2089,9 @@ short EpisodeMenuSelection;
 void
 ExitMenus(void)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    SW_SaveSoundChanges();
+#endif
     ControlPanelType = ct_mainmenu;
     UsingMenus = FALSE;
 
@@ -2372,8 +2385,13 @@ MNU_InitMenus(void)
 
     slidersettings[sldr_mouse] = gs.MouseSpeed/(MOUSE_SENS_MAX_VALUE/SLDR_MOUSESENSEMAX);
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    slidersettings[sldr_sndfxvolume] = (gs.SoundVolume * (SLDR_SNDFXVOLMAX-1) + 127) / 255;
+    slidersettings[sldr_musicvolume] = (gs.MusicVolume * (SLDR_MUSICVOLMAX-1) + 127) / 255;
+#else
     slidersettings[sldr_sndfxvolume] = gs.SoundVolume / (FX_VOL_MAX_VALUE/SLDR_SNDFXVOLMAX);
     slidersettings[sldr_musicvolume] = gs.MusicVolume / (MUSIC_VOL_MAX_VALUE/SLDR_MUSICVOLMAX);
+#endif
     slidersettings[sldr_scrsize] = gs.BorderNum;
     slidersettings[sldr_brightness] = gs.Brightness;
     slidersettings[sldr_bordertile] = gs.BorderTile;
@@ -3635,6 +3653,9 @@ MNU_DoButton(MenuItem_p item, SWBOOL draw)
             gs.FxOn = state = buttonsettings[item->button];
             if (gs.FxOn != last_value)
             {
+#ifdef EDUKE_ANDROID_VOIDSW
+                swSoundDirty = true;
+#endif
                 if (!gs.FxOn)
                     StopFX();
             }
@@ -3644,6 +3665,9 @@ MNU_DoButton(MenuItem_p item, SWBOOL draw)
             gs.MusicOn = state = buttonsettings[item->button];
             if (gs.MusicOn != last_value)
             {
+#ifdef EDUKE_ANDROID_VOIDSW
+                swSoundDirty = true;
+#endif
                 SWBOOL bak;
 
                 if (gs.MusicOn)
@@ -3876,7 +3900,13 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
         offset = min(offset, short(SLDR_SNDFXVOLMAX-1));
 
         slidersettings[sldr_sndfxvolume] = offset;
+#ifdef EDUKE_ANDROID_VOIDSW
+        if (!dir) break;
+        gs.SoundVolume = offset * 255 / (SLDR_SNDFXVOLMAX-1);
+        swSoundDirty = true;
+#else
         gs.SoundVolume = FX_MIN + (offset * VOL_MUL);
+#endif
         FX_SetVolume(gs.SoundVolume);
         break;
 
@@ -3890,7 +3920,13 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
         offset = min(offset, short(SLDR_MUSICVOLMAX-1));
 
         slidersettings[sldr_musicvolume] = offset;
+#ifdef EDUKE_ANDROID_VOIDSW
+        if (!dir) break;
+        gs.MusicVolume = offset * 255 / (SLDR_MUSICVOLMAX-1);
+        swSoundDirty = true;
+#else
         gs.MusicVolume = MUSIC_MIN + (offset * VOL_MUL);
+#endif
         SetSongVolume(gs.MusicVolume);
         break;
 
@@ -4471,6 +4507,9 @@ MNU_DownLevel(MenuGroup *group)
 static void
 MNU_UpLevel(void)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (currentmenu == &soundgroup) SW_SaveSoundChanges();
+#endif
     int zero = 0;
     static int handle1;
     // if run out of menus then EXIT
@@ -4885,6 +4924,86 @@ static void SW_DrawCommonText(int x,int y,const char *text,short shade,bool righ
     MNU_MeasureString(text,&w,&h);
     MNU_DrawString(short(x-(center?w/2:right?w:0)),short(y),text,shade,16);
 }
+static bool deathRestart;
+static char deathSlotName[sizeof(SaveGameDescr[0])];
+static int deathSlot = -1;
+
+bool SW_LocalDeath(PLAYERp pp)
+{
+    return !CommEnabled && numplayers == 1 && !DemoMode && !DemoPlaying &&
+           !InMenuLevel && !ExitLevel && pp == Player + myconnectindex;
+}
+
+bool SW_DeathRestartRequested() { return deathRestart; }
+
+static bool SW_DeathInput()
+{
+    auto pp = Player + myconnectindex;
+    if (!SW_LocalDeath(pp) || !TEST(pp->Flags, PF_DEAD))
+    {
+        deathRestart = false;
+        androidDeathScreen = AndroidDeathScreen::Inactive;
+        return false;
+    }
+    if (UsingMenus || ConPanel) return false;
+    if (deathRestart) return true;
+    if (androidDeathScreen == AndroidDeathScreen::Inactive)
+    {
+        ReloadPrompt = FALSE;
+        deathSlot = -1;
+        deathSlotName[0] = 0;
+        if (unsigned(QuickLoadNum) < ARRAY_SIZE(SaveGameDescr))
+        {
+            LoadGameDescr(QuickLoadNum, deathSlotName);
+            deathSlotName[sizeof(deathSlotName)-1] = 0;
+            if (*deathSlotName) deathSlot = QuickLoadNum;
+        }
+        androidDeathScreen = AndroidDeathScreen::Prompt;
+        KB_ClearKeysDown();
+        return true;
+    }
+    bool const back = KEY_PRESSED(KEYSC_ESC) || BUTTON(gamefunc_Show_Menu);
+    if (!back && !KEY_PRESSED(KEYSC_ENTER) && !KEY_PRESSED(KEYSC_SPACE)) return true;
+    CONTROL_ClearButton(gamefunc_Show_Menu);
+    KB_ClearKeysDown();
+    if (!AndroidDeathConfirm(back)) return true;
+    if (deathSlot >= 0)
+    {
+        if (deathSlot != QuickLoadNum || !DoQuickLoad())
+        {
+            if (deathSlot == QuickLoadNum) ResumeAction();
+            deathSlot = -1;
+            return true;
+        }
+        ExitMenus();
+    }
+    else deathRestart = true; // Consumed by the native death animation's respawn check.
+    androidDeathScreen = AndroidDeathScreen::Inactive;
+    return true;
+}
+
+void SW_DrawDeath()
+{
+    if (androidDeathScreen != AndroidDeathScreen::Prompt || !SW_LocalDeath(Player+myconnectindex)) return;
+    AndroidDrawDeathScreen(nullptr, deathSlot >= 0 ? deathSlotName : nullptr,
+        [](char const *message, int lines, char const *hint) {
+            char text[128];
+            Bsnprintf(text,sizeof(text),"%s",message);
+            int y = 90 - 10*lines;
+            for (char *line=text; line;)
+            {
+                char *next = strchr(line,'\n');
+                if (next) *next++ = 0;
+                SW_DrawCommonText(160,y,line,-12,false,true);
+                line = next;
+                y += 10;
+            }
+            SW_DrawCommonText(160,90+10*lines,hint,0,false,true);
+            int const tile=tilesiz[pic_yinyang].x>0?pic_yinyang:pic_shuriken1;
+            rotatesprite(30<<16,90<<16,16384,0,tile,0,0,MenuDrawFlags,0,0,xdim-1,ydim-1);
+        });
+}
+
 static void SW_DrawCommonRow(void *context,int index,AndroidMenuHitBox box,bool selected)
 {
     auto *group=static_cast<MenuGroup*>(context);
@@ -5327,6 +5446,9 @@ void MNU_DoMenu(CTLType UNUSED(type))
 void
 MNU_CheckForMenus(void)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (SW_DeathInput()) return;
+#endif
     if (UsingMenus)
     {
         //if (MoveSkip2 == 0)

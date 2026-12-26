@@ -1050,8 +1050,18 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(onNativeSurfaceCreated)(JNIEnv *env, j
     if (Android_Window) {
         SDL_WindowData *data = (SDL_WindowData *)Android_Window->driverdata;
 
-        data->native_window = Android_JNI_GetNativeWindow();
-        if (data->native_window == NULL) {
+        /* EDuke32: an old EGL surface may still be in queueBuffer. Hand
+           off a new reference without touching the video thread's pair. */
+        ANativeWindow **target = &data->native_window;
+#ifdef SDL_VIDEO_OPENGL_EGL
+        if (Android_Window->flags & SDL_WINDOW_OPENGL) {
+            target = &data->pending_window;
+            data->surface_invalid = SDL_TRUE;
+        }
+#endif
+        if (*target) ANativeWindow_release(*target);
+        *target = Android_JNI_GetNativeWindow();
+        if (!*target) {
             SDL_SetError("Could not fetch native window from UI thread");
         }
     }
@@ -1065,16 +1075,11 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(onNativeSurfaceChanged)(JNIEnv *env, j
     SDL_LockMutex(Android_ActivityMutex);
 
 #ifdef SDL_VIDEO_OPENGL_EGL
-    if (Android_Window) {
-        SDL_VideoDevice *_this = SDL_GetVideoDevice();
+    if (Android_Window && (Android_Window->flags & SDL_WINDOW_OPENGL)) {
         SDL_WindowData *data = (SDL_WindowData *)Android_Window->driverdata;
-
-        /* If the surface has been previously destroyed by onNativeSurfaceDestroyed, recreate it here */
-        if (data->egl_surface == EGL_NO_SURFACE) {
-            data->egl_surface = SDL_EGL_CreateSurface(_this, (NativeWindowType)data->native_window);
+        if (data->surface_invalid && !data->pending_window) {
+            data->pending_window = Android_JNI_GetNativeWindow();
         }
-
-        /* GL Context handling is done in the event loop because this function is run from the Java thread */
     }
 #endif
 
@@ -1084,41 +1089,24 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(onNativeSurfaceChanged)(JNIEnv *env, j
 /* Called from surfaceDestroyed() */
 JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(onNativeSurfaceDestroyed)(JNIEnv *env, jclass jcls)
 {
-    int nb_attempt = 50;
-
-retry:
-
     SDL_LockMutex(Android_ActivityMutex);
 
     if (Android_Window) {
-        SDL_VideoDevice *_this = SDL_GetVideoDevice();
         SDL_WindowData *data = (SDL_WindowData *)Android_Window->driverdata;
-
-        /* Wait for Main thread being paused and context un-activated to release 'egl_surface' */
-        if (!data->backup_done) {
-            nb_attempt -= 1;
-            if (nb_attempt == 0) {
-                SDL_SetError("Try to release egl_surface with context probably still active");
-            } else {
-                SDL_UnlockMutex(Android_ActivityMutex);
-                SDL_Delay(10);
-                goto retry;
-            }
-        }
-
 #ifdef SDL_VIDEO_OPENGL_EGL
-        if (data->egl_surface != EGL_NO_SURFACE) {
-            SDL_EGL_DestroySurface(_this, data->egl_surface);
-            data->egl_surface = EGL_NO_SURFACE;
-        }
+        if (Android_Window->flags & SDL_WINDOW_OPENGL) {
+            data->surface_invalid = SDL_TRUE;
+            if (data->pending_window) {
+                ANativeWindow_release(data->pending_window);
+                data->pending_window = NULL;
+            }
+        } else
 #endif
-
         if (data->native_window) {
             ANativeWindow_release(data->native_window);
             data->native_window = NULL;
         }
 
-        /* GL Context handling is done in the event loop because this function is run from the Java thread */
     }
 
     SDL_UnlockMutex(Android_ActivityMutex);
@@ -1268,6 +1256,31 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeQuit)(
     }
 }
 
+/* Publish eligibility before queued SDL events reach the game. These flags
+   only inhibit new submissions. They never change pause/resume semantics. */
+static SDL_atomic_t android_focus_lost, android_paused;
+
+DECLSPEC Uint32 SDLCALL SDL_AndroidDrawableGeneration(void)
+{
+    Uint32 generation = 0;
+    if (SDL_AtomicGet(&android_focus_lost) || SDL_AtomicGet(&android_paused)) return 0;
+    SDL_LockMutex(Android_ActivityMutex);
+    if (Android_Window) {
+        SDL_WindowData *data = (SDL_WindowData *)Android_Window->driverdata;
+        if (data && data->native_window && !data->backup_done) {
+            generation = 1;
+#ifdef SDL_VIDEO_OPENGL_EGL
+            if (Android_Window->flags & SDL_WINDOW_OPENGL) {
+                generation = data->surface_invalid || data->egl_surface == EGL_NO_SURFACE
+                    ? 0 : data->drawable_generation;
+            }
+#endif
+        }
+    }
+    SDL_UnlockMutex(Android_ActivityMutex);
+    return generation;
+}
+
 /* Pause */
 JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativePause)(
     JNIEnv *env, jclass cls)
@@ -1276,6 +1289,7 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativePause)(
 
     /* Signal the pause semaphore so the event loop knows to pause and (optionally) block itself.
      * Sometimes 2 pauses can be queued (eg pause/resume/pause), so it's always increased. */
+    SDL_AtomicSet(&android_paused, 1);
     SDL_SemPost(Android_PauseSem);
 }
 
@@ -1290,11 +1304,13 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeResume)(
      * and this function will be called from the Java thread instead.
      */
     SDL_SemPost(Android_ResumeSem);
+    SDL_AtomicSet(&android_paused, 0);
 }
 
 JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeFocusChanged)(
     JNIEnv *env, jclass cls, jboolean hasFocus)
 {
+    SDL_AtomicSet(&android_focus_lost, !hasFocus);
     SDL_LockMutex(Android_ActivityMutex);
 
     if (Android_Window) {

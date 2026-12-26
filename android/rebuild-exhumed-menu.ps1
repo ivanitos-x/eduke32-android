@@ -7,6 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/use-current-polymer.ps1"
+. "$PSScriptRoot/tile-inspector-legacy.ps1"
 $migration = (Resolve-Path -LiteralPath $MigrationDirectory).Path.Replace('\', '/')
 $commands = (Resolve-Path -LiteralPath $CompileCommands).Path
 $exhumedSource = "$migration/Rednukem-reference/source/exhumed/src"
@@ -25,6 +26,8 @@ try {
         git apply --ignore-space-change -p4 "--directory=$stageRelative" "android/$patch"
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
     }
+    [IO.File]::WriteAllText("$stage/view.cpp",(Add-LegacyTileInspector -Game exhumed -Source ([IO.File]::ReadAllText("$exhumedSource/view.cpp"))))
+    $sources += 'view.cpp'
     Copy-Item -LiteralPath "$migration/exhumed-android-input.cpp" -Destination "$stage/android-input.cpp" -Force
 
     $compileDatabase = Get-Content -LiteralPath $commands -Raw | ConvertFrom-Json
@@ -71,6 +74,8 @@ try {
     $menuLibrary = Join-Path $libraryOutput 'libeduke_menu.so'
     if (!(Test-Path -LiteralPath $menuLibrary)) { throw 'Build the shared Android menu library first.' }
     $link += [Environment]::NewLine + '"' + $menuLibrary.Replace('\', '/') + '"'
+    $coreLibrary = Join-Path $libraryOutput 'libeduke_core.so'
+    $link = Use-SharedCodecs -Link $link -CoreLibrary $coreLibrary
     $response = "$stage/exhumed.rsp"
     [IO.File]::WriteAllText($response, $link)
     $target = $flags | Where-Object { $_ -like '--target=*' }

@@ -1,0 +1,125 @@
+--- a/source/rr/src/sounds.cpp
++++ b/source/rr/src/sounds.cpp
+@@ -26,6 +26,10 @@
+ #include "renderlayer.h" // for win_gethwnd()
+ #include "al_midi.h"
+ #include "android_music.h"
++#ifdef __ANDROID__
++#include <chrono>
++void S_EnsureRRMenuMusic();
++#endif
+ #include <atomic>
+ 
+ #define DQSIZE 128
+@@ -198,6 +202,13 @@
+     }
+     else
+     {
++#ifdef __ANDROID__
++        if (RR)
++        {
++            S_EnsureRRMenuMusic();
++            return;
++        }
++#endif
+         S_PlaySpecialMusicOrNothing(MUS_INTRO);
+     }
+ }
+@@ -414,12 +425,18 @@
+ }
+ 
+ static bool androidRRMapTrack;
++#ifdef __ANDROID__
++static int androidRRMenuTrack = -1;
++#endif
+ static void S_PlayRRTrack(int newTrack, bool playMapMusic)
+ {
+     char fileName[16];
+     if (!RR)
+         return;
+     S_StopMusic();
++#ifdef __ANDROID__
++    androidRRMenuTrack = -1;
++#endif
+     androidRRMapTrack = playMapMusic;
+     g_cdTrack = newTrack != -1 ? newTrack : g_cdTrack+1;
+     if (newTrack != 10 && (g_cdTrack > 9 || g_cdTrack < 2))
+@@ -460,10 +477,48 @@
+ #endif
+ 
+ #ifdef __ANDROID__
++// The attract-mode menu has no Redbook intro slot. Use only the locally
++// available CD tracks; avoid consuming the gameplay/demo random generator.
++void S_EnsureRRMenuMusic()
++{
++    if (!RR || !ud.config.MusicToggle)
++        return;
++    if (MusicIsWaveform && MusicVoice >= 0 && FX_SoundActive(MusicVoice))
++        return;
++    if (!MusicIsWaveform && MusicPtr)
++        return;
++
++    const uint64_t ticks = static_cast<uint64_t>(
++        std::chrono::steady_clock::now().time_since_epoch().count());
++    const unsigned int start = (ticks ^ (ticks >> 17) ^ (ticks >> 33)) & 7u;
++    for (unsigned int i = 0; i < 8u; ++i)
++    {
++        const int track = 2 + ((start + i) & 7u);
++        char file[16];
++        Bsnprintf(file, sizeof(file), "track%02d.ogg", track);
++        if (S_PlayMusic(file, 1) == 0)
++        {
++            androidRRMenuTrack = track;
++            androidRRMapTrack = false;
++            S_SetMusicIndex(MUS_INTRO);
++            LOG_F(INFO, "Redneck menu CD audio: playing %s at volume %d", file, ud.config.MusicVolume);
++            return;
++        }
++    }
++    androidRRMenuTrack = -1;
++    LOG_F(INFO, "Redneck menu CD audio: no available local track");
++}
++
+ static bool AndroidReplaceCurrentMusic()
+ {
+     if (RR)
+     {
++        if (androidRRMenuTrack >= 2)
++        {
++            char file[16];
++            Bsnprintf(file, sizeof(file), "track%02d.ogg", androidRRMenuTrack);
++            return AndroidMusicMp3Enabled() ? S_TryMP3(file, 1) : S_PlayMusic(file, 1) == 0;
++        }
+         if (androidRRMapTrack && S_TryMapMP3(ud.volume_number * MAXLEVELS + ud.level_number))
+             return true;
+         char file[32];
+--- a/source/rr/src/demo.cpp
++++ b/source/rr/src/demo.cpp
+@@ -711,6 +711,13 @@
+         FX_StopAllSounds();
+         S_ClearSoundLocks();
+         Menu_Open(myconnectindex);
++#ifdef __ANDROID__
++        if (g_demo_profile == 0)
++        {
++            extern void S_EnsureRRMenuMusic();
++            S_EnsureRRMenuMusic();
++        }
++#endif
+     }
+ 
+     ready2send = 0;
+@@ -1083,6 +1090,13 @@
+                 S_ClearSoundLocks();
+                 Menu_Open(myconnectindex);
+                 Menu_Change(MENU_MAIN);
++#ifdef __ANDROID__
++                if (!explicitDemo && g_demo_profile == 0)
++                {
++                    extern void S_EnsureRRMenuMusic();
++                    S_EnsureRRMenuMusic();
++                }
++#endif
+                 S_MenuSound();
+             }
+ 

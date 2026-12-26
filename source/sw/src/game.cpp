@@ -2173,7 +2173,7 @@ MenuLevel(void)
         if (quitevent) CON_Quit();
 
 #ifdef EDUKE_ANDROID_VOIDSW
-        SW_ApplyAndroidRenderer();
+        if (SW_AndroidDrawable()) SW_ApplyAndroidRenderer();
 #endif
         // taken from top of faketimerhandler
         // limits checks to max of 40 times a second
@@ -2228,6 +2228,7 @@ MenuLevel(void)
 
         //drawscreen as fast as you can
 #ifdef EDUKE_ANDROID_VOIDSW
+        if (!SW_AndroidDrawable()) { SW_AndroidHiddenIdle(); continue; }
         if(r_maxfps>0 && !engineFPSLimit(true)) continue;
 #endif
         DrawMenuLevelScreen();
@@ -2328,9 +2329,15 @@ int BonusGrabSound(short UNUSED(SpriteNum))
     return 0;
 }
 
+#ifdef EDUKE_ANDROID_VOIDSW
+bool SW_AndroidBonusActive=false;
+#endif
 void
 BonusScreen(void)
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    struct BonusTouchMode { BonusTouchMode(){SW_AndroidBonusActive=true;} ~BonusTouchMode(){SW_AndroidBonusActive=false;} } touchMode;
+#endif
     int minutes,seconds,second_tics;
     extern int PlayClock;
     extern short LevelSecrets;
@@ -2479,7 +2486,11 @@ BonusScreen(void)
 
         CONTROL_GetUserInput(&uinfo);
         CONTROL_ClearUserInput(&uinfo);
-        if (KEY_PRESSED(KEYSC_SPACE) || KEY_PRESSED(KEYSC_ENTER) || uinfo.button0 || uinfo.button1)
+        if (
+#ifdef EDUKE_ANDROID_VOIDSW
+            KeyPressed() ||
+#endif
+            KEY_PRESSED(KEYSC_SPACE) || KEY_PRESSED(KEYSC_ENTER) || uinfo.button0 || uinfo.button1)
         {
             if (State >= s_BonusRest && State < &s_BonusRest[SIZ(s_BonusRest)])
             {
@@ -2551,7 +2562,11 @@ BonusScreen(void)
         MNU_DrawString(60, BONUS_LINE(line), ds,1,16);
 
 
+        #ifdef EDUKE_ANDROID_VOIDSW
+        sprintf(ds,"Press any key");
+        #else
         sprintf(ds,"Press SPACE to continue");
+        #endif
         MNU_MeasureString(ds, &w, &h);
         MNU_DrawString(TEXT_TEST_COL(w), 185, ds,1,19);
 
@@ -3094,7 +3109,7 @@ RunLevel(void)
         if (quitevent) CON_Quit();
 
 #ifdef EDUKE_ANDROID_VOIDSW
-        SW_ApplyAndroidRenderer();
+        if (SW_AndroidDrawable()) SW_ApplyAndroidRenderer();
 #endif
         //MONO_PRINT("Before MoveLoop");
         MoveLoop();
@@ -3102,9 +3117,10 @@ RunLevel(void)
         //MONO_PRINT("Before DrawScreen");
 #ifdef EDUKE_ANDROID_VOIDSW
         // Limit rendering only; simulation/input continue through the same move loop.
-        if(r_maxfps<=0 || engineFPSLimit(true))
+        if (!SW_AndroidDrawable()) SW_AndroidHiddenIdle();
+        else if (r_maxfps<=0 || engineFPSLimit(true))
 #endif
-        drawscreen(Player + screenpeek);
+            drawscreen(Player + screenpeek);
         //MONO_PRINT("After DrawScreen");
 
         if (QuitFlag)

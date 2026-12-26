@@ -150,6 +150,9 @@ static void defsparser_include(const char *fn, const scriptfile *script, const c
 {
     scriptfile *included;
 
+#ifdef __ANDROID__
+    if (getenv("EDUKE32_SAF_READ_TREE")) LOG_F(INFO, "SAF DEF include: %s", fn);
+#endif
     included = scriptfile_fromfile(fn);
     if (EDUKE32_PREDICT_FALSE(!included))
     {
@@ -166,6 +169,9 @@ static void defsparser_include(const char *fn, const scriptfile *script, const c
 
         defsparser(included);
         scriptfile_close(included);
+#ifdef __ANDROID__
+        if (getenv("EDUKE32_SAF_READ_TREE")) LOG_F(INFO, "SAF DEF loaded: %s", fn);
+#endif
     }
 }
 

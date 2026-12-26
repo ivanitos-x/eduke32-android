@@ -80,6 +80,12 @@ void reset()
     vertical.Reset();
 }
 
+bool updateHolders(unsigned &count, bool down)
+{
+    if (down) return count++ == 0;
+    return count && --count == 0;
+}
+
 void route(const Bindings &game, Mode mode, int action, bool down, bool custom)
 {
     std::lock_guard<std::mutex> lock(routing);
@@ -127,11 +133,7 @@ void route(const Bindings &game, Mode mode, int action, bool down, bool custom)
         }
     }
     if (unsigned(id) >= 0x300) return;
-    if (down)
-    {
-        if (counts[id]++ == 0) game.emit(1,id);
-    }
-    else if (counts[id] && --counts[id] == 0) game.emit(0,id);
+    if (updateHolders(counts[id], down)) game.emit(down, id);
 }
 
 void release(const Bindings &game)

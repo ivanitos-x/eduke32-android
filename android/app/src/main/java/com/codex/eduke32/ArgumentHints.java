@@ -17,6 +17,9 @@ final class ArgumentHints {
         this(text,cursor,root,game,diagnostics,true);
     }
     ArgumentHints(String text,int cursor,File root,GamePreset game,boolean diagnostics,boolean mp3){
+        this(text,cursor,ResourceTree.local(root),game,diagnostics,mp3);
+    }
+    ArgumentHints(String text,int cursor,ResourceTree root,GamePreset game,boolean diagnostics,boolean mp3){
         String prefix=text.substring(0,cursor);
         command=new CommandCursor(text,cursor,game);
         String flag=command.context;
@@ -26,7 +29,7 @@ final class ArgumentHints {
         String part=command.partial;
         BatchLaunch parsed=null;
         try{
-            parsed=BatchLaunch.parse(text,root,game,mp3,true);
+            parsed=BatchLaunch.parseTree(text,root,game,mp3,true);
             if(parsed.debug && !diagnostics)parsed.warnings.add("-debug unavailable in this build");
             warning=!parsed.warnings.isEmpty();
             if(warning)help=parsed.warnings.get(0);
@@ -37,7 +40,7 @@ final class ArgumentHints {
                 if(parsed==null){
                     String head=text.substring(0,start);
                     if(head.trim().startsWith("-"))head="eduke32 "+head;
-                    parsed=BatchLaunch.parse(head,root,game,mp3,true);
+                    parsed=BatchLaunch.parseTree(head,root,game,mp3,true);
                 }
                 MapCatalog catalog=flag.equals("-map")?parsed.maps:parsed.catalogs.get(flag);
                 if(catalog!=null){
@@ -65,14 +68,14 @@ final class ArgumentHints {
                 }
             }catch(Exception ignored){}
         }else if(value && root!=null){
-            File[] files=root.listFiles();
-            if(files!=null)for(File f:files){
-                String lower=f.getName().toLowerCase(Locale.ROOT);
-                if(!lower.startsWith(part))continue;
-                if(flag.equals("-g") ? f.isFile() && lower.matches(".*[.](grp|zip|pk3|pk4)") : f.isDirectory())
-                    items.add(f.getName());
-                if(items.size()==24)break;
-            }
+            try{
+                for(String name:root.list("")){
+                    String lower=name.toLowerCase(Locale.ROOT);
+                    if(!lower.startsWith(part))continue;
+                    if(flag.equals("-g")?root.isFile(name)&&lower.matches(".*[.](grp|zip|pk3|pk4)"):root.isDirectory(name))items.add(name);
+                    if(items.size()==24)break;
+                }
+            }catch(java.io.IOException ignored){}
         }else if(prefix.trim().isEmpty())items.add("eduke32");
         else for(String option:command.flags)
             if(option.startsWith(part))items.add(option);

@@ -10,6 +10,7 @@ set(blood_root "${NBLOOD_SOURCE_DIR}/source")
 option(NBLOOD_POLYMER_PROBE "Build the experimental GL4ES renderer without exposing it in the launcher" OFF)
 file(GLOB blood_engine CONFIGURE_DEPENDS "${blood_root}/build/src/*.cpp" "${blood_root}/build/src/*.c")
 list(FILTER blood_engine EXCLUDE REGEX "/(build|config|rawinput|winlayer|sdlayer12|sdlkeytrans|startgtk[.]editor|startwin[.]editor|winbits|wiibits|gtkbits|dynamicgtk|animvpx|engine|glbuild|glsurface|mdsprite|polymer|polymost|tilepacker|voxmodel|sdlayer|baselayer|palette)[.]cpp$")
+include("${CMAKE_CURRENT_LIST_DIR}/nblood_saf.cmake")
 file(GLOB blood_game CONFIGURE_DEPENDS "${blood_root}/blood/src/*.cpp")
 list(FILTER blood_game EXCLUDE REGEX "/(m32[^/]*|mapedit|startgtk[.]game|startwin[.]game|winbits|config|controls|menu|gamemenu|mirrors|screen|sound|loadsave|levels|actor|demo|view|player|blood)[.]cpp$")
 file(GLOB blood_audio CONFIGURE_DEPENDS "${blood_root}/audiolib/src/*.cpp")
@@ -161,6 +162,7 @@ foreach(layer sdlayer baselayer engine)
         string(REPLACE "        if (videoGetRenderMode() == REND_POLYMOST)\n            PolymostProcessVoxels();"
             "        PolymostProcessVoxels();" layer_contents "${layer_contents}")
         string(APPEND layer_contents "\n#include \"${EDUKE_ROOT}/source/build/include/android_video_mode.inc\"\n")
+        string(APPEND layer_contents "\n#if defined(__ANDROID__) && DIAGNOSTICS\n#include \"${EDUKE_ROOT}/source/build/include/android_tile_inspector.h\"\n#define ANDROID_TILE_INSPECTOR_LOAD_PIXELS tileLoad\n#include \"${EDUKE_ROOT}/source/build/include/android_tile_inspector.inc\"\n#undef ANDROID_TILE_INSPECTOR_LOAD_PIXELS\n#endif\n")
     else()
         string(REPLACE "int engineFPSLimit(bool const throttle)\n{" [=[extern "C" double AndroidGetDisplayRefreshRate();
 int engineFPSLimit(bool const throttle)
@@ -264,7 +266,12 @@ foreach(source build/src/palette mact/src/control audiolib/src/driver_sdl audiol
         string(REPLACE "    240\n};" "    240, -2\n};" source_contents "${source_contents}")
         string(REPLACE "pzFrameLimitStrings, 8, 0" "pzFrameLimitStrings, ARRAY_SIZE(nFrameLimitValues), 0" source_contents "${source_contents}")
         string(REPLACE "for (int i = 0; i < 8; i++)\n    {\n        if (kMaxFps" "for (unsigned i = 0; i < ARRAY_SIZE(nFrameLimitValues); i++)\n    {\n        if (kMaxFps" source_contents "${source_contents}")
-        string(REPLACE "    g_frameDelay = calcFrameDelay(r_maxfps);" "    g_frameDelay = calcFrameDelay(r_maxfps);\n    AndroidMenuSelectFrameRate(r_maxfps);\n    extern void CONFIG_WriteSettings();\n    CONFIG_WriteSettings();" source_contents "${source_contents}")
+        string(REPLACE "#include \"menu.h\"" "#include \"menu.h\"\n#include \"${EDUKE_ROOT}/source/build/include/android_menu_frame_limit.h\"" source_contents "${source_contents}")
+        string(REPLACE "    r_maxfps = nFrameLimitValues[pItem->m_nFocus];\n    g_frameDelay = calcFrameDelay(r_maxfps);" "    r_maxfps = nFrameLimitValues[pItem->m_nFocus];\n    AndroidVideoApplyFrameLimit();\n    extern void CONFIG_WriteSettings();\n    CONFIG_WriteSettings();" source_contents "${source_contents}")
+        string(FIND "${source_contents}" "    AndroidVideoApplyFrameLimit();" frame_limit_hook)
+        if(frame_limit_hook EQUAL -1)
+            message(FATAL_ERROR "NBlood frame limit callback did not match")
+        endif()
         if(NBLOOD_POLYMER_PROBE)
             string(REPLACE "\"POLYMOST\"\n};" "\"POLYMOST\",\n    \"POLYMER\"\n};" source_contents "${source_contents}")
             string(REPLACE "    REND_POLYMOST\n};" "    REND_POLYMOST,\n    REND_POLYMER\n};" source_contents "${source_contents}")
@@ -586,6 +593,32 @@ bool CDemo::SetupPlayback(const char *pzFile)
 {
     androidMenuDemo = pzFile == nullptr;]=] source_contents "${source_contents}")
     elseif(source_name STREQUAL "view")
+        # Read the primary first-person camera once per frame. The common
+        # Build inspector owns ray selection, ART sampling and overlay state.
+        set(source_contents "#include \"${EDUKE_ROOT}/source/build/include/android_tile_inspector.h\"\n${source_contents}")
+        string(REPLACE "void viewDrawScreen(void)\n{" [=[void viewDrawScreen(void)
+{
+#if DIAGNOSTICS
+    bool const inspectTile = AndroidDiagnosticsEnabled() && gGameStarted && !gPaused &&
+        !CGameMenuMgr::m_bActive && !gDemo.at1 && gViewMode == 3 && !gOverlayMap &&
+        gViewPos == VIEWPOS_0;
+    if (!inspectTile) AndroidTileInspector::clear();
+#endif]=] source_contents "${source_contents}")
+        string(REPLACE "        DrawMirrors(cX, cY, cZ, cA, q16horiz + fix16_from_int(defaultHoriz) + deliriumPitchI, gInterpolate, bLink && !VanillaMode() ? gViewIndex : -1);" [=[
+#if DIAGNOSTICS
+        if (inspectTile && !isCamera && (unsigned)nSectnum < (unsigned)numsectors)
+            AndroidTileInspector::sample(timerGetTicks(), gView->pSprite->index, cX, cY, cZ, nSectnum,
+                fix16_to_int(cA), fix16_to_float(q16horiz + fix16_from_int(defaultHoriz) + deliriumPitchI),
+                float(defaultHoriz), [](int i) {
+                    return sprite[i].statnum != kStatMarker && sprite[i].statnum != kStatPathMarker;
+                });
+        else AndroidTileInspector::clear();
+#endif
+        DrawMirrors(cX, cY, cZ, cA, q16horiz + fix16_from_int(defaultHoriz) + deliriumPitchI, gInterpolate, bLink && !VanillaMode() ? gViewIndex : -1);]=] source_contents "${source_contents}")
+        string(FIND "${source_contents}" "AndroidTileInspector::sample(" inspector_hook)
+        if(inspector_hook LESS 0)
+            message(FATAL_ERROR "Missing NBlood tile inspector primary-camera hook")
+        endif()
         # Retail CRC does not guarantee the optional widescreen pack exists.
         string(REPLACE "    if ((blood_globalflags&BLOOD_FORCE_WIDELOADSCREEN)"
             [=[    auto const hasTile = [](int id) { return tilesiz[id].x > 0 && tilesiz[id].y > 0; };
@@ -701,6 +734,24 @@ void viewDrawScreen(void)
         if (nTilt]=] source_contents "${source_contents}")
         endif()
     elseif(source_name STREQUAL "blood")
+        string(REPLACE [=[        if (findfrompath(pzFile, &pzFN)) return false; // failed to resolve the filename
+        if (Bstat(pzFN, &st))
+        {
+            Xfree(pzFN);
+            return false;
+        } // failed to stat the file
+        Xfree(pzFN);]=] [=[        if (getenv("EDUKE32_SAF_READ_TREE"))
+        {
+            auto fd=kopen4load(pzFile,0);
+            if(fd<0)return false;
+            kclose(fd);
+        }
+        else
+        {
+            if (findfrompath(pzFile, &pzFN)) return false;
+            if (Bstat(pzFN, &st)){Xfree(pzFN);return false;}
+            Xfree(pzFN);
+        }]=] source_contents "${source_contents}")
         # Parse options before mounting resources, open explicit demos only after mounting.
         string(REPLACE "bool bNoDemo = false;" "static const char *androidPlaybackPath = nullptr;\nbool bNoDemo = false;" source_contents "${source_contents}")
         string(REPLACE "gDemo.SetupPlayback(OptArgv[0]);" "androidPlaybackPath = OptArgv[0];" source_contents "${source_contents}")

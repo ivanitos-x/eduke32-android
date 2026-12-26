@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "crc32.h"
 #include "demo.h"
 #include "duke3d.h"
+#include "android_linked_water.h"
 #ifdef __ANDROID__
 #include "android_automap.h"
 #endif
@@ -51,6 +52,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #ifdef __ANDROID__
 #include "android.h"
 #include "android_death_menu.h"
+#if DIAGNOSTICS
+#include "android_tile_inspector.h"
+#endif
 #endif
 
 #include "vfs.h"
@@ -777,6 +781,95 @@ static void G_ReadGLFrame(void)
 }
 #endif
 
+#if defined(__ANDROID__) && defined(POLYMER)
+// Duke uses paired SE7 water transporters, not SW FAF tags. Match the map's
+// actual reciprocal transport and translate camera space without editing sectors.
+static void G_DrawLinkedWater(int32_t x,int32_t y,int32_t z,fix16_t ang,fix16_t horiz,int sect,int smoothRatio)
+{
+    polymer_linkedViewReset();
+    if(!pr_linkedwater || (unsigned)sect >= (unsigned)numsectors || FURY) return;
+    struct WaterSurface { vec3_t camera; int16_t source, destination; };
+    WaterSurface candidates[MAXSECTORS];
+    uint8_t surfaces[MAXSECTORS]{};
+    int count = 0;
+    for (int i=headspritestat[STAT_TRANSPORT]; i>=0; i=nextspritestat[i])
+    {
+        auto const &a=sprite[i];
+        if(a.lotag!=SE_7_TELEPORT || (unsigned)a.sectnum>=(unsigned)numsectors ||
+           (unsigned)a.owner>=MAXSPRITES || a.owner==i) continue;
+        auto const &b=sprite[a.owner];
+        if(b.statnum!=STAT_TRANSPORT || b.lotag!=SE_7_TELEPORT || b.owner!=i ||
+           b.hitag!=a.hitag || (unsigned)b.sectnum>=(unsigned)numsectors) continue;
+        auto const &src=sector[a.sectnum]; auto const &dst=sector[b.sectnum];
+        bool const floor=src.lotag==ST_1_ABOVE_WATER && dst.lotag==ST_2_UNDERWATER;
+        if(!floor && !(src.lotag==ST_2_UNDERWATER && dst.lotag==ST_1_ABOVE_WATER)) continue;
+        auto const srcStat = floor ? src.floorstat : src.ceilingstat;
+        auto const dstStat = floor ? dst.ceilingstat : dst.floorstat;
+        auto const srcSlope = floor ? src.floorheinum : src.ceilingheinum;
+        auto const dstSlope = floor ? dst.ceilingheinum : dst.floorheinum;
+        // Maps can retain the slope flag on flat water. A translated view needs flat planes.
+        if (((srcStat | dstStat) & 1) || ((srcStat & 2) && srcSlope) || ((dstStat & 2) && dstSlope))
+            continue;
+        if (floor ? z >= src.floorz : z <= src.ceilingz)
+            continue;
+#ifdef YAX_ENABLE
+        if(yax_getbunch(a.sectnum,floor?YAX_FLOOR:YAX_CEILING)>=0 ||
+           yax_getbunch(b.sectnum,floor?YAX_CEILING:YAX_FLOOR)>=0) continue;
+#endif
+        if (surfaces[a.sectnum])
+            continue;
+        int64_t const tx = int64_t(x) + b.x - a.x, ty = int64_t(y) + b.y - a.y;
+        int64_t const tz = int64_t(z) + (floor ? dst.ceilingz : dst.floorz) - (floor ? src.floorz : src.ceilingz);
+        if (tx < INT32_MIN || tx > INT32_MAX || ty < INT32_MIN || ty > INT32_MAX || tz < INT32_MIN || tz > INT32_MAX)
+            continue;
+        candidates[count++] = { { int32_t(tx), int32_t(ty), int32_t(tz) }, a.sectnum, b.sectnum };
+        surfaces[a.sectnum] = floor ? 1 : 2;
+    }
+    if (!count) return;
+
+    float coverage[MAXSECTORS]{};
+    polymer_linkedWaterVisibility(sect, x, y, z, ang, horiz, surfaces, coverage);
+    for (int slot = 0; slot < kPolymerLinkedWaterViews; ++slot)
+    {
+        int best = -1;
+        float area = 0.f;
+        for (int i = 0; i < count; ++i)
+            if (coverage[candidates[i].source] > area)
+            {
+                best = i;
+                area = coverage[candidates[i].source];
+            }
+        if (best < 0) break;
+
+        // Surfaces with the same translated eye share one capture even when
+        // their destination sectors need more than one traversal seed.
+        auto const &camera = candidates[best].camera;
+        int16_t seeds[MAXSECTORS] = { candidates[best].destination };
+        uint8_t seeded[MAXSECTORS]{};
+        seeded[seeds[0]] = 1;
+        int seedCount = 1;
+        for (int i = 0; i < count; ++i)
+        {
+            auto const &surface = candidates[i];
+            if (coverage[surface.source] <= 0.f || surface.camera.x != camera.x || surface.camera.y != camera.y || surface.camera.z != camera.z) continue;
+            coverage[surface.source] = 0.f;
+            if (!seeded[surface.destination])
+            {
+                seeded[surface.destination] = 1;
+                seeds[seedCount++] = surface.destination;
+            }
+            polymer_linkedViewSurfaceAlpha(slot, surface.source, surfaces[surface.source] == 1, 85);
+        }
+        if (!polymer_linkedViewBeginPortal(slot, seeds, seedCount)) continue;
+        polymer_setanimatesprites(G_DoSpriteAnimations, camera.x, camera.y, camera.z, fix16_to_int(ang), smoothRatio);
+        renderDrawRoomsQ16(camera.x, camera.y, camera.z, ang, horiz, seeds[0]);
+        G_DoSpriteAnimations(camera.x, camera.y, camera.z, fix16_to_int(ang), smoothRatio);
+        renderDrawMasks();
+        polymer_linkedViewEnd();
+    }
+}
+#endif
+
 void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 {
     MICROPROFILE_SCOPEI("Game", EDUKE32_FUNCTION, MP_YELLOWGREEN);
@@ -785,6 +878,15 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
     auto const  pPlayer    = thisPlayer.ps;
 
     int const viewingRange = viewingrange;
+
+#if defined(__ANDROID__) && DIAGNOSTICS
+    bool const inspectTile = AndroidProbeEnabled() && (pPlayer->gm & MODE_GAME) &&
+        !(pPlayer->gm & (MODE_MENU|MODE_DEMO|MODE_EOL|MODE_TYPE|MODE_RESTART|MODE_NEWGAME)) &&
+        !ud.overhead_on && !ud.show_help && !g_screenCapture && ud.camerasprite < 0 &&
+        pPlayer->newowner < 0 && !pPlayer->over_shoulder_on && !ud.pause_on &&
+        g_networkMode != NET_DEDICATED_SERVER && pPlayer->cursectnum >= 0;
+    if (!inspectTile) AndroidTileInspector::clear();
+#endif
 
     if (g_networkMode == NET_DEDICATED_SERVER) return;
 
@@ -1121,6 +1223,22 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 
         CAMERA(q16horiz) = fix16_clamp(CAMERA(q16horiz), F16(HORIZ_MIN), F16(HORIZ_MAX));
 
+#if defined(__ANDROID__) && DIAGNOSTICS
+        // Match the interpolated primary camera; mirrors/linked water and
+        // screenshot targets must never replace the inspector selection.
+        if (inspectTile && noDraw != 1 && CAMERA(sect) >= 0)
+            AndroidTileInspector::sample(timerGetTicks(), pPlayer->i, CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(sect),
+                fix16_to_int(CAMERA(q16ang)), fix16_to_float(CAMERA(q16horiz)), 100.f,
+                [](int i) {
+                    auto const &s = sprite[i];
+                    return s.statnum != STAT_EFFECTOR && s.statnum != STAT_LOCATOR &&
+                           s.statnum != STAT_ACTIVATOR && s.statnum != STAT_TRANSPORT &&
+                           s.statnum != STAT_LIGHT && s.statnum != STAT_DUMMYPLAYER &&
+                           s.statnum != STAT_NETALLOC;
+                });
+        else AndroidTileInspector::clear();
+#endif
+
         if (noDraw != 1)  // event return values other than 0 and 1 are reserved
         {
 #ifdef DEBUGGINGAIDS
@@ -1135,7 +1253,12 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 #endif
 #ifdef POLYMER
             if (videoGetRenderMode() == REND_POLYMER)
+            {
+#ifdef __ANDROID__
+                G_DrawLinkedWater(CAMERA(pos.x),CAMERA(pos.y),CAMERA(pos.z),CAMERA(q16ang),CAMERA(q16horiz),CAMERA(sect),smoothRatio);
+#endif
                 polymer_setanimatesprites(G_DoSpriteAnimations, CAMERA(pos.x),CAMERA(pos.y),CAMERA(pos.z),fix16_to_int(CAMERA(q16ang)),smoothRatio);
+            }
 #endif
             // for G_PrintCoords
             dr_viewingrange = viewingrange;
@@ -1155,6 +1278,9 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
             drawing_ror = 0;
 #endif
             renderDrawMasks();
+#if defined(__ANDROID__) && defined(POLYMER)
+            if(videoGetRenderMode()==REND_POLYMER)polymer_linkedViewReset();
+#endif
 #endif
         }
 

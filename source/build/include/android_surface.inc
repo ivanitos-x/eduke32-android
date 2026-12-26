@@ -1,4 +1,5 @@
 #include "android_runtime_options.h"
+#include "android_tile_inspector.h"
 // Shared SDL backends. Only touch GL after the event pump has restored the context.
 static bool androidSurfacePending = true; // Include cold start without a resize event.
 #ifdef USE_OPENGL
@@ -47,6 +48,9 @@ bool androidSameGLMode(int x, int y, int bits, int fs, bool record)
 
 static void androidTracePresent()
 {
+#if DIAGNOSTICS
+    AndroidTileInspector::endFrame();
+#endif
 #if defined(USE_OPENGL) && DIAGNOSTICS
     static unsigned lastSerial;
     static uint32_t windowStart;
@@ -129,7 +133,9 @@ static void androidSurfaceEvent(Uint8 event)
             break;
         case SDL_WINDOWEVENT_RESTORED:
         case SDL_WINDOWEVENT_MAXIMIZED:
+#ifndef EDUKE_ANDROID_VOIDSW
         case SDL_WINDOWEVENT_FOCUS_GAINED:
+#endif
         case SDL_WINDOWEVENT_SIZE_CHANGED:
         case SDL_WINDOWEVENT_RESIZED:
             androidSurfacePending = true;
@@ -137,8 +143,29 @@ static void androidSurfaceEvent(Uint8 event)
     }
 }
 
+#ifdef EDUKE_ANDROID_VOIDSW
+static unsigned swDrawableGeneration;
+
+// Called on the video thread. Java can publish focus loss before SDL has
+// delivered its window event. Do not even query EGL on the hidden path.
+bool SW_AndroidDrawable()
+{
+    if (!appactive || mobile_halted || sdl_minimized || !sdl_window) return false;
+    unsigned const generation = SDL_AndroidDrawableGeneration();
+    return generation && (nogl || (generation == swDrawableGeneration && !androidSurfacePending && swGLCurrent()));
+}
+
+void SW_AndroidHiddenIdle() { SDL_Delay(12); }
+#endif
+
 static void androidRestoreSurface()
 {
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (mobile_halted || !appactive || sdl_minimized || !sdl_window) return;
+    unsigned const generation = SDL_AndroidDrawableGeneration();
+    if (!generation) return;
+    if (generation != swDrawableGeneration) androidSurfacePending = true;
+#endif
     if (!androidSurfacePending || mobile_halted || !appactive || sdl_minimized || !sdl_window)
         return;
 #ifdef USE_OPENGL
@@ -153,6 +180,12 @@ static void androidRestoreSurface()
 #endif
         if (!androidDrawSize(width, height) || width < height)
             return;
+#ifdef EDUKE_ANDROID_VOIDSW
+        // Same-size replacement only needs viewport repair. Keep actual
+        // mode changes on the normal reset path.
+        if (swDrawableGeneration && (width != xres || height != yres))
+            mobile_video_reset_pending = 1;
+#endif
         // EGL can replace a drawable without changing its dimensions.
         ++androidRestoreSerial;
         androidPresentFrame = 1;
@@ -162,6 +195,9 @@ static void androidRestoreSurface()
         if (AndroidDiagnosticsEnabled()) LOG_F(INFO, "Android surface restored: serial=%u SDL=%dx%d EGL=%dx%d mode=%dx%d depth=%d", androidRestoreSerial, sdlWidth, sdlHeight, width, height, xres, yres, bpp);
 #endif
     }
+#endif
+#ifdef EDUKE_ANDROID_VOIDSW
+    swDrawableGeneration = generation;
 #endif
     androidSurfacePending = false;
 }

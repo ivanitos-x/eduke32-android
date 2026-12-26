@@ -6599,6 +6599,11 @@ DoPlayerBeginDie(PLAYERp pp)
     PlayerSound(PlayerLowHealthPainVocs[choosesnd],&pp->posx,
                 &pp->posy,&pp->posy,v3df_dontpan|v3df_doppler|v3df_follow,pp);
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    extern bool SW_LocalDeath(PLAYERp);
+    if (SW_LocalDeath(pp)) ReloadPrompt = FALSE;
+    else
+#endif
     if (!CommEnabled && numplayers <= 1 && QuickLoadNum >= 0)
     {
         ReloadPrompt = TRUE;
@@ -6931,7 +6936,13 @@ void DoPlayerDeathCheckKeys(PLAYERp pp)
     extern SWBOOL DemoMode,DemoDone;
 
     //if (TEST_SYNC_KEY(pp, SK_OPERATE))
+#ifdef EDUKE_ANDROID_VOIDSW
+    extern bool SW_LocalDeath(PLAYERp);
+    extern bool SW_DeathRestartRequested();
+    if (SW_LocalDeath(pp) ? SW_DeathRestartRequested() : TEST_SYNC_KEY(pp, SK_SPACE_BAR))
+#else
     if (TEST_SYNC_KEY(pp, SK_SPACE_BAR))
+#endif
     {
         // Spawn a dead LoWang body for non-head deaths
         // Hey Frank, if you think of a better check, go ahead and put it in.

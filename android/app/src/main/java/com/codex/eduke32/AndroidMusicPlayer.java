@@ -12,10 +12,13 @@ final class AndroidMusicPlayer {
 
     private MediaPlayer player;
     private boolean paused, background, finished;
-    private File root;
+    private ResourceTree root;
     private Tracks tracks=track -> Collections.emptyList();
 
     synchronized void configure(File folder,Tracks adapter){
+        configure(ResourceTree.local(folder),adapter);
+    }
+    synchronized void configure(ResourceTree folder,Tracks adapter){
         stop();
         root=folder;
         tracks=adapter;
@@ -41,9 +44,11 @@ final class AndroidMusicPlayer {
     private boolean open(String name,int volume,boolean loop){
         if(name==null)return false;
         try {
-            File file=BatchLaunch.scoped(root,name);
+            if(root==null)return false;
             player=new MediaPlayer();
-            player.setDataSource(file.getPath());
+            try(java.io.FileInputStream file=root.open(name)){
+                player.setDataSource(file.getFD());
+            }
             player.setLooping(loop);
             player.setOnCompletionListener(p->{ synchronized(this){ if(player==p)finished=true; } });
             player.prepare();

@@ -700,6 +700,10 @@ int32_t CONFIG_ReadSetup(void)
     CONTROL_ClearAssignments();
     CONFIG_SetDefaults();
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (scripthandle >= 0) SCRIPT_Free(scripthandle);
+    scripthandle = -1;
+#endif
     if (buildvfs_exists(setupfilename))
         scripthandle = SCRIPT_Load(setupfilename);
 
@@ -740,15 +744,25 @@ int32_t CONFIG_ReadSetup(void)
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "MusicToggle",&MusicToggle);
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "FXDevice",&FXDevice);
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "MusicDevice",&MusicDevice);
+#ifdef EDUKE_ANDROID_VOIDSW
+    // The launcher can create a screen-only profile before the first run.
+    // Keep each default independently when a key is missing or malformed.
+    if (!SCRIPT_GetNumber(scripthandle, "Sound Setup", "FXVolume", &dummy))
+        gs.SoundVolume = clamp(dummy, 0, 255);
+    if (!SCRIPT_GetNumber(scripthandle, "Sound Setup", "MusicVolume", &dummy))
+        gs.MusicVolume = clamp(dummy, 0, 255);
+#else
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "FXVolume",&dummy);
     gs.SoundVolume = dummy;
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "MusicVolume",&dummy);
     gs.MusicVolume = dummy;
+#endif
 
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "NumVoices",&NumVoices);
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "NumChannels",&NumChannels);
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "NumBits",&NumBits);
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "MixRate",&MixRate);
+    dummy = gs.FlipStereo;
     SCRIPT_GetNumber(scripthandle, "Sound Setup", "ReverseStereo",&dummy);
     gs.FlipStereo = dummy;
     if (gs.FlipStereo) gs.FlipStereo = 1;
@@ -925,7 +939,10 @@ void CONFIG_WriteSetup(void)
     }
 
     SCRIPT_Save(scripthandle, setupfilename);
+#ifndef EDUKE_ANDROID_VOIDSW
+    // Android edits and saves this same profile repeatedly during play.
     SCRIPT_Free(scripthandle);
+#endif
 
     CONFIG_WriteCvars();
 }

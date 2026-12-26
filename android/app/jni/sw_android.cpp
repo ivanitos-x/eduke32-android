@@ -1,4 +1,5 @@
 #include "android_host.h"
+#include "android_death_prompt.h"
 #include "build.h"
 #include "control.h"
 #include "common_game.h"
@@ -10,6 +11,8 @@
 #include "vfs.h"
 #include "android_core_input.h"
 #include "android_atomic_file.h"
+#include "android_saf_io.h"
+#include <memory>
 #include <SDL.h>
 #include <jni.h>
 #include <SDL_system.h>
@@ -38,6 +41,12 @@ std::string rtsPath, midiOverride, addonGroup;
 
 std::string findFile(char const *folder, char const *name)
 {
+    if(safReadEnabled()&&!strncmp(folder,"saf://",6)){
+        std::string relative=folder+6;
+        for(auto const &entry:safListEntries(relative.c_str(),false))
+            if(!strcasecmp(entry.c_str(),name))return std::string("saf://")+(relative.empty()?"":relative+"/")+entry;
+        return {};
+    }
     auto *dir = opendir(folder);
     if (!dir) return {};
     std::string result;
@@ -51,36 +60,32 @@ std::string findFile(char const *folder, char const *name)
     return result;
 }
 
+using ScopedFile=std::unique_ptr<FILE,decltype(&fclose)>;
+ScopedFile readFile(std::string const &path)
+{
+    return ScopedFile(!strncmp(path.c_str(),"saf://",6)?safFopenRead(path.c_str()):fopen(path.c_str(),"rb"),&fclose);
+}
 int groupFlags(std::string const &path,bool wanton=false)
 {
-    std::ifstream group(path, std::ios::binary | std::ios::ate);
-    int64_t const size = group.tellg();
-    if (!group || size <= 16 || size > 64 * 1024 * 1024) return -1;
-    group.seekg(0);
+    auto group=readFile(path);
+    if(!group||fseek(group.get(),0,SEEK_END))return -1;
+    long const size=ftell(group.get());
+    if(size<=16||size>64*1024*1024||fseek(group.get(),0,SEEK_SET))return -1;
     char signature[12];
-    group.read(signature, sizeof(signature));
-    if (!group || memcmp(signature, "KenSilverman", sizeof(signature))) return -1;
-    group.seekg(0);
+    if(fread(signature,1,sizeof(signature),group.get())!=sizeof(signature)||memcmp(signature,"KenSilverman",sizeof(signature)))return -1;
+    if(fseek(group.get(),0,SEEK_SET))return -1;
     initcrc32table();
-    uint32_t crc = 0;
-    char block[8192];
-    int64_t count = 0;
-    while (group.read(block, sizeof(block)) || group.gcount())
-    {
-        auto const read = group.gcount();
-        crc = Bcrc32(block, int(read), crc);
-        count += read;
-    }
-    if(group.bad() || count!=size)return -1;
-    if(wanton)return crc==0xA9AAA7B7u && size==48698128 ? GAMEFLAG_SWWD : -1;
+    uint32_t crc=0;char block[8192];long total=0;size_t n;
+    while((n=fread(block,1,sizeof(block),group.get()))!=0){crc=Bcrc32(block,int(n),crc);total+=n;}
+    if(ferror(group.get())||total!=size)return -1;
+    if(wanton)return crc==0xA9AAA7B7u&&size==48698128?GAMEFLAG_SWWD:-1;
     return SW_CheckedBaseGroupFlags(crc,int(size));
 }
-
 bool peekFile(std::string const &path,const char *magic,size_t n)
 {
-    if(path.empty() || n>16)return false;
-    std::ifstream in(path,std::ios::binary);char bytes[16]{};
-    return bool(in.read(bytes,n)) && !memcmp(bytes,magic,n);
+    if(path.empty()||n>16)return false;
+    auto in=readFile(path);char bytes[16]{};
+    return in&&fread(bytes,1,n,in.get())==n&&!memcmp(bytes,magic,n);
 }
 bool packDragon(std::string const &dir,std::string const &target)
 {
@@ -90,24 +95,28 @@ bool packDragon(std::string const &dir,std::string const &target)
     if(findFile(dir.c_str(),"ZFCIN.ANM").empty() || findFile(dir.c_str(),"ZC1.VOC").empty())return false;
     struct Entry{std::string name,path;uint32_t size;};std::vector<Entry> entries;
     uint64_t bytes=0;
-    DIR *folder=opendir(dir.c_str());if(!folder)return false;
+    std::vector<std::string> names;
+    if(safReadEnabled()&&!strncmp(dir.c_str(),"saf://",6))names=safListEntries(dir.c_str(),false);
+    else {
+        DIR *folder=opendir(dir.c_str());if(!folder)return false;
+        while(auto *e=readdir(folder))names.emplace_back(e->d_name);
+        closedir(folder);
+    }
     bool valid=true;
-    while(auto *e=readdir(folder))
+    for(auto n:names)
     {
-        std::string n=e->d_name;
         auto dot=n.rfind('.');if(dot==std::string::npos)continue;
         std::string ext=n.substr(dot);
         if(strcasecmp(ext.c_str(),".MAP") && strcasecmp(ext.c_str(),".VOC") &&
             strcasecmp(ext.c_str(),".ART") && strcasecmp(ext.c_str(),".ANM"))continue;
         if(n.size()>12 || n.find('/')!=std::string::npos || entries.size()>=128){valid=false;break;}
         auto path=dir+"/"+n;
-        std::ifstream in(path,std::ios::binary|std::ios::ate);
-        int64_t const size=in.tellg();
+        auto in=readFile(path);
+        long const size=in&&!fseek(in.get(),0,SEEK_END)?ftell(in.get()):-1;
         if(!in || size<=0 || size>32*1024*1024 || (bytes+=size)>64*1024*1024){valid=false;break;}
         for(char &c:n)c=toupper((unsigned char)c);
         entries.push_back({n,path,uint32_t(size)});
     }
-    closedir(folder);
     if(!valid || entries.size()<72)return false;
     std::sort(entries.begin(),entries.end(),[](const Entry &a,const Entry &b){return a.name<b.name;});
     for(size_t i=1;i<entries.size();++i)if(entries[i-1].name==entries[i].name)return false;
@@ -120,37 +129,28 @@ bool packDragon(std::string const &dir,std::string const &target)
         }
         char block[16384];
         for(auto const &e:entries){
-            std::ifstream in(e.path,std::ios::binary);uint32_t left=e.size;
-            while(left){auto n=std::min(left,uint32_t(sizeof(block)));if(!in.read(block,n)||fwrite(block,1,n,out)!=n)return false;left-=n;}
+            auto in=readFile(e.path);uint32_t left=e.size;
+            while(left){auto n=std::min(left,uint32_t(sizeof(block)));if(!in||fread(block,1,n,in.get())!=n||fwrite(block,1,n,out)!=n)return false;left-=n;}
         }
         return true;
     });
 }
 bool validRts(std::string const &path)
 {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    int64_t const length = file.tellg();
-    if (length < 12 || length > INT32_MAX) return false;
-    auto integer = [&file] {
-        uint8_t bytes[4]{};
-        file.read(reinterpret_cast<char *>(bytes), sizeof(bytes));
-        return uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) | (uint32_t(bytes[2]) << 16) | (uint32_t(bytes[3]) << 24);
-    };
-    file.seekg(0);
+    auto file=readFile(path);
+    if(!file||fseek(file.get(),0,SEEK_END))return false;
+    long length=ftell(file.get());
+    if(length<12||length>INT32_MAX||fseek(file.get(),0,SEEK_SET))return false;
+    auto integer=[&](){uint8_t b[4]{};if(fread(b,1,4,file.get())!=4)return uint32_t(0);return uint32_t(b[0])|(uint32_t(b[1])<<8)|(uint32_t(b[2])<<16)|(uint32_t(b[3])<<24);};
     char magic[4]{};
-    file.read(magic, sizeof(magic));
-    uint32_t const count = integer(), offset = integer();
-    if (!file || memcmp(magic, "IWAD", sizeof(magic)) || !count || count > 4096
-        || uint64_t(offset) + uint64_t(count) * 16 > uint64_t(length))
-        return false;
-    file.seekg(offset);
-    for (uint32_t i = 0; i < count; ++i)
-    {
-        uint32_t const start = integer(), size = integer();
-        if (!file || uint64_t(start) + size > uint64_t(length)) return false;
-        file.ignore(8);
+    if(fread(magic,1,4,file.get())!=4)return false;
+    uint32_t const count=integer(),offset=integer();
+    if(memcmp(magic,"IWAD",4)||!count||count>4096||uint64_t(offset)+uint64_t(count)*16>uint64_t(length)||fseek(file.get(),offset,SEEK_SET))return false;
+    for(uint32_t i=0;i<count;i++){
+        uint32_t const start=integer(),size=integer();
+        if(uint64_t(start)+size>uint64_t(length)||fseek(file.get(),8,SEEK_CUR))return false;
     }
-    return bool(file);
+    return !ferror(file.get());
 }
 }
 
@@ -202,7 +202,7 @@ int AndroidLaunchShadowWarrior(int argc, char **argv)
     addonGroup.clear();
     CoreInput::loadSettings(getenv("EDUKE32_TOUCH_SETTINGS"), sensitivity);
     SW_StartupTrace("SDL native entry argc=%d", argc);
-    if (argc < 4 || strcmp(argv[1], "-android-sw-session") || argv[2][0] != '/' || argv[3][0] != '/')
+    if (argc < 4 || strcmp(argv[1], "-android-sw-session") || (argv[2][0] != '/' && !(safReadEnabled()&&!strcmp(argv[2],"saf://"))) || argv[3][0] != '/')
         return 1;
     std::string const group = findFile(argv[2], "SW.GRP");
     int const flags = groupFlags(group);
@@ -242,7 +242,7 @@ int AndroidLaunchShadowWarrior(int argc, char **argv)
             auto split=choice.find(':');
             if(split==std::string::npos)return 1;
             std::string id=choice.substr(0,split),path=choice.substr(split+1);
-            if(path.empty() || path[0]!='/' || path.find("..")!=std::string::npos || path.size()>1024)return 1;
+            if(path.empty() || (path[0]!='/' && !(safReadEnabled()&&!strncmp(path.c_str(),"saf://",6))) || path.find("..")!=std::string::npos || path.size()>1024)return 1;
             if(id=="wanton" && groupFlags(path,true)==GAMEFLAG_SWWD)
             {addonGroup=path;SW_GameFlags|=GAMEFLAG_SWWD;}
             else if(id=="dragon")
@@ -260,9 +260,9 @@ int AndroidLaunchShadowWarrior(int argc, char **argv)
             if (name.empty() || name.size()>=240 || name[0]=='/' || name.find("..")!=std::string::npos ||
                 name.find('\\')!=std::string::npos || name.size()<4 || strcasecmp(name.c_str()+name.size()-4,".mid"))
                 return 1;
-            std::ifstream midi(std::string(argv[2])+"/"+name,std::ios::binary);
+            auto midi=readFile(safReadEnabled()?"saf://"+name:std::string(argv[2])+"/"+name);
             char signature[4]{};
-            if (!midi.read(signature,sizeof(signature)) || memcmp(signature,"MThd",4)) return 1;
+            if (!midi || fread(signature,1,sizeof(signature),midi.get())!=sizeof(signature) || memcmp(signature,"MThd",4)) return 1;
             midiOverride=name;
         }
         else if (!strncmp(argv[i], "-attract=", 9) && count < 14 && strlen(argv[i]+9) < 16)
@@ -281,13 +281,13 @@ int AndroidLaunchShadowWarrior(int argc, char **argv)
     // Keep the original group authoritative. Mount loose data only for a
     // requested loose map or demo. Android music opens its own scoped files.
     auto loose = [&](const char *name) {
-        return access((std::string(argv[2]) + "/" + name).c_str(), R_OK) == 0;
+        return safReadEnabled()?safFileExists(name):access((std::string(argv[2]) + "/" + name).c_str(), R_OK) == 0;
     };
     bool mount = !midiOverride.empty();
     for (int i = 0; i < count; ++i) mount |= loose(DemoName[i]);
     if (arguments.size() == 6) mount |= loose(arguments[4] + 3);
     if (arguments.size() == 7) mount |= loose(arguments[5]);
-    if (mount)
+    if (mount && !safReadEnabled())
     {
         if (addsearchpath(argv[2]) < 0) return 1;
     }
@@ -308,10 +308,14 @@ void AndroidPublishTouchMode()
         else if (!consoleShown.load()) SDL_StopTextInput();
         wasNamingSave = namingSave;
     }
+    extern bool SW_AndroidBonusActive;
     int mode = TOUCH_SCREEN_GAME;
-    if (consoleShown.load() || MenuInputMode) mode = TOUCH_SCREEN_CONSOLE;
+    if (SW_AndroidBonusActive) mode = TOUCH_SCREEN_BLANK_TAP;
+    else if (consoleShown.load() || MenuInputMode) mode = TOUCH_SCREEN_CONSOLE;
     else if (UsingMenus) mode = TOUCH_SCREEN_MENU;
     else if (DemoPlaying) mode = TOUCH_SCREEN_BLANK_TAP;
+    else if (androidDeathScreen == AndroidDeathScreen::Prompt) mode = TOUCH_SCREEN_DEATH_PROMPT;
+    else if (androidDeathScreen == AndroidDeathScreen::Camera) mode = TOUCH_SCREEN_DEATH_CAMERA;
     touchMode.store(mode);
 }
 int AndroidPublishedTouchMode() { return touchMode.load(); }

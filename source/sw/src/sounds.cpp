@@ -350,8 +350,10 @@ InitFX(void)
     // Select which cards to use
     SoundStartup();
 
-    // Get the current volume of the music and sound fx
+#ifndef EDUKE_ANDROID_VOIDSW
+    // A disabled or temporarily muted mixer must not replace the saved volume.
     gs.SoundVolume = FX_GetVolume();
+#endif
 
     for (vp = voc; vp < &voc[SIZ(voc)]; vp++)
     {

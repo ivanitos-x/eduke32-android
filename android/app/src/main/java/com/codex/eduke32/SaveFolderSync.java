@@ -19,6 +19,10 @@ final class SaveFolderSync {
     private static final long LIMIT=256L*1024*1024;
 
     private static File profile(Context c,String preset) {
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){
+            String location=readLocation(c,preset).getProperty("profile","");
+            if(!location.isEmpty())return new File(location);
+        }
         File direct=DirectGameStorage.selected(c,GamePreset.fromId(preset));
         if(direct!=null)return direct;
         return new File(c.getFilesDir(),".config/eduke32"+("bloodcm".equals(preset)?"/presets/bloodcm":""));
@@ -28,7 +32,65 @@ final class SaveFolderSync {
                 || n.equals("eduke32.cfg") || n.equals("bloodcm-android.cfg")
                 || n.equals("bloodcm-android_settings.cfg") || n.equals("eduke32_settings.cfg");
     }
-    private static boolean allowed(String preset,String name) { return allowed(name); }
+    private static boolean allowed(String preset,String name) {
+        if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT)return allowed(name);
+        String n=name.toLowerCase(Locale.ROOT);
+        if(n.contains("/")||n.contains("\\"))return false;
+        return allowed(n)||n.matches("game[0-9]+[.]sav")||n.equals("savgamea.sav")
+            ||n.equals("nblood.cfg")||n.equals("nblood_cvars.cfg")||n.equals("voidsw.cfg")
+            ||n.equals("rednukem.cfg")||n.equals("pcexhumed.cfg")
+            ||n.matches("(nblood|voidsw|sw|rednukem|pcexhumed)_(settings|cvars)[.]cfg");
+    }
+    /** Import only game-generated progress/configuration, not data archives or mods. */
+    static synchronized void prepareScoped(Context c,GamePreset game,Uri selected,File profile,boolean importRoot)throws Exception{
+        if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT)return;
+        File base=new File(c.getFilesDir(),".config/eduke32/saf-profiles");
+        if(!profile.getCanonicalPath().startsWith(base.getCanonicalPath()+File.separator))
+            throw new IOException("Invalid scoped game profile");
+        if(!profile.isDirectory()&&!profile.mkdirs())throw new IOException("Cannot create profile");
+        Properties values=new Properties();values.setProperty("tree",selected.toString());
+        values.setProperty("root",DocumentsContract.getTreeDocumentId(selected));
+        values.setProperty("profile",profile.getCanonicalPath());
+        values.setProperty("profile_id",profile.getName());
+        File f=location(c,game.id);android.util.AtomicFile mapping=new android.util.AtomicFile(f);
+        FileOutputStream out=mapping.startWrite();
+        try{values.store(out,"Scoped game profile");mapping.finishWrite(out);}
+        catch(Exception error){mapping.failWrite(out);throw error;}
+        File marker=new File(profile,"android-scoped-progress-imported");
+        if(marker.exists())return;
+        // An existing snapshot is authoritative for an app-owned profile.
+        restore(c,game.id);
+        if(importRoot){
+            ResourceTree tree=new SafReadTree(c,selected).resourceTree();
+            long total=0;
+            java.util.List<String> names=new ArrayList<>();
+            java.util.Collections.addAll(names,tree.list(""));
+            if(game==GamePreset.NBLOOD&&tree.isDirectory("nblood-android"))
+                for(String name:tree.list("nblood-android"))names.add("nblood-android/"+name);
+            for(String path:names){
+                String name=path.substring(path.lastIndexOf('/')+1);
+                if(!allowed(game.id,name)||!tree.isFile(path))continue;
+                File dest=new File(profile,name.toLowerCase(Locale.ROOT));
+                if(dest.exists())continue;
+                long size=tree.length(path);
+                if(size<0||size>LIMIT||(total+=size)>LIMIT)throw new IOException("Existing progress exceeds backup limit");
+                android.util.AtomicFile target=new android.util.AtomicFile(dest);
+                FileOutputStream write=target.startWrite();
+                try(InputStream in=tree.open(path)){
+                    byte[] b=new byte[65536]; long copied=0;int n;
+                    while((n=in.read(b))!=-1){copied+=n;if(copied>size)throw new IOException("Progress changed during import");write.write(b,0,n);}
+                    if(copied!=size)throw new IOException("Progress changed during import");
+                    target.finishWrite(write);
+                }catch(Exception error){target.failWrite(write);throw error;}
+            }
+        }
+        StorageText.write(marker,"done\\n");
+    }
+    static synchronized void flush(Context c,String preset)throws Exception{
+        for(FileObserver item:observers)item.stopWatching();observers.clear();
+        if(pending!=null)pending.cancel(false);
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT&&configured(c,preset))snapshot(c,preset);
+    }
     private static void collect(File root,File dir,String preset,List<File> out) throws IOException {
         File[] children=dir.listFiles();if(children==null)return;
         String prefix=root.getCanonicalPath()+File.separator;
@@ -109,6 +171,7 @@ final class SaveFolderSync {
     private static Uri storage(Context c,String preset,Uri tree,boolean create) throws Exception {
         String root=readLocation(c,preset).getProperty("root",DocumentsContract.getTreeDocumentId(tree));
         String folder="eduke32-android-"+preset;
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT)folder+="-"+readLocation(c,preset).getProperty("profile_id","default");
         Uri dir=find(c,tree,root,folder);
         if(dir==null && create)dir=DocumentsContract.createDocument(c.getContentResolver(),
                 DocumentsContract.buildDocumentUriUsingTree(tree,root),DocumentsContract.Document.MIME_TYPE_DIR,folder);

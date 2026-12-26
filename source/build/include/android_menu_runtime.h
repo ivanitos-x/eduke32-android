@@ -98,3 +98,26 @@ void AndroidMenuSelectRenderer(int current, int mode);
 int AndroidMenuTakeRenderer();
 void AndroidMenuReportRenderer(int mode);
 }
+
+// The JNI bridge returns at least one display rate (60 on failure).
+// Keep the unsorted Unlimited entry last. Adapters decide what to do
+// when an existing setting isn't supported by the current display.
+struct AndroidMenuFrameLimits
+{
+    static constexpr int MaxRates = 16;
+    int values[MaxRates + 1];
+    int rateCount;
+
+    void read()
+    {
+        rateCount = AndroidMenuFrameRates(values, MaxRates);
+        values[rateCount] = -2;
+    }
+
+    int indexOf(int rate) const
+    {
+        for (int i = 0; i <= rateCount; ++i)
+            if (values[i] == rate) return i;
+        return -1;
+    }
+};

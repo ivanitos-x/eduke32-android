@@ -430,9 +430,9 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
             if (AndroidProbeEnabled()) LOG_F(INFO, "Android app entering background; game paused.");
             return 0;
         case SDL_APP_DIDENTERBACKGROUND:
-#ifdef EDUKE_ANDROID_VOIDSW
-            swInvalidateTextures.store(true);
-#elif defined(USE_OPENGL)
+            // A detached drawable doesn't discard the context's texture objects.
+            // VoidSW handles low memory and actual context loss separately.
+#if defined(USE_OPENGL) && !defined(EDUKE_ANDROID_VOIDSW)
             gltexinvalidatetype(INVALIDATE_ALL);
 #endif
             // tear down video?
@@ -444,7 +444,10 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
             AndroidUpdateMobileHalt(&mobile_halted, event->type);
             sdl_minimized = 0;
             AndroidPauseGame(!appactive);
-            mobile_video_reset_pending = 1;
+#ifdef EDUKE_ANDROID_VOIDSW
+            if (nogl || bpp == 8)
+#endif
+                mobile_video_reset_pending = 1;
             if (AndroidProbeEnabled()) LOG_F(INFO, "Android app resumed; waiting for renderer refresh.");
             return 0;
         case SDL_RENDER_DEVICE_RESET:
@@ -467,6 +470,12 @@ static int eduke32_return_value;
 
 void eduke32_exit_return(int retval)
 {
+    if(getenv("EDUKE32_SAF_READ_TREE"))
+    {
+        LOG_F(ERROR, "SAF engine exit: %d", retval);
+        loguru::flush();
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,"SAF engine exit: %d",retval);
+    }
     eduke32_return_value = retval;
     longjmp(eduke32_exit_jmp_buf, 1);
     EDUKE32_UNREACHABLE_SECTION(return);
@@ -2258,35 +2267,8 @@ extern "C" void AndroidPublishTouchMode(void);
 #endif
 #ifdef __ANDROID__
 static void androidTracePresent();
-#endif
-void videoShowFrame(int32_t w)
+static void androidApplyPendingMode()
 {
-    UNREFERENCED_PARAMETER(w);
-
-#ifdef __ANDROID__
-    AndroidPublishTouchMode();
-    if (mobile_halted || !appactive) return;
-#ifdef EDUKE_ANDROID_VOIDSW
-    if (!nogl && !swGLCurrent()) return;
-#endif
-    if (bpp == 8
-#ifdef USE_OPENGL
-        && nogl
-#endif
-        && sdl_window)
-    {
-        SDL_Surface *current = SDL_GetWindowSurface(sdl_window);
-        if(!current || current->w < current->h) {
-            // System overlays can briefly hand SDL a portrait/replaced surface.
-            // Wait for landscape instead of writing a landscape stride into it.
-            mobile_video_reset_pending = 1;
-            return;
-        }
-        vec2_t const destination = softsurface_getDestinationBufferResolution();
-        if(current != sdl_surface || current->w != destination.x || current->h != destination.y)
-            mobile_video_reset_pending = 1;
-        sdl_surface = current;
-    }
     if (mobile_video_reset_pending)
     {
         mobile_video_reset_pending = 0;
@@ -2306,6 +2288,37 @@ void videoShowFrame(int32_t w)
         }
         if (AndroidProbeEnabled()) LOG_F(INFO, "Android renderer resources refreshed after resume.");
     }
+}
+#endif
+void videoShowFrame(int32_t w)
+{
+    UNREFERENCED_PARAMETER(w);
+
+#ifdef __ANDROID__
+    AndroidPublishTouchMode();
+    if (mobile_halted || !appactive) return;
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (!SDL_AndroidDrawableGeneration() || (!nogl && !swGLCurrent())) return;
+#endif
+    if (bpp == 8
+#ifdef USE_OPENGL
+        && nogl
+#endif
+        && sdl_window)
+    {
+        SDL_Surface *current = SDL_GetWindowSurface(sdl_window);
+        if(!current || current->w < current->h) {
+            // System overlays can briefly hand SDL a portrait/replaced surface.
+            // Wait for landscape instead of writing a landscape stride into it.
+            mobile_video_reset_pending = 1;
+            return;
+        }
+        vec2_t const destination = softsurface_getDestinationBufferResolution();
+        if(current != sdl_surface || current->w != destination.x || current->h != destination.y)
+            mobile_video_reset_pending = 1;
+        sdl_surface = current;
+    }
+    androidApplyPendingMode();
 #endif
 
     // if we're minimized or about to resize, just throw away the frame
@@ -3037,7 +3050,10 @@ int32_t handleevents_pollsdl(void)
                         sdl_minimized = false;
 #ifdef __ANDROID__
                         mobile_halted = 0;
-                        mobile_video_reset_pending = 1;
+#ifdef EDUKE_ANDROID_VOIDSW
+                        if (nogl || bpp == 8)
+#endif
+                            mobile_video_reset_pending = 1;
 #endif
                         break;
                     case SDL_WINDOWEVENT_FOCUS_GAINED:
@@ -3045,6 +3061,11 @@ int32_t handleevents_pollsdl(void)
                         appactive = (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED);
 #ifdef __ANDROID__
                         AndroidPauseGame(!appactive || mobile_halted);
+#if defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+                        if (AndroidDiagnosticsEnabled())
+                            LOG_F(INFO, "SW focus=%d halted=%d drawable=%u restore=%u contextReset=%d",
+                                  appactive, mobile_halted, swDrawableGeneration, androidRestoreSerial, int(swContextReplaced.load()));
+#endif
                         if (AndroidProbeEnabled()) LOG_F(INFO, "Android window focus=%d; background=%d",appactive,mobile_halted);
 #endif
                         if (g_mouseGrabbed && g_mouseEnabled)
@@ -3076,7 +3097,10 @@ int32_t handleevents_pollsdl(void)
 #else
                         if (AndroidProbeEnabled()) LOG_F(INFO, "Android surface resized to %dx%d (fullscreen=%d).", ev.window.data1, ev.window.data2, fullscreen);
                         if(ev.window.data1<=0 || ev.window.data2<=0 || ev.window.data1<ev.window.data2 || !appactive || mobile_halted) {
-                            mobile_video_reset_pending=1;
+#ifdef EDUKE_ANDROID_VOIDSW
+                            if (nogl || bpp == 8)
+#endif
+                                mobile_video_reset_pending=1;
                             if (AndroidProbeEnabled()) LOG_F(INFO, "Deferring transient/background surface resize");
                             break;
                         }
@@ -3169,7 +3193,7 @@ int32_t handleevents(void)
 
     rv = handleevents_pollsdl();
 #ifdef EDUKE_ANDROID_VOIDSW
-    if (!nogl && sdl_window && !mobile_halted && appactive && !sdl_minimized &&
+    if (!nogl && sdl_window && !mobile_halted && appactive && !sdl_minimized && SDL_AndroidDrawableGeneration() &&
         SDL_GL_GetCurrentWindow() == sdl_window && SDL_GL_GetCurrentContext())
     {
         if (swContextReplaced.exchange(false))
@@ -3179,8 +3203,11 @@ int32_t handleevents(void)
             sdl_context = SDL_GL_GetCurrentContext();
             extern void SW_ForgetLostPaletteGL();
             SW_ForgetLostPaletteGL();
+            androidSurfacePending = true;
             mobile_video_reset_pending = 1;
             SW_StartupTrace("SDL replaced EGL context");
+            // Never draw the first world frame with resources from the lost context.
+            androidApplyPendingMode();
         }
         if (swGLCurrent() && swInvalidateTextures.exchange(false) && bpp > 8)
             gltexinvalidatetype(INVALIDATE_ALL);

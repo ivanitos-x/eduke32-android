@@ -19,10 +19,10 @@ final class BloodCmArtwork {
         String name; long offset, size;
         Entry(String name, long offset, long size) { this.name=name; this.offset=offset; this.size=size; }
     }
-    private static int u16(RandomAccessFile input) throws Exception {
+    private static int u16(ResourceReader input) throws Exception {
         return input.readUnsignedByte() | input.readUnsignedByte() << 8;
     }
-    private static long u32(RandomAccessFile input) throws Exception {
+    private static long u32(ResourceReader input) throws Exception {
         return (long)u16(input) | (long)u16(input) << 16;
     }
     private static String readMarker(File marker) throws Exception {
@@ -41,7 +41,22 @@ final class BloodCmArtwork {
             if (image.isFile() && marker.isFile()
                     && stamp.equals(readMarker(marker)))
                 return BitmapFactory.decodeFile(image.getAbsolutePath());
-            try (RandomAccessFile input = new RandomAccessFile(group, "r")) {
+            try (ResourceReader input = new ResourceReader(new FileInputStream(group))) {
+                Bitmap bitmap=decode(input);
+                if(bitmap==null)return null;
+                    try (FileOutputStream output=new FileOutputStream(image)) { bitmap.compress(Bitmap.CompressFormat.PNG,100,output); }
+                    try (FileOutputStream output=new FileOutputStream(marker)) { output.write(stamp.getBytes(StandardCharsets.UTF_8)); }
+                    return bitmap;
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+    static Bitmap loadTree(ResourceTree root){
+        if(root==null)return null;
+        try(ResourceReader in=new ResourceReader(root.open("BloodCM.grp"))){return decode(in);}
+        catch(Exception ignored){return null;}
+    }
+    private static Bitmap decode(ResourceReader input)throws Exception{
                 byte[] signature = new byte[12]; input.readFully(signature);
                 if (!"KenSilverman".equals(new String(signature, StandardCharsets.US_ASCII))) return null;
                 long count = u32(input);
@@ -89,12 +104,9 @@ final class BloodCmArtwork {
                     int[] colors=new int[pixels.length];
                     for (int x=0;x<w;++x) for (int y=0;y<h;++y) colors[y*w+x]=palette[pixels[x*h+y]&255];
                     Bitmap bitmap=Bitmap.createBitmap(colors,w,h,Bitmap.Config.ARGB_8888);
-                    try (FileOutputStream output=new FileOutputStream(image)) { bitmap.compress(Bitmap.CompressFormat.PNG,100,output); }
-                    try (FileOutputStream output=new FileOutputStream(marker)) { output.write(stamp.getBytes(StandardCharsets.UTF_8)); }
                     return bitmap;
                 }
-            }
-        } catch (Exception ignored) { }
-        return null;
+                return null;
     }
+
 }

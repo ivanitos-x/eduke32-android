@@ -12,6 +12,7 @@
 #include "xxhash_config.h"
 #include "texcache.h"
 #ifdef __ANDROID__
+#include "android_linked_water.h"
 #include "polymer_android_visibility.h"
 #include "polymer_android_shear.h"
 #include <algorithm>
@@ -954,43 +955,91 @@ _prrt           *prrts;
 static GLenum androidMirrorTargetStatus;
 static bool polymer_prepareMirrorTarget();
 static bool polymer_prepareViewTarget(_prrt &target,GLenum &status,const char *label);
-static _prrt linkedRoomTarget{};
-static GLenum linkedRoomStatus=0;
-static GLuint linkedRoomDepthRB=0;
-static uint32_t linkedRoomLastAlloc=0;
-static bool polymer_prepareLinkedTarget();
-static uint8_t linkedRoomSurfaces[MAXSECTORS]{};
-static bool linkedRoomHasSurface=false,linkedRoomCapturing=false,linkedRoomReady=false;
+struct LinkedRoomTarget
+{
+    _prrt texture;
+    GLenum status;
+    GLuint depthBuffer;
+    uint32_t lastAllocation;
+    bool hasSurface, ready;
+};
+struct LinkedRoomSurface { uint8_t target, alpha; }; // Target index plus one.
+static LinkedRoomTarget linkedRoomTargets[kPolymerLinkedWaterViews]{};
+static LinkedRoomSurface linkedRoomSurfaces[MAXSECTORS][2]{};
+static bool polymer_prepareLinkedTarget(LinkedRoomTarget &target);
+static int16_t const *linkedRoomSeeds = nullptr;
+static int linkedRoomSeedCount = 0;
+int32_t pr_linkedwater=0;
+static int linkedRoomCapture = -1;
 static GLint linkedRoomParent=0;
 
 void polymer_linkedViewReset()
 {
-    if(linkedRoomCapturing)glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,linkedRoomParent);
-    linkedRoomCapturing=linkedRoomReady=linkedRoomHasSurface=false;
+    if (linkedRoomCapture >= 0) glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, linkedRoomParent);
+    linkedRoomCapture = -1;
+    for (auto &target : linkedRoomTargets) target.hasSurface = target.ready = false;
     Bmemset(linkedRoomSurfaces,0,sizeof(linkedRoomSurfaces));
+    linkedRoomSeeds = nullptr;
+    linkedRoomSeedCount = 0;
 }
-void polymer_linkedViewSurface(int sectorIndex,bool floor)
+void polymer_linkedViewSurfaceAlpha(int slot, int sectorIndex, bool floor, uint8_t alpha)
 {
-    if((unsigned)sectorIndex >= (unsigned)numsectors)return;
-    linkedRoomSurfaces[sectorIndex] |= floor?1:2;
-    linkedRoomHasSurface=true;
+    if ((unsigned)sectorIndex >= (unsigned)numsectors) return;
+    linkedRoomSurfaces[sectorIndex][floor ? 0 : 1] = { uint8_t(slot + 1), alpha };
+    linkedRoomTargets[slot].hasSurface = true;
+}
+void polymer_linkedViewSurface(int sectorIndex, bool floor)
+{
+    polymer_linkedViewSurfaceAlpha(0, sectorIndex, floor, 0);
+}
+static bool polymer_linkedViewBeginSlot(int slot)
+{
+    auto &target = linkedRoomTargets[slot];
+    if (linkedRoomCapture >= 0 || !target.hasSurface || !polymer_prepareLinkedTarget(target)) return false;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT,&linkedRoomParent);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, target.texture.fbo);
+    linkedRoomCapture = slot;
+    target.ready = false;
+    return true;
 }
 bool polymer_linkedViewBegin()
 {
-    if(!linkedRoomHasSurface || linkedRoomCapturing || !polymer_prepareLinkedTarget())return false;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT,&linkedRoomParent);
-    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,linkedRoomTarget.fbo);
-    linkedRoomCapturing=true;linkedRoomReady=false;
+    return polymer_linkedViewBeginSlot(0);
+}
+bool polymer_linkedViewBeginPortal(int slot, int16_t const *seeds, int seedCount)
+{
+    if (seedCount <= 0 || !polymer_linkedViewBeginSlot(slot)) return false;
+    linkedRoomSeeds = seeds;
+    linkedRoomSeedCount = seedCount;
     return true;
 }
 void polymer_linkedViewEnd()
 {
-    if(!linkedRoomCapturing)return;
+    if (linkedRoomCapture < 0) return;
     glFlush();
     glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,linkedRoomParent);
-    linkedRoomCapturing=false;linkedRoomReady=true;
+    linkedRoomTargets[linkedRoomCapture].ready = true;
+    linkedRoomCapture = -1;
+    linkedRoomSeeds = nullptr;
+    linkedRoomSeedCount = 0;
 }
 
+static LinkedRoomTarget const *polymer_linkedSurfaceTarget(int sectorIndex, bool floor)
+{
+    auto const surface = linkedRoomSurfaces[sectorIndex][floor ? 0 : 1];
+    if (linkedRoomCapture >= 0 || !surface.target) return nullptr;
+    auto const &target = linkedRoomTargets[surface.target - 1];
+    return target.ready ? &target : nullptr;
+}
+
+static LinkedRoomTarget const *polymer_linkedTextureTarget(GLuint texture)
+{
+    if (linkedRoomCapture < 0)
+        for (auto const &target : linkedRoomTargets)
+            if (target.ready && texture == target.texture.color)
+                return &target;
+    return nullptr;
+}
 
 #endif
 
@@ -1222,11 +1271,14 @@ void                polymer_uninit(void)
 
 #ifdef __ANDROID__
     polymer_linkedViewReset();
-    if(linkedRoomTarget.color)glDeleteTextures(1,&linkedRoomTarget.color);
-    if(linkedRoomTarget.z)glDeleteTextures(1,&linkedRoomTarget.z);
-    if(linkedRoomTarget.fbo)glDeleteFramebuffersEXT(1,&linkedRoomTarget.fbo);
-    if(linkedRoomDepthRB && glDeleteRenderbuffersEXT)glDeleteRenderbuffersEXT(1,&linkedRoomDepthRB);
-    linkedRoomTarget={};linkedRoomStatus=0;linkedRoomDepthRB=0;linkedRoomLastAlloc=0;
+    for (auto &target : linkedRoomTargets)
+    {
+        if (target.texture.color) glDeleteTextures(1, &target.texture.color);
+        if (target.texture.z) glDeleteTextures(1, &target.texture.z);
+        if (target.texture.fbo) glDeleteFramebuffersEXT(1, &target.texture.fbo);
+        if (target.depthBuffer && glDeleteRenderbuffersEXT) glDeleteRenderbuffersEXT(1, &target.depthBuffer);
+        target = {};
+    }
 #endif
     polymer_freeboard();
     polymer_initrendertargets(0);
@@ -1290,20 +1342,25 @@ void                polymer_uninit(void)
     prprogramptrs.clear();
 }
 
-void                polymer_setaspect(int32_t ang)
+static float polymer_verticalFov(int32_t ang)
 {
-    float           aspect;
     float fang = (float)ang * atanf(fviewingrange*(1.f/65536.f)) * (4.f/fPI);
 
     // use horizontal fov instead of vertical
-    fang = atanf(tanf(fang * (fPI / 2048.f)) * float(windowxy2.y - windowxy1.y + 1) / float(windowxy2.x - windowxy1.x + 1) *
+    return atanf(tanf(fang * (fPI / 2048.f)) * float(windowxy2.y - windowxy1.y + 1) / float(windowxy2.x - windowxy1.x + 1) *
                       float(xdim) / float(ydim) * (3.f / 4.f)) * (2048.f / fPI);
+}
 
-    if (pr_customaspect != 0.0f)
-        aspect = pr_customaspect;
-    else
-        aspect = (float)(windowxy2.x-windowxy1.x+1) /
-                 (float)(windowxy2.y-windowxy1.y+1);
+static float polymer_projectionAspect()
+{
+    return pr_customaspect != 0.0f ? pr_customaspect :
+           float(windowxy2.x-windowxy1.x+1) / float(windowxy2.y-windowxy1.y+1);
+}
+
+void                polymer_setaspect(int32_t ang)
+{
+    float const fang = polymer_verticalFov(ang);
+    float const aspect = polymer_projectionAspect();
 
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
@@ -1657,7 +1714,10 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
     glGetFloatv(GL_MODELVIEW_MATRIX, rootmodelviewmatrix);
 
     cursectnum = dacursectnum;
-    updatesector(daposx, daposy, &cursectnum);
+#ifdef __ANDROID__
+    if (!linkedRoomSeeds)
+#endif
+        updatesector(daposx, daposy, &cursectnum);
 
     if (cursectnum >= 0 && cursectnum < numsectors)
         dacursectnum = cursectnum;
@@ -1697,8 +1757,11 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
 
     // external view (editor)
     if ((dacursectnum < 0) || (dacursectnum >= numsectors) ||
-            (daposz > cursectflorz) ||
-            (daposz < cursectceilz))
+            (
+#ifdef __ANDROID__
+             !linkedRoomSeeds &&
+#endif
+             (daposz > cursectflorz || daposz < cursectceilz)))
     {
         prcanbucket = 1;
 
@@ -2404,6 +2467,16 @@ bool polymer_havehighpalookup(uint8_t basepalnum, uint8_t palnum)
 #ifdef __ANDROID__
 // Conservative test: a ray can reach a sector only if its horizontal
 // angle is covered by every portal on at least one path to that sector.
+static uint64_t polymer_angleMask(int first, int width)
+{
+    if (width >= 63)
+        return UINT64_MAX;
+    uint64_t mask = 0;
+    for (int i = 0; i <= width; ++i)
+        mask |= uint64_t(1) << ((first + i) & 63);
+    return mask;
+}
+
 static bool polymer_androidPortalAngles(int startSector, uint64_t (&visible)[MAXSECTORS])
 {
 #ifdef YAX_ENABLE
@@ -2448,11 +2521,7 @@ static bool polymer_androidPortalAngles(int startSector, uint64_t (&visible)[MAX
             uint64_t angleMask = UINT64_MAX;
             if (width < 31 && wall[w].x != globalposx && wall[w].y != globalposy &&
                 wall[wall[w].point2].x != globalposx && wall[wall[w].point2].y != globalposy)
-            {
-                angleMask = 0;
-                for (int i = -1; i <= width + 1; ++i)
-                    angleMask |= uint64_t(1) << ((first + i) & 63);
-            }
+                angleMask = polymer_angleMask(first - 1, width + 2);
             uint64_t const added = visible[current] & angleMask & ~visible[next];
             if (!added)
                 continue;
@@ -2465,6 +2534,173 @@ static bool polymer_androidPortalAngles(int startSector, uint64_t (&visible)[MAX
         }
     }
     return true;
+}
+
+// Screen bounds are conservative and use the same pitch, roll, aspect and
+// optional Y-shear as drawrooms. A region can grow across separate apertures.
+struct WaterScreenBounds
+{
+    float left = 1.e30f, bottom = 1.e30f, right = -1.e30f, top = -1.e30f;
+
+    float area() const
+    {
+        return max(0.f, right - left) * max(0.f, top - bottom);
+    }
+
+    bool include(WaterScreenBounds const &other)
+    {
+        if (!other.area() ||
+            (other.left >= left && other.right <= right && other.bottom >= bottom && other.top <= top))
+            return false;
+        left = min(left, other.left);
+        right = max(right, other.right);
+        bottom = min(bottom, other.bottom);
+        top = max(top, other.top);
+        return true;
+    }
+
+    WaterScreenBounds intersection(WaterScreenBounds const &other) const
+    {
+        return { max(left, other.left), max(bottom, other.bottom), min(right, other.right), min(top, other.top) };
+    }
+};
+
+struct WaterProjection
+{
+    struct Point { float x, y, depth; };
+    int32_t x, y, z;
+    float cy, sy, cp, sp, cr, sr, sx, syScale, shearX, shearY;
+
+    Point point(int32_t wx, int32_t wy, int32_t wz) const
+    {
+        float const dx = float(wx) - x, dy = float(wy) - y;
+        float const up = (float(z) - wz) * (1.f / 16.f);
+        float const side = dy * cy - dx * sy;
+        float const forward = dx * cy + dy * sy;
+        float const eyeUp = up * cp + forward * sp;
+        float const depth = forward * cp - up * sp;
+        return { (side * cr + eyeUp * sr) * sx - shearX * depth,
+                 (eyeUp * cr - side * sr) * syScale - shearY * depth, depth };
+    }
+
+    void edge(WaterScreenBounds &bounds, Point a, Point b) const
+    {
+        // Keep geometry between the eye and Polymer's near plane conservative
+        // for wall apertures. Clip crossing edges before the perspective divide.
+        constexpr float nearDepth = 0.001f;
+        if (a.depth < nearDepth && b.depth < nearDepth) return;
+        if (b.depth < a.depth) std::swap(a, b);
+        if (a.depth < nearDepth)
+        {
+            float const t = (nearDepth - a.depth) / (b.depth - a.depth);
+            a = { a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, nearDepth };
+        }
+        constexpr float margin = 0.004f;
+        float const ax = a.x / a.depth, ay = a.y / a.depth;
+        float const bx = b.x / b.depth, by = b.y / b.depth;
+        bounds.left = min(bounds.left, min(ax, bx) - margin);
+        bounds.right = max(bounds.right, max(ax, bx) + margin);
+        bounds.bottom = min(bounds.bottom, min(ay, by) - margin);
+        bounds.top = max(bounds.top, max(ay, by) + margin);
+    }
+};
+
+static WaterScreenBounds polymer_waterAperture(WaterProjection const &view, int current, int next, int w)
+{
+    auto const &a = wall[w], &b = wall[a.point2];
+    int32_t ceilingA[2], floorA[2], ceilingB[2], floorB[2];
+    getzsofslope(current, a.x, a.y, &ceilingA[0], &floorA[0]);
+    getzsofslope(next, a.x, a.y, &ceilingA[1], &floorA[1]);
+    getzsofslope(current, b.x, b.y, &ceilingB[0], &floorB[0]);
+    getzsofslope(next, b.x, b.y, &ceilingB[1], &floorB[1]);
+
+    bool const skyAbove = (sector[current].ceilingstat & sector[next].ceilingstat & 1) != 0;
+    bool const skyBelow = (sector[current].floorstat & sector[next].floorstat & 1) != 0;
+    if (!skyAbove && !skyBelow)
+        for (int c = 0; c < 2; ++c)
+            for (int f = 0; f < 2; ++f)
+                if (ceilingA[c] >= floorA[f] && ceilingB[c] >= floorB[f])
+                    return {};
+
+    // A pessimistic height at either endpoint could hide a sloped opening
+    // whose top or bottom changes owner along the wall.
+    int const top = skyAbove ? min(min(ceilingA[0], ceilingB[0]), min(ceilingA[1], ceilingB[1]))
+                            : max(min(ceilingA[0], ceilingB[0]), min(ceilingA[1], ceilingB[1]));
+    int const bottom = skyBelow ? max(max(floorA[0], floorB[0]), max(floorA[1], floorB[1]))
+                                : min(max(floorA[0], floorB[0]), max(floorA[1], floorB[1]));
+    auto const at = view.point(a.x, a.y, top), ab = view.point(a.x, a.y, bottom);
+    auto const bt = view.point(b.x, b.y, top), bb = view.point(b.x, b.y, bottom);
+    WaterScreenBounds bounds;
+    view.edge(bounds, at, bt);
+    view.edge(bounds, bt, bb);
+    view.edge(bounds, bb, ab);
+    view.edge(bounds, ab, at);
+    return bounds;
+}
+
+void polymer_linkedWaterVisibility(int startSector, int32_t x, int32_t y, int32_t z, fix16_t ang, fix16_t horiz,
+                                   uint8_t const *surfaces, float *coverage)
+{
+    auto initialSector = int16_t(startSector);
+    updatesector(x, y, &initialSector);
+    if ((unsigned)initialSector < (unsigned)numsectors) startSector = initialSector;
+
+    float const yaw = fix16_to_float(ang) * (fPI / 1024.f);
+    float const roll = gtang * (fPI / 2.f);
+    float const horizon = fix16_to_float(horiz);
+    float const pitch = r_yshearing ? 0.f : -atan2f(horizon - 100.f, 128.f);
+    float const height = tanf(polymer_verticalFov(pr_fov) * (fPI / 2048.f));
+    float const aspect = polymer_projectionAspect();
+    // Match glMultMatrixf(shear) after the perspective matrix.
+    float shear[16];
+    androidPolymerShear(horizon, roll, shear);
+    WaterProjection const view{ x, y, z, cosf(yaw), sinf(yaw), cosf(pitch), sinf(pitch), cosf(roll), sinf(roll),
+                                1.f / (height * aspect), 1.f / height,
+                                r_yshearing ? shear[8] / (height * aspect) : 0.f,
+                                r_yshearing ? shear[9] / height : 0.f };
+    WaterScreenBounds visible[MAXSECTORS];
+    uint8_t queued[MAXSECTORS]{};
+    int16_t queue[MAXSECTORS];
+    int head = 0, tail = 1;
+    int checksLeft = numwalls * 3;
+    queue[0] = startSector;
+    queued[startSector] = 1;
+    visible[startSector] = { -1.f, -1.f, 1.f, 1.f };
+    while (head != tail && checksLeft > 0)
+    {
+        int const current = queue[head++ % MAXSECTORS];
+        queued[current] = 0;
+        auto const &sec = sector[current];
+        for (int w = sec.wallptr, end = sec.wallptr + sec.wallnum; w < end && checksLeft-- > 0; ++w)
+        {
+            int const next = wall[w].nextsector;
+            if ((unsigned)next >= (unsigned)numsectors || (wall[w].cstat & 32) || !wallvisible(x, y, w))
+                continue;
+            auto const &from = visible[current];
+            auto const &to = visible[next];
+            if (to.left <= from.left && to.right >= from.right && to.bottom <= from.bottom && to.top >= from.top)
+                continue;
+            if (visible[next].include(from.intersection(polymer_waterAperture(view, current, next, w))) && !queued[next])
+            {
+                queued[next] = 1;
+                queue[tail++ % MAXSECTORS] = next;
+            }
+        }
+    }
+
+    for (int s = 0; s < numsectors; ++s)
+    {
+        if (!surfaces[s] || !visible[s].area()) continue;
+        auto const &sec = sector[s];
+        int32_t const waterZ = surfaces[s] == 1 ? sec.floorz : sec.ceilingz;
+        WaterScreenBounds bounds;
+        for (int w = sec.wallptr, end = sec.wallptr + sec.wallnum; w < end; ++w)
+        {
+            auto const &a = wall[w], &b = wall[a.point2];
+            view.edge(bounds, view.point(a.x, a.y, waterZ), view.point(b.x, b.y, waterZ));
+        }
+        coverage[s] = visible[s].intersection(bounds).area();
+    }
 }
 #endif
 
@@ -2530,7 +2766,8 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     uint64_t profilePortalDraw = 0;
 #endif
     uint64_t portalAngles[MAXSECTORS]{};
-    bool const usePortalAngles = depth == 0 && polymer_androidPortalAngles(dacursectnum, portalAngles);
+    bool const usePortalAngles = depth == 0 && linkedRoomSeedCount <= 1 &&
+                                 polymer_androidPortalAngles(dacursectnum, portalAngles);
 #endif
     usectorptr_t      sec;
     int32_t         i;
@@ -2580,6 +2817,16 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     back = 1;
     sectorqueue[0] = dacursectnum;
     bitmap_set(drawingstate, dacursectnum);
+#ifdef __ANDROID__
+    if (depth == 0)
+        for (int n = 1; n < linkedRoomSeedCount; ++n)
+        {
+            int16_t const seed = linkedRoomSeeds[n];
+            if (bitmap_test(drawingstate, seed)) continue;
+            sectorqueue[back++] = seed;
+            bitmap_set(drawingstate, seed);
+        }
+#endif
 
     localspritesortcnt = localmaskwallcnt = 0;
 
@@ -4187,15 +4434,18 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
     auto s          = prsectors[sectnum];
     int  queuedmask = FALSE;
 #ifdef __ANDROID__
-    bool const linkedFloor=depth==0 && linkedRoomReady && (linkedRoomSurfaces[sectnum]&1);
-    bool const linkedCeil=depth==0 && linkedRoomReady && (linkedRoomSurfaces[sectnum]&2);
-    auto drawLinked=[&](_prplane &plane,bool linked){
+    auto const *linkedFloor = depth ? nullptr : polymer_linkedSurfaceTarget(sectnum, true);
+    auto const *linkedCeil = depth ? nullptr : polymer_linkedSurfaceTarget(sectnum, false);
+    auto drawLinked=[&](_prplane &plane, LinkedRoomTarget const *linked, bool floor){
         if(!linked){polymer_drawplane(&plane);return;}
         auto old=plane.material.mirrormap;
+        auto oldAlpha=plane.material.diffusemodulation[3];
+        uint8_t const alpha = linkedRoomSurfaces[sectnum][floor ? 0 : 1].alpha;
+        if (alpha) plane.material.diffusemodulation[3]=alpha;
         int const bucket=prcanbucket;prcanbucket=0;
-        plane.material.mirrormap=linkedRoomTarget.color;
+        plane.material.mirrormap = linked->texture.color;
         polymer_drawplane(&plane);
-        plane.material.mirrormap=old;prcanbucket=bucket;
+        plane.material.mirrormap=old;plane.material.diffusemodulation[3]=oldAlpha;prcanbucket=bucket;
     };
 #endif
 
@@ -4255,7 +4505,7 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
                 calc_and_apply_fog(fogshade(sec->floorshade, sec->floorpal), sec->visibility,
                     get_floor_fogpal(sec));
 #ifdef __ANDROID__
-                drawLinked(s->floor,linkedFloor);
+                drawLinked(s->floor,linkedFloor,true);
 #else
                 polymer_drawplane(&s->floor);
 #endif
@@ -4311,7 +4561,7 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
                 calc_and_apply_fog(fogshade(sec->ceilingshade, sec->ceilingpal), sec->visibility,
                                    get_ceiling_fogpal(sec));
 #ifdef __ANDROID__
-                drawLinked(s->ceil,linkedCeil);
+                drawLinked(s->ceil,linkedCeil,false);
 #else
                 polymer_drawplane(&s->ceil);
 #endif
@@ -6960,16 +7210,21 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
 
         PR_SET_SAMPLER(prprogram.uniform_mirrorMap, texunit);
 #ifdef __ANDROID__
-        bool const linked=linkedRoomReady && material->mirrormap==linkedRoomTarget.color;
+        auto const *linked = polymer_linkedTextureTarget(material->mirrormap);
 #if DIAGNOSTICS
         if(linked && AndroidProbeEnabled()){
-            static GLuint reportedTarget=0;
-            if(reportedTarget!=linkedRoomTarget.color){reportedTarget=linkedRoomTarget.color;
-                LOG_F(INFO,"Polymer linked-room composed color=%u alpha=%u",unsigned(linkedRoomTarget.color),unsigned(material->diffusemodulation[3]));}
+            static GLuint reportedTargets[kPolymerLinkedWaterViews]{};
+            auto &reportedTarget = reportedTargets[linked - linkedRoomTargets];
+            if (reportedTarget != linked->texture.color)
+            {
+                reportedTarget = linked->texture.color;
+                LOG_F(INFO, "Polymer linked-room composed color=%u alpha=%u",
+                      unsigned(reportedTarget), unsigned(material->diffusemodulation[3]));
+            }
         }
 #endif
-        auto const &target=linked?linkedRoomTarget:prrts[0];
-        glUniform1i(prprogram.uniform_linkedView,linked);
+        auto const &target = linked ? linked->texture : prrts[0];
+        glUniform1i(prprogram.uniform_linkedView, linked != nullptr);
         GLfloat const mirrorScale[2]={1.f/target.xdim,1.f/target.ydim};
         PR_SET_VEC2(prprogram.uniform_mirrorScale, androidMirrorScale, 256, mirrorScale);
 #if DIAGNOSTICS
@@ -7963,9 +8218,12 @@ static bool polymer_prepareMirrorTarget(){return prrts && polymer_prepareViewTar
 // A linked room is sampled only for colour. Depth is a private renderbuffer,
 // not a sampled shadow texture. Allocate from a known GL error boundary and
 // verify completeness even if unrelated prior rendering left a GL error.
-static bool polymer_prepareLinkedTarget()
+static bool polymer_prepareLinkedTarget(LinkedRoomTarget &target)
 {
-    auto &t=linkedRoomTarget;
+    auto &t = target.texture;
+    auto &linkedRoomStatus = target.status;
+    auto &linkedRoomLastAlloc = target.lastAllocation;
+    auto &linkedRoomDepthRB = target.depthBuffer;
     if(xdim<=0 || ydim<=0)return false;
     if(t.xdim==xdim && t.ydim==ydim && linkedRoomStatus==GL_FRAMEBUFFER_COMPLETE_EXT)return true;
     uint32_t const now=timerGetTicks();

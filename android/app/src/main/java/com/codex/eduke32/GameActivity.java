@@ -259,6 +259,7 @@ public final class GameActivity extends SDLActivity {
     private boolean hideUse() { return interactive() && (worldOptions & 8) == 0; }
     private volatile boolean diagnosticsEnabled;
     private RuntimeDiagnostics diagnostics;
+    private boolean tileInspectorForeground;
 
     // Both options belong to the shared game process, independent of preset.
     public void setRuntimeOptions(int flags) {
@@ -292,6 +293,17 @@ public final class GameActivity extends SDLActivity {
         runOnUiThread(() -> {
             if (diagnosticsEnabled && diagnostics != null)
                 diagnostics.update(gpu, renderer, width, height, fps, hz);
+        });
+    }
+
+    // Separate from the existing one-second FPS callback. Other engines
+    // keep using updateDiagnostics and have no tile inspector data.
+    public void updateTileInspector(String info, String caption, int width, int height, int[] pixels) {
+        if (!org.libsdl.app.BuildConfig.DIAGNOSTICS || !diagnosticsEnabled) return;
+        runOnUiThread(() -> {
+            if (diagnosticsEnabled && diagnostics != null && tileInspectorForeground &&
+                    hasWindowFocus() && !isFinishing() && !isDestroyed())
+                diagnostics.updateTileInspector(info, caption, width, height, pixels);
         });
     }
 
@@ -420,6 +432,7 @@ public final class GameActivity extends SDLActivity {
     }
 
     @Override protected void onResume() {
+        tileInspectorForeground = true;
         soundtrack.background(false);
         super.onResume();
         hideGameSystemBars();
@@ -457,6 +470,8 @@ public final class GameActivity extends SDLActivity {
     }
 
     @Override protected void onPause() {
+        tileInspectorForeground = false;
+        if (diagnostics != null) diagnostics.clearTileInspector();
         soundtrack.background(true);
         if(mBrokenLibraries) { super.onPause();return; }
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("pause");
@@ -577,6 +592,19 @@ public final class GameActivity extends SDLActivity {
         });
     }
 
+    private boolean surfaceRestorePending;
+    private int surfaceWidth, surfaceHeight, surfaceFormat, surfaceGeneration;
+
+    private void restorePendingSurface() {
+        if (!surfaceRestorePending || !hasWindowFocus() || isFinishing() || mSurface == null
+                || surfaceHeight <= 0 || surfaceWidth < surfaceHeight
+                || !mSurface.getHolder().getSurface().isValid()) return;
+        surfaceRestorePending = false;
+        restoreGameWindow();
+    }
+
+    private Surface rateSurface;
+    private float appliedRate;
     private void requestSmoothDisplayMode() {
         if(mBrokenLibraries || getIntent().getBooleanExtra("emergency_start",false))return;
         Display display = getWindowManager().getDefaultDisplay();
@@ -601,11 +629,13 @@ public final class GameActivity extends SDLActivity {
         }
         if (Build.VERSION.SDK_INT >= 30 && mSurface != null) {
             Surface surface = mSurface.getHolder().getSurface();
-            if (surface.isValid()) {
+            if (surface.isValid() && (surface != rateSurface || requestedRefreshRate != appliedRate)) {
                 if (Build.VERSION.SDK_INT >= 31)
                     surface.setFrameRate(requestedRefreshRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
                             Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
                 else surface.setFrameRate(requestedRefreshRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+                rateSurface = surface;
+                appliedRate = requestedRefreshRate;
             }
         }
         reportDisplayRefreshRate();
@@ -613,6 +643,7 @@ public final class GameActivity extends SDLActivity {
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
+        if (!hasFocus && diagnostics != null) diagnostics.clearTileInspector();
         if(!hasFocus && !mBrokenLibraries) {
             releaseFireSources();releaseTapActions();volumeKeyCaptured=false;blankTapActive=false;
             if(touchControls!=null)touchControls.cancelPointers();
@@ -620,12 +651,21 @@ public final class GameActivity extends SDLActivity {
         }
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) DiagnosticApp.stage("Window focus="+hasFocus+" orientation="+getRequestedOrientation());
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) restoreGameWindow();
-        if(mBrokenLibraries)return;
-        if(hasFocus) {
+        if (!hasFocus || mBrokenLibraries) return;
+        if (getRequestedOrientation() != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-            mainHandler.postDelayed(()->{if(hasWindowFocus())requestSmoothDisplayMode();},200);
-        }
+        // A shade gesture does not replace the SurfaceView. Avoid forcing a
+        // HWUI traversal, display mode request or layout on that path.
+        if (surfaceRestorePending) restorePendingSurface();
+        else if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
+            int bars = android.view.WindowInsets.Type.statusBars() | android.view.WindowInsets.Type.navigationBars();
+            if (insets != null && (insets.isVisible(android.view.WindowInsets.Type.statusBars())
+                    || insets.isVisible(android.view.WindowInsets.Type.navigationBars()))) {
+                android.view.WindowInsetsController controller = getWindow().getInsetsController();
+                if (controller != null) controller.hide(bars);
+            }
+        } else hideGameSystemBars();
     }
 
     @Override public void setOrientationBis(int w,int h,boolean resizable,String hint) {
@@ -660,8 +700,27 @@ public final class GameActivity extends SDLActivity {
         pulseAction(ACTION_MENU_BACK);
     }
 
+    private SafReadTree safResources;
+    public boolean safExists(String name) { return safResources!=null&&safResources.exists(name); }
+    public int safOpen(String name) { return safResources==null?-1:safResources.open(name); }
+    public String[] safList(String directory,boolean folders) { return safResources==null?new String[0]:safResources.list(directory,folders); }
     @Override
     protected void onCreate(Bundle state) {
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT && GameSession.expected(this,getIntent())) {
+            String tree=getIntent().getStringExtra("saf_tree");
+            if(tree!=null) {
+                safResources=new SafReadTree(this,android.net.Uri.parse(tree));
+                String mod=getIntent().getStringExtra("saf_mod_tree");
+                if(mod!=null&&!mod.isEmpty())safResources.setMod(new SafReadTree(this,android.net.Uri.parse(mod)));
+                safResources.setSearchDirs(getIntent().getStringArrayExtra("saf_search_dirs"));
+                safResources.setProfile(getIntent().getStringExtra("saf_profile"));
+                try {
+                    android.system.Os.setenv("EDUKE32_SAF_READ_TREE","1",true);
+                    android.system.Os.setenv("EDUKE32_SAF_PROFILE",getIntent().getStringExtra("saf_profile"),true);
+                }
+                catch(android.system.ErrnoException error){safResources=null;}
+            }
+        }
         String attempt=DiagnosticApp.attempt(getIntent().getStringExtra(GameSession.REQUEST));
         DiagnosticApp.phase(attempt,"GameActivity.create");
         try { android.system.Os.setenv("EDUKE_LAUNCH_ID",attempt,true); }
@@ -686,23 +745,35 @@ public final class GameActivity extends SDLActivity {
         if(mBrokenLibraries) { DiagnosticApp.stage("SDL initialization stopped: broken native libraries");return; }
         DiagnosticApp.phase(attempt,"GameActivity.registering");
         session = new GameSession(this);
+        if(safResources!=null)SaveFolderSync.start(this,getIntent().getStringExtra("game_preset"));
         hideGameSystemBars();
         DiagnosticApp.stage("SDL Java initialization complete");
         displayManager = (DisplayManager)getSystemService(Context.DISPLAY_SERVICE);
         if (displayManager != null) displayManager.registerDisplayListener(refreshListener, mainHandler);
         requestSmoothDisplayMode();
         if (mSurface != null) mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(SurfaceHolder holder) { if (diagnostics != null) diagnostics.created(); requestSmoothDisplayMode(); }
-            @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+            @Override public void surfaceCreated(SurfaceHolder holder) {
+                ++surfaceGeneration;
+                surfaceWidth = surfaceHeight = 0;
+                surfaceRestorePending = true;
+                if (diagnostics != null) diagnostics.created();
                 requestSmoothDisplayMode();
-                if (diagnostics != null) diagnostics.traceSurface("changed");
-                // The replacement SurfaceView may arrive after window focus.
-                if (width >= height && height > 0) mainHandler.post(() -> {
-                    if (!hasWindowFocus() || isFinishing() || !holder.getSurface().isValid()) return;
-                    restoreGameWindow();
-                });
             }
-            @Override public void surfaceDestroyed(SurfaceHolder holder) { }
+            @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+                if (width == surfaceWidth && height == surfaceHeight && format == surfaceFormat) return;
+                surfaceWidth = width;
+                surfaceHeight = height;
+                surfaceFormat = format;
+                surfaceRestorePending = true;
+                requestSmoothDisplayMode();
+                if (diagnostics != null) diagnostics.traceSurface("changed generation=" + surfaceGeneration);
+                mainHandler.post(GameActivity.this::restorePendingSurface);
+            }
+            @Override public void surfaceDestroyed(SurfaceHolder holder) {
+                rateSurface = null;
+                surfaceRestorePending = false;
+                surfaceWidth = surfaceHeight = 0;
+            }
         });
         if (Build.VERSION.SDK_INT >= 33) {
             systemBackCallback = this::sendMenuBack;
@@ -813,6 +884,7 @@ public final class GameActivity extends SDLActivity {
             }, "GameExitDeadline").start();
         }
         super.onDestroy();
+        if(safResources!=null&&isFinishing()&&!isChangingConfigurations())try{SaveFolderSync.flush(this,getIntent().getStringExtra("game_preset"));}catch(Exception error){DiagnosticApp.stage("Scoped progress backup: "+error);}
         // Native game engines leave process-wide state behind after SDL exits.
         // This Activity runs in :game, so the launcher remains alive.
         if (isFinishing() && !isChangingConfigurations()) {
@@ -877,19 +949,19 @@ public final class GameActivity extends SDLActivity {
         java.util.ArrayList<String> args=new java.util.ArrayList<>();
         GamePreset game = GamePreset.fromId(getIntent().getStringExtra("game_preset"));
         if (game == GamePreset.SHADOWWARRIOR) {
-            String folder=getIntent().getStringExtra("session_folder");
+            String folder=safResources!=null?"saf://":getIntent().getStringExtra("session_folder");
             args.add("-android-sw-session");
             args.add(folder);
             args.add(getIntent().getStringExtra("shadowwarrior_profile_dir"));
             BatchLaunch.Routing route=new BatchLaunch.Routing(getIntent().getStringArrayExtra("game_arguments"));
             DiagnosticApp.phase(getIntent().getStringExtra(GameSession.REQUEST),"VoidSW SDL arguments begin");
-            java.io.File root=new java.io.File(folder);
+            ResourceTree root=safResources!=null?safResources.resourceTree():ResourceTree.local(new java.io.File(folder));
             boolean nativeMidi=route.track!=null && route.track.toLowerCase(java.util.Locale.ROOT).endsWith(".mid");
             soundtrack.configure(root,new ShadowMusic(root,nativeMidi?null:route.track));
             if(nativeMidi) args.add("-android-sw-midi="+route.track);
             if(route.nativeArgs.length==0 && !getIntent().getBooleanExtra("emergency_start",false)){
                 try {
-                    MapCatalog demos=MapCatalog.load(new java.io.File(folder),game,java.util.Collections.emptyList(),"-d",false);
+                    MapCatalog demos=MapCatalog.loadTree(root,game,java.util.Collections.emptyList(),"-d",false);
                     for(String demo:demos.names.values()){
                         if(args.size()>=17)break;
                         args.add("-attract="+demo);

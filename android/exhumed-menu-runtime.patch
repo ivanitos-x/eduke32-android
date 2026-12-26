@@ -251,7 +251,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          if (MenuKey(sc_Home))
              selected = 0;
          if (MenuKey(sc_End))
-@@ -1983,30 +2053,244 @@ void RunSoundPage()
+@@ -1983,30 +2053,241 @@ void RunSoundPage()
      }
  }
  
@@ -293,20 +293,18 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +
 +void RunVideoPage()
 +{
-+    int rates[17];
-+    int const rateCount = AndroidMenuFrameRates(rates, 16);
-+    rates[rateCount] = -2;
-+    int selectedRate = 0;
++    AndroidMenuFrameLimits limits;
++    limits.read();
++    auto const &rates = limits.values;
++    int const rateCount = limits.rateCount;
 +    int const currentRate = r_maxfps > 0 || r_maxfps == -2 ? r_maxfps : AndroidMenuCurrentRefreshRate();
-+    for (int i = 0; i <= rateCount; ++i)
++    int selectedRate = limits.indexOf(currentRate);
++    if (selectedRate < 0)
 +    {
-+        if (rates[i] == currentRate)
-+        {
-+            selectedRate = i;
-+            break;
-+        }
-+        if (i < rateCount && klabs(rates[i] - currentRate) < klabs(rates[selectedRate] - currentRate))
-+            selectedRate = i;
++        selectedRate = 0;
++        for (int i = 1; i < rateCount; ++i)
++            if (klabs(rates[i] - currentRate) < klabs(rates[selectedRate] - currentRate))
++                selectedRate = i;
 +    }
 +    int count;
 +    const auto items = AndroidMenuItems(AndroidMenuScreen::Video, &count);
@@ -410,8 +408,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
 +                int const totalRates = rateCount + 1;
 +                selectedRate = (selectedRate + step + totalRates) % totalRates;
 +                r_maxfps = rates[selectedRate];
-+                g_frameDelay = calcFrameDelay(r_maxfps);
-+                AndroidMenuSelectFrameRate(r_maxfps);
++                AndroidVideoApplyFrameLimit();
 +                CONFIG_WriteSetup(0);
 +                break;
 +            }
@@ -505,7 +502,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
          }
      }
  }
-@@ -2024,8 +2299,8 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2024,8 +2296,8 @@ int ExhumedNewMenu(bool inLevel)
      zoomsize = 0x10000;
      menu_ResetKeyTimer();
  
@@ -516,7 +513,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
      int tapped = queuedMainRow;
      queuedMainRow = -1;
      while (true)
-@@ -2033,14 +2308,14 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2033,14 +2305,14 @@ int ExhumedNewMenu(bool inLevel)
          HandleAsync();
          OSD_DispatchQueued();
          ExhumedDrawMenuBackdrop();
@@ -536,7 +533,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
  
          int result = -2;
          if (KB_KeyDown[sc_Escape])
-@@ -2049,7 +2324,7 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2049,7 +2321,7 @@ int ExhumedNewMenu(bool inLevel)
              if (inLevel)
                  result = -1;
              else
@@ -545,7 +542,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
              menu_ResetKeyTimer();
          }
          else if (KB_KeyDown[sc_UpArrow] || KB_KeyDown[sc_DownArrow] ||
-@@ -2057,19 +2332,21 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2057,19 +2329,21 @@ int ExhumedNewMenu(bool inLevel)
          {
              bool const endpoint = KB_KeyDown[sc_Home] || KB_KeyDown[sc_End];
              bool const up = endpoint ? KB_KeyDown[sc_End] : KB_KeyDown[sc_UpArrow];
@@ -571,7 +568,7 @@ diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
              {
                  case Resume: result = -1; break;
                  case NewGame:
-@@ -2096,6 +2373,19 @@ int ExhumedNewMenu(bool inLevel)
+@@ -2096,6 +2370,19 @@ int ExhumedNewMenu(bool inLevel)
                      break;
                  case Training: result = 3; break;
                  case Options: RunOptionsPage(); break;

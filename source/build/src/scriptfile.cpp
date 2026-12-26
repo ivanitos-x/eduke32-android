@@ -304,13 +304,20 @@ scriptfile *scriptfile_fromfile(const char *fn)
     buildvfs_kfd fp = kopen4load(fn, 0);
     if (fp == buildvfs_kfd_invalid) return nullptr;
 
-    uint32_t flen = kfilelength(fp);
+    int32_t const length = kfilelength(fp);
+    if (length < 0) { kclose(fp); return nullptr; }
+    uint32_t flen = length;
     char *   tx   = (char *)Xmalloc(flen + 2);
 
     scriptfile *sf = (scriptfile *)Xmalloc(sizeof(scriptfile));
 
-    kread(fp, tx, flen);
+    int32_t const received = kread(fp, tx, flen);
     kclose(fp);
+    if (received != length) {
+        LOG_F(ERROR, "Incomplete script read: %s (%d/%d bytes)", fn, received, length);
+        Xfree(tx); Xfree(sf);
+        return nullptr;
+    }
 
     tx[flen] = tx[flen+1] = 0;
 

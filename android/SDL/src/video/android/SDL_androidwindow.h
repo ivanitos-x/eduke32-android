@@ -41,6 +41,11 @@ typedef struct
 #ifdef SDL_VIDEO_OPENGL_EGL
     EGLSurface egl_surface;
     EGLContext egl_context; /* We use this to preserve the context when losing focus */
+    /* EDuke32: the UI invalidates the surface, only SDL's video thread
+       retires the bound pair. Keep at most one unbound replacement. */
+    SDL_bool surface_invalid;
+    Uint32 drawable_generation;
+    ANativeWindow *pending_window;
 #endif
     SDL_bool backup_done;
     ANativeWindow *native_window;

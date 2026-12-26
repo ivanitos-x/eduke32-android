@@ -15,6 +15,8 @@
 #include "vfs.h"
 #include "cache1d.h"
 
+#include "android_saf_io.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -393,10 +395,21 @@ int32_t findfrompath(const char *fn, char **where)
 
 static inline buildvfs_kfd openfrompath_internal(const char *fn, char **where, int32_t flags, int32_t mode)
 {
-    if (findfrompath(fn, where) < 0)
-        return -1;
-
-    return Bopen(*where, flags, mode);
+    if (strncmp(fn,"saf://",6) && findfrompath(fn, where) >= 0)
+        return Bopen(*where, flags, mode);
+#if defined(__ANDROID__) && !defined(USE_PHYSFS)
+    if ((flags & (BO_WRONLY|BO_RDWR|BO_CREAT|BO_TRUNC)) == 0) {
+        *where=nullptr;
+        int fd=safOpenRead(fn);
+        if(fd>=0) {
+            *where=(char *)Xmalloc(strlen(fn)+7);
+            strcpy(*where,"saf://");
+            strcat(*where,!strncmp(fn,"saf://",6)?fn+6:fn);
+        }
+        return fd;
+    }
+#endif
+    return -1;
 }
 
 buildvfs_kfd openfrompath(const char *fn, int32_t flags, int32_t mode)
@@ -889,7 +902,21 @@ int32_t kread_internal(int32_t handle, void *buffer, int32_t leng, const uint8_t
     int32_t filenum = arrayhan[handle];
     int32_t groupnum = arraygrp[handle];
 
-    if (groupnum == GRP_FILESYSTEM) return Bread(filenum,buffer,leng);
+    if (groupnum == GRP_FILESYSTEM) {
+#if defined(__ANDROID__)
+        if (getenv("EDUKE32_SAF_READ_TREE") && leng>0) {
+            int done=0;
+            while(done<leng) {
+                int n=Bread(filenum,static_cast<char *>(buffer)+done,leng-done);
+                if(n<0&&errno==EINTR)continue;
+                if(n<=0)return done?done:n;
+                done+=n;
+            }
+            return done;
+        }
+#endif
+        return Bread(filenum,buffer,leng);
+    }
 #ifdef WITHKPLIB
     else if (groupnum == GRP_ZIP)
     {
@@ -1289,6 +1316,15 @@ next:
         while (search);
 #endif
     }
+
+#if defined(__ANDROID__) && !defined(USE_PHYSFS)
+    if(safReadEnabled() && !(type & BUILDVFS_OPT_NOSTACK) && !(type & BUILDVFS_FIND_NOCURDIR))
+        for(int dirs=0;dirs<=1;dirs++){
+            if((dirs && (type&BUILDVFS_FIND_FILE)) || (!dirs && (type&BUILDVFS_FIND_DIR)))continue;
+            for(auto const &name:safListEntries(path,dirs))
+                if(Bwildmatch(name.c_str(),mask))klistaddentry(&rec,name.c_str(),dirs?BUILDVFS_FIND_DIR:BUILDVFS_FIND_FILE,BUILDVFS_SOURCE_PATH);
+        }
+#endif
 
 #ifndef USE_PHYSFS
 #ifdef WITHKPLIB

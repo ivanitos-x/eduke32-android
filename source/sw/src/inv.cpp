@@ -124,6 +124,10 @@ void UpdateMiniBar(PLAYERp pp)
     if (!PanelUpdateMode)
         return;
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    extern void SW_DrawCompactKeys(PLAYERp);
+    SW_DrawCompactKeys(pp);
+#endif
     if (gs.BorderNum != BORDER_MINI_BAR)
         return;
 

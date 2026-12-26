@@ -13,11 +13,14 @@ final class ShadowMusic implements AndroidMusicPlayer.Tracks {
     private final Map<String,String> files;
 
     ShadowMusic(File folder,String override){
+        this(ResourceTree.local(folder),override);
+    }
+    ShadowMusic(ResourceTree folder,String override){
         forced=override;
         Map<String,String> catalog=Collections.emptyMap();
         if(forced==null){
             try {
-                catalog=MapCatalog.load(folder,GamePreset.SHADOWWARRIOR,Collections.emptyList(),"-music",false).names;
+                catalog=MapCatalog.loadTree(folder,GamePreset.SHADOWWARRIOR,Collections.emptyList(),"-music",false).names;
             } catch(IOException ignored){ /* Leave playback to the native game. */ }
         }
         files=catalog;

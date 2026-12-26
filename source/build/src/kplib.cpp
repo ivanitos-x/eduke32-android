@@ -2448,7 +2448,11 @@ int32_t kzaddstack(const char *filnam)
     int32_t i, j, k, leng, hashind, zipnamoffs, numfiles;
     char tempbuf[260+46];
 
+    #if defined(__ANDROID__) && !defined(USE_PHYSFS)
+    fil = !strncmp(filnam,"saf://",6) ? fopenfrompath(filnam,"rb") : buildvfs_fopen_read(filnam);
+#else
     fil = buildvfs_fopen_read(filnam);
+#endif
     if (!fil) //if file not found, assume it's a directory
     {
         //Add directory name to internal list (using kzhashbuf for convenience of dynamic allocation)
@@ -2567,6 +2571,10 @@ intptr_t kzopen(const char *filnam)
     if (filnam[0] != '|') //Search standalone file first
     {
         kzfs.fil = buildvfs_fopen_read(filnam);
+#if defined(__ANDROID__) && !defined(USE_PHYSFS)
+        if (!kzfs.fil && getenv("EDUKE32_SAF_READ_TREE"))
+            kzfs.fil = fopenfrompath(filnam,"rb");
+#endif
         if (kzfs.fil)
         {
             kzfs.comptyp = 0;
@@ -2579,7 +2587,12 @@ intptr_t kzopen(const char *filnam)
     }
     if (kzcheckhash(filnam,&zipnam,&fileoffs,&fileleng,&iscomp)) //Then check mounted ZIP/GRP files
     {
-        fil = buildvfs_fopen_read(zipnam); if (!fil) return 0;
+        #if defined(__ANDROID__) && !defined(USE_PHYSFS)
+        fil = !strncmp(zipnam,"saf://",6) ? fopenfrompath(zipnam,"rb") : buildvfs_fopen_read(zipnam);
+#else
+        fil = buildvfs_fopen_read(zipnam);
+#endif
+        if (!fil) return 0;
         buildvfs_fseek_abs(fil,fileoffs);
         if (!iscomp) //Must be from GRP file
         {

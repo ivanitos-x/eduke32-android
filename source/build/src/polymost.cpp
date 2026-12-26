@@ -10,6 +10,7 @@ Ken Silverman's official web site: http://www.advsys.net/ken
 #ifdef USE_OPENGL
 
 #include "build.h"
+#include "android_linked_water.h"
 #include "common.h"
 #include "editor.h"
 #include "engine_priv.h"
@@ -5356,7 +5357,15 @@ static void polymost_flatskyrender(vec2f_t const* const dpxy, int32_t const n, i
     int const npot = (1<<(picsiz[globalpicnum]&15)) != tilesiz[globalpicnum].x;
     int const xpanning = (r_parallaxskypanning?global_cf_xpanning:0);
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    // The panel boundary is U. Indexed ART swaps XY in the vertex shader,
+    // but Android uploads RGBA in ordinary XY order. Clamping bit 2 there
+    // pins out-of-range V to a single edge row instead of wrapping the sky.
+    int const panelClamp = polymost_useindexedtextures() ? 2 : 1;
+    polymost_setClamp((npot || xpanning != 0) ? 0 : panelClamp);
+#else
     polymost_setClamp((npot || xpanning != 0) ? 0 : 2);
+#endif
 
     int picnumbak = globalpicnum;
     int32_t const ogclipdist = globalclipdist;
@@ -5485,7 +5494,35 @@ static void polymost_flatskyrender(vec2f_t const* const dpxy, int32_t const n, i
             cxy[i].y = v.y * r + ghalfy;
         }
 
+#ifdef EDUKE_ANDROID_VOIDSW
+        // A parallax panel (e.g. 512x300) has its own vertical period.
+        // Wall NPOT emulation adds a column on every power-of-two wrap.
+        // Preserve the sky projection, panning and native ART dimensions.
+#if DIAGNOSTICS
+        // One sample per newly encountered sky, bounded across map changes.
+        static int loggedSky = -1, samples = 0;
+        if (n3 >= 3 && samples < 12 && loggedSky != globalpicnum && AndroidProbeEnabled())
+        {
+            loggedSky = globalpicnum;
+            ++samples;
+            double lo = 1e30, hi = -1e30;
+            for (int k = 0; k < n3; ++k)
+            {
+                double const d = cxy[k].x*xtex.d + cxy[k].y*ytex.d + otex.d;
+                if (d <= 0) continue;
+                double const row = (cxy[k].x*xtex.v + cxy[k].y*ytex.v + otex.v) / d;
+                if (row < lo) lo = row;
+                if (row > hi) hi = row;
+            }
+            LOG_F(INFO, "SW flat sky tile=%d size=%dx%d rows=%.2f..%.2f clamp=%d pan=%d,%d",
+                  globalpicnum, tilesiz[globalpicnum].x, tilesiz[globalpicnum].y, lo, hi,
+                  int(polymost_getClamp()), xpanning, int(global_cf_ypanning));
+        }
+#endif
+        polymost_drawpoly(cxy, n3, method & ~DAMETH_WALL);
+#else
         polymost_drawpoly(cxy, n3, method|DAMETH_WALL);
+#endif
 
         otex = otexbak, xtex = xtexbak, ytex = ytexbak;
     }
@@ -10348,6 +10385,9 @@ void polymost_initosdfuncs(void)
         { "r_pr_playershadow", "cast first-person player shadow", (void *) &pr_playerShadow, CVAR_BOOL, 0, 1 },
 #endif
         { "r_pr_shadows", "enable/disable dynamic shadows", (void *) &pr_shadows, CVAR_BOOL, 0, 1 },
+#ifdef __ANDROID__
+        { "r_pr_linkedwater", "experimental linked water surfaces (where supported by the game)", (void *) &pr_linkedwater, CVAR_BOOL, 0, 1 },
+#endif
         { "r_pr_specularfactor", "overriden specular material factor", (void *) &pr_specularfactor, CVAR_FLOAT | CVAR_NOSAVE, -10, 1000 },
         { "r_pr_specularmapping", "enable/disable specular mapping", (void *) &pr_specularmapping, CVAR_BOOL, 0, 1 },
         { "r_pr_specularpower", "overriden specular material power", (void *) &pr_specularpower, CVAR_FLOAT | CVAR_NOSAVE, -10, 1000 },

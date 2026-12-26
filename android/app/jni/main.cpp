@@ -371,6 +371,24 @@ static int LaunchDuke(int argc, char **argv)
                 SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not load the BloodCM weapon variants module");
         }
 
+        if (getenv("EDUKE32_SAF_READ_TREE"))
+        {
+            char const *profile=getenv("EDUKE32_SAF_PROFILE");
+            if(!profile || !*profile)return 1;
+            if(chdir(profile)!=0)return 1;
+            unsetenv("DUKE3DGRP");
+            std::string cfg=preset=="bloodcm"?"bloodcm-android.cfg":preset=="redneck"?"rednukem.cfg":
+                preset=="exhumed"?"pcexhumed.cfg":"eduke32.cfg";
+            std::vector<char const *> args={"eduke32","-usecwd","-nosetup","-cfg",cfg.c_str()};
+            if(preset=="bloodcm"){
+                args.insert(args.end(),{"-gamegrp","BloodCM.grp","-x","blcons/bloodcm.con","-h","bloodcm.def"});
+                if(!bloodcmWeaponModule.empty())args.insert(args.end(),{"-mx",bloodcmWeaponModule.c_str()});
+                g_bloodCMCompat=1;
+            }
+            for(int i=1;i<argc;i++)args.push_back(argv[i]);
+            return AndroidRunEngine(int(args.size()),args.data());
+        }
+
         if (!folder.empty() && !androidEmergencyStart)
         {
             if (folder.empty() || chdir(folder.c_str()) != 0) {

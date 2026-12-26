@@ -15,6 +15,9 @@ uint64_t held();
 Frame poll(float pitch, float yaw, float stickTicks);
 void reset();
 
+// Callers serialize their own counts. Only the first press and last release emit an action.
+bool updateHolders(unsigned &count, bool down);
+
 enum class Mode { Game, Menu, Other };
 struct Bindings {
     int standard[16], custom[21], directions[4];

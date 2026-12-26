@@ -647,6 +647,55 @@ PlayerUpdateArmor(PLAYERp pp, short value)
 }
 
 
+#define PANEL_KEY_RED       2392
+#define PANEL_KEY_GREEN     2393
+#define PANEL_KEY_BLUE      2394
+#define PANEL_KEY_YELLOW    2395
+#define PANEL_SKELKEY_GOLD  2448
+#define PANEL_SKELKEY_SILVER 2449
+#define PANEL_SKELKEY_BRONZE 2458
+#define PANEL_SKELKEY_RED   2459
+
+static constexpr short StatusKeyPics[] =
+{
+    PANEL_KEY_RED, PANEL_KEY_BLUE, PANEL_KEY_GREEN, PANEL_KEY_YELLOW,
+    PANEL_SKELKEY_GOLD, PANEL_SKELKEY_SILVER, PANEL_SKELKEY_BRONZE, PANEL_SKELKEY_RED
+};
+
+#ifdef EDUKE_ANDROID_VOIDSW
+// The full status panel owns its key area. Compact modes have no panel
+// sprites, so read the viewed player's live flags every HUD frame.
+void SW_DrawCompactKeys(PLAYERp pp)
+{
+    if (Prediction || pp != Player + screenpeek || gs.BorderNum >= BORDER_BAR ||
+        gNet.MultiGameType == MULTI_GAME_COMMBAT) return;
+
+    static_assert(ARRAY_SIZE(StatusKeyPics) == NUM_KEYS, "SW key art and inventory must agree");
+    constexpr int flags = ROTATE_SPRITE_SCREEN_CLIP | ROTATE_SPRITE_CORNER | RS_ALIGN_L;
+    constexpr int box = 2437; // Same 27x22 frame as mini health and ammo.
+    int const y = gs.BorderNum == BORDER_MINI_BAR ? 150 : 174;
+    int x = 4;
+    for (int group = 0; group < NUM_KEYS; group += 4)
+    {
+        bool drawn = false;
+        for (int slot = 0; slot < 4; ++slot)
+        {
+            if (!pp->HasKey[group + slot]) continue;
+            if (!drawn)
+            {
+                rotatesprite(x<<16, y<<16, 65536, 0, box, 0, 0, flags, 0, 0, xdim-1, ydim-1);
+                drawn = true;
+            }
+            int const left = x + 2 + (slot / 2) * 12;
+            int const top = y + 3 + (slot % 2) * 9;
+            rotatesprite(left<<16, top<<16, 65536, 0, StatusKeyPics[group + slot],
+                         0, 0, flags, 0, 0, xdim-1, ydim-1);
+        }
+        if (drawn) x += 28;
+    }
+}
+#endif
+
 void
 PlayerUpdateKeys(PLAYERp pp)
 {
@@ -658,27 +707,6 @@ PlayerUpdateKeys(PLAYERp pp)
     short x,y;
     short row,col;
     short i, xsize, ysize;
-
-#define PANEL_KEY_RED       2392
-#define PANEL_KEY_GREEN     2393
-#define PANEL_KEY_BLUE      2394
-#define PANEL_KEY_YELLOW    2395
-#define PANEL_SKELKEY_GOLD  2448
-#define PANEL_SKELKEY_SILVER 2449
-#define PANEL_SKELKEY_BRONZE 2458
-#define PANEL_SKELKEY_RED   2459
-
-    static short StatusKeyPics[] =
-    {
-        PANEL_KEY_RED,
-        PANEL_KEY_BLUE,
-        PANEL_KEY_GREEN,
-        PANEL_KEY_YELLOW,
-        PANEL_SKELKEY_GOLD,
-        PANEL_SKELKEY_SILVER,
-        PANEL_SKELKEY_BRONZE,
-        PANEL_SKELKEY_RED
-    };
 
     if (Prediction)
         return;

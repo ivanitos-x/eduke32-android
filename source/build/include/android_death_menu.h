@@ -87,8 +87,7 @@ static bool AndroidShowDeathPrompt(int playerNum)
     if (KB_KeyPressed(sc_Escape))
     {
         KB_ClearKeyDown(sc_Escape);
-        androidDeathScreen = androidDeathScreen == AndroidDeathScreen::Prompt
-            ? AndroidDeathScreen::Camera : AndroidDeathScreen::Prompt;
+        AndroidDeathConfirm(true);
         return true;
     }
     if (!KB_KeyPressed(sc_Return) && !KB_KeyPressed(sc_Space))
@@ -96,11 +95,7 @@ static bool AndroidShowDeathPrompt(int playerNum)
 
     KB_ClearKeyDown(sc_Return);
     KB_ClearKeyDown(sc_Space);
-    if (androidDeathScreen == AndroidDeathScreen::Camera)
-    {
-        androidDeathScreen = AndroidDeathScreen::Prompt;
-        return true;
-    }
+    if (!AndroidDeathConfirm(false)) return true;
 
     KB_FlushKeyboardQueue();
     KB_ClearKeysDown();

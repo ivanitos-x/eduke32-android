@@ -21,7 +21,9 @@ final class RuntimeDiagnostics {
     private final View touchControls;
     private final Handler mainHandler;
     private final TextView label;
+    private final TilePreview tilePreview;
     private final String heading;
+    private String displayText = "", tileInfo = "";
     private volatile boolean closed;
     private long lastTextUpdate = -1000;
 
@@ -35,6 +37,7 @@ final class RuntimeDiagnostics {
         heading = "DEBUG MODE | " + org.libsdl.app.BuildConfig.VERSION_NAME + " | "
                 + (game == GamePreset.NBLOOD ? "NBlood" : game.title) + " | ";
         label = new TextView(a);
+        label.setId(View.generateViewId());
         label.setTypeface(Typeface.MONOSPACE);
         label.setTextColor(Color.WHITE);
         label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 11);
@@ -51,6 +54,12 @@ final class RuntimeDiagnostics {
         RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(-1, -2);
         lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         root.addView(label, lp);
+        tilePreview = new TilePreview(a);
+        RelativeLayout.LayoutParams tp = new RelativeLayout.LayoutParams(dp(86), dp(107));
+        tp.addRule(RelativeLayout.BELOW, label.getId());
+        tp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+        tp.topMargin = dp(4);
+        root.addView(tilePreview, tp);
         safePadding(root.getRootWindowInsets());
         label.requestApplyInsets();
         new Thread(this::collect, "diagnostic-logcat").start();
@@ -70,6 +79,12 @@ final class RuntimeDiagnostics {
             }
         }
         label.setPadding(side + pad, top + pad, side + pad, 0);
+        if (tilePreview == null) return; // Insets can arrive during initial attachment.
+        RelativeLayout.LayoutParams lp = (RelativeLayout.LayoutParams) tilePreview.getLayoutParams();
+        if (lp.rightMargin != side + pad) {
+            lp.rightMargin = side + pad;
+            tilePreview.setLayoutParams(lp);
+        }
     }
 
     void update(String gpu, int renderer, int width, int height, int fps, int hz) {
@@ -84,10 +99,115 @@ final class RuntimeDiagnostics {
         if (width > 0 && height > 0) line.append(" | ").append(width).append('x').append(height);
         if (fps >= 0) line.append(" | ").append(fps).append(" FPS");
         if (hz > 0) line.append(" | ").append(hz).append(" Hz");
-        label.setText(heading + mode + "\n" + line);
+        displayText = heading + mode + "\n" + line;
+        refreshLabel();
     }
 
-    void created() { ++surfaceGeneration; }
+    private int dp(float value) {
+        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+    }
+    private void refreshLabel() {
+        label.setText(tileInfo.isEmpty() ? displayText :
+                displayText.isEmpty() ? tileInfo : displayText + "\n" + tileInfo);
+    }
+    void updateTileInspector(String info, String caption, int width, int height, int[] pixels) {
+        if (closed) return;
+        String next = info == null ? "" : info;
+        if (!tileInfo.equals(next)) {
+            tileInfo = next;
+            refreshLabel();
+        }
+        tilePreview.update(caption, width, height, pixels);
+    }
+    void clearTileInspector() {
+        if (!tileInfo.isEmpty()) {
+            tileInfo = "";
+            refreshLabel();
+        }
+        tilePreview.clear();
+    }
+
+    // Non-interactive ART preview in the existing diagnostics group. The
+    // bitmap is allocated only for new dimensions; drawing uses nearest
+    // neighbor and preserves the tile aspect ratio / transparent pixels.
+    private final class TilePreview extends View {
+        private final android.graphics.Paint pixelPaint = new android.graphics.Paint();
+        private final android.graphics.Paint checkerPaint = new android.graphics.Paint();
+        private final android.graphics.Paint textPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Rect dst = new android.graphics.Rect();
+        private final android.graphics.Rect clip = new android.graphics.Rect();
+        private android.graphics.Bitmap bitmap;
+        private String title = "", dimensions = "", caption = "";
+        private boolean hasImage;
+
+        TilePreview(GameActivity context) {
+            super(context);
+            pixelPaint.setFilterBitmap(false);
+            pixelPaint.setAntiAlias(false);
+            textPaint.setTypeface(Typeface.MONOSPACE);
+            textPaint.setTextAlign(android.graphics.Paint.Align.CENTER);
+            textPaint.setTextSize(dp(10));
+            textPaint.setColor(Color.WHITE);
+            textPaint.setShadowLayer(dp(1), 0, dp(1), 0xff000000);
+            setClickable(false);
+            setLongClickable(false);
+            setFocusable(false);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            setVisibility(GONE);
+        }
+        void clear() {
+            hasImage = false;
+            caption = title = dimensions = "";
+            if (getVisibility() != GONE) setVisibility(GONE);
+        }
+        void update(String next, int width, int height, int[] pixels) {
+            if (next == null || next.isEmpty() || width <= 0 || height <= 0 || width > 96 || height > 96) {
+                clear(); return;
+            }
+            if (pixels != null && pixels.length == width * height) {
+                if (bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height)
+                    bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888);
+                bitmap.setPixels(pixels, 0, width, 0, 0, width, height);
+                hasImage = true;
+            } else if (!hasImage || !caption.equals(next)) {
+                // A callback can be queued across a focus/visibility change.
+                // A periodic full native refresh will recover a missing image.
+                clear(); return;
+            }
+            caption = next;
+            int cut = caption.indexOf('\n');
+            title = cut < 0 ? caption : caption.substring(0, cut);
+            dimensions = cut < 0 ? "" : caption.substring(cut + 1);
+            if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
+            invalidate();
+        }
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            if (!hasImage || bitmap == null) return;
+            int side = Math.min(getWidth() - dp(4), dp(80));
+            if (side <= 0) return;
+            int left = (getWidth() - side) / 2;
+            clip.set(left, 0, left + side, side);
+            int checker = Math.max(1, side / 8);
+            canvas.save();
+            canvas.clipRect(clip);
+            for (int y = 0; y < side; y += checker)
+                for (int x = 0; x < side; x += checker) {
+                    checkerPaint.setColor((((x/checker)+(y/checker)) & 1) == 0 ? 0xff191919 : 0xff383838);
+                    canvas.drawRect(left+x, y, left+x+checker, y+checker, checkerPaint);
+                }
+            int w = bitmap.getWidth(), h = bitmap.getHeight();
+            float scale = side / (float)Math.max(w, h);
+            int sw = Math.max(1, Math.round(scale*w)), sh = Math.max(1, Math.round(scale*h));
+            dst.set(left+(side-sw)/2, (side-sh)/2, left+(side-sw)/2+sw, (side-sh)/2+sh);
+            canvas.drawBitmap(bitmap, null, dst, pixelPaint);
+            canvas.restore();
+            canvas.drawText(title, getWidth()/2f, side+dp(11), textPaint);
+            canvas.drawText(dimensions, getWidth()/2f, side+dp(23), textPaint);
+        }
+    }
+
+    void created() { ++surfaceGeneration; clearTileInspector(); }
     void verifyLater() {
         mainHandler.removeCallbacks(verifyGameSurface);
         if (!closed) mainHandler.postDelayed(verifyGameSurface, 1200);
@@ -97,6 +217,8 @@ final class RuntimeDiagnostics {
         java.lang.Process child = collector;
         if (child != null) child.destroy();
         mainHandler.removeCallbacks(verifyGameSurface);
+        clearTileInspector();
+        mLayout.removeView(tilePreview);
         mLayout.removeView(label);
     }
 

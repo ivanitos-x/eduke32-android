@@ -35,6 +35,9 @@ typedef struct SDL_EGL_VideoData
 {
     void *opengl_dll_handle, *egl_dll_handle;
     EGLDisplay egl_display;
+#ifdef __ANDROID__
+    EGLint android_bind_error;
+#endif
     EGLConfig egl_config;
     int egl_swapinterval;
     int egl_surfacetype;

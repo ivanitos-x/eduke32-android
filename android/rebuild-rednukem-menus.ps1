@@ -7,6 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/use-current-polymer.ps1"
+. "$PSScriptRoot/tile-inspector-legacy.ps1"
 $migration = (Resolve-Path -LiteralPath $MigrationDirectory).Path.Replace('\', '/')
 $commands = (Resolve-Path -LiteralPath $CompileCommands).Path
 $rednukemSource = "$migration/Rednukem-reference/source/rr/src"
@@ -30,6 +31,8 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
     }
 
+    $inspectorSource="$stage/game.cpp"
+    [IO.File]::WriteAllText($inspectorSource,(Add-LegacyTileInspector -Game redneck -Source ([IO.File]::ReadAllText($inspectorSource))))
     $compileDatabase = Get-Content -LiteralPath $commands -Raw | ConvertFrom-Json
     foreach ($source in $sources) {
         $dukeSource = switch ($source) {
@@ -81,6 +84,8 @@ try {
     $menuLibrary = Join-Path $libraryOutput 'libeduke_menu.so'
     if (!(Test-Path -LiteralPath $menuLibrary)) { throw 'Build the shared Android menu library first.' }
     $link += [Environment]::NewLine + '"' + $menuLibrary.Replace('\', '/') + '"'
+    $coreLibrary = Join-Path $libraryOutput 'libeduke_core.so'
+    $link = Use-SharedCodecs -Link $link -CoreLibrary $coreLibrary
     [IO.File]::WriteAllText($response, $link)
     $target = $flags | Where-Object { $_ -like '--target=*' }
     & $compiler $target "@$response" '-Wl,-soname,libredneck.so' -o $library

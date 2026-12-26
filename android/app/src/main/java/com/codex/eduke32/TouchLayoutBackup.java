@@ -26,7 +26,13 @@ final class TouchLayoutBackup {
         File documents = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
         file = new AtomicFile(new File(new File(new File(documents, "EDuke32"), directory), "touch-layout.json"));
     }
+    private boolean scoped(){return org.libsdl.app.BuildConfig.SAF_EXPERIMENT;}
+    private boolean accessible(){return scoped()?ScopedLauncherBackup.enabled(activity):DirectGameStorage.hasAccess(activity);}
     boolean exists() {
+        if(scoped()) {
+            if(ScopedLauncherBackup.selected(activity)==null)return false;
+            try{return ScopedLauncherBackup.latest(activity,"layout")!=null;}catch(Exception error){return true;}
+        }
         File base = file.getBaseFile();
         return base.isFile() || new File(base.getPath() + ".bak").isFile();
     }
@@ -36,7 +42,7 @@ final class TouchLayoutBackup {
         return (float)value;
     }
     void save() throws Exception {
-        if (!DirectGameStorage.hasAccess(activity)) throw new IOException("Storage access is required");
+        if (!accessible()) throw new IOException("Storage access is required");
         JSONObject positions = new JSONObject();
         for (int i=0; i<ControlLayoutView.PREF_IDS.length; i++) {
             if (i == GameActivity.LEGACY_SATCHEL_SLOT) continue;
@@ -54,6 +60,11 @@ final class TouchLayoutBackup {
         byte[] bytes = new JSONObject().put("schema",1).put("positions",positions)
             .put("custom",custom).toString(2).getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_BYTES) throw new IOException("Touch layout too large");
+        if(scoped()){
+            ScopedLauncherBackup.store(activity,"layout",bytes);
+            if (!prefs.edit().putBoolean(READY,true).commit())throw new IOException("Cannot record layout backup");
+            return;
+        }
         File parent = file.getBaseFile().getParentFile();
         if (!parent.isDirectory() && !parent.mkdirs()) throw new IOException("Cannot create layout folder");
         FileOutputStream out=null;
@@ -66,16 +77,31 @@ final class TouchLayoutBackup {
         if (!prefs.edit().putBoolean(READY,true).commit()) throw new IOException("Cannot record layout backup");
     }
     void migrate() throws Exception {
-        if (DirectGameStorage.hasAccess(activity) && !exists()) save();
+        if(!accessible()) return;
+        if(scoped() && !initialized()) {
+            byte[] data=ScopedLauncherBackup.latest(activity,"layout");
+            if(data==null)data=ScopedLauncherBackup.legacyLayout(activity);
+            if(data!=null) {
+                if(GameSession.pid(activity)!=0)return;
+                restoreBytes(data);
+                save();
+                return;
+            }
+        }
+        if (!exists()) save();
     }
     void changed() throws Exception {
-        if (!DirectGameStorage.hasAccess(activity) || (!initialized() && exists())) return;
+        if (!accessible() || (!initialized() && exists())) return;
         save();
     }
     void restore() throws Exception {
-        if (!DirectGameStorage.hasAccess(activity)) throw new IOException("Storage access is required");
+        if (scoped()?ScopedLauncherBackup.selected(activity)==null:!DirectGameStorage.hasAccess(activity)) throw new IOException("Storage access is required");
         byte[] bytes;
-        try (java.io.InputStream in=file.openRead(); java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()) {
+        if(scoped()){
+            bytes=ScopedLauncherBackup.latest(activity,"layout");
+            if(bytes==null)throw new IOException("No saved touch layout");
+            if(bytes.length>MAX_BYTES)throw new IOException("Touch layout too large");
+        } else try (java.io.InputStream in=file.openRead(); java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()) {
             byte[] buffer=new byte[4096];
             for (int n; (n=in.read(buffer))!=-1;) {
                 if (out.size()+n>MAX_BYTES) throw new IOException("Touch layout too large");
@@ -83,6 +109,10 @@ final class TouchLayoutBackup {
             }
             bytes=out.toByteArray();
         }
+        restoreBytes(bytes);
+    }
+    private void restoreBytes(byte[] bytes) throws Exception {
+        if(bytes.length>MAX_BYTES)throw new IOException("Touch layout too large");
         JSONObject root=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
         if (root.getInt("schema")!=1) throw new IOException("Unsupported touch layout version");
         JSONObject positions=root.getJSONObject("positions");

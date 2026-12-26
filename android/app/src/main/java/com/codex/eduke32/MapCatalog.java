@@ -102,24 +102,34 @@ final class MapCatalog {
     private static long u32(byte[] b,int at){
         return (b[at]&255L)|((b[at+1]&255L)<<8)|((b[at+2]&255L)<<16)|((b[at+3]&255L)<<24);
     }
-    private void archive(File f,boolean blood) throws IOException {
-        if(!f.isFile() || ++archives>64)return;
-        try(RandomAccessFile in=new RandomAccessFile(f,"r")){
+    private void archive(ResourceTree tree,String path,boolean blood) throws IOException {
+        if(!tree.isFile(path) || ++archives>64)return;
+        String archiveName=path.substring(path.lastIndexOf('/')+1);
+        try(ResourceReader in=new ResourceReader(tree.open(path))){
             long length=in.length();
             byte[] header=new byte[16];
             in.readFully(header);
             if(!blood && header[0]=='P' && header[1]=='K'){
-                try(ZipFile z=new ZipFile(f)){
-                    Enumeration<? extends ZipEntry> entries=z.entries();
-                    for(int i=0;i<65536 && entries.hasMoreElements();i++){
-                        ZipEntry e=entries.nextElement();
-                        if(!valid(e.getName()) || e.isDirectory())continue;
-                        if(e.getMethod()!=ZipEntry.STORED && e.getMethod()!=ZipEntry.DEFLATED)continue;
-                        if(kind.equals("-map"))add(zip,e.getName(),f.getName(),e.getSize()>0);
-                        else try(DataInputStream stream=new DataInputStream(z.getInputStream(e))){
-                            add(zip,e.getName(),f.getName(),compatible(e.getName(),stream,e.getSize()));
+                File local=tree.localFile(path);
+                if(local!=null){
+                    try(ZipFile z=new ZipFile(local)){
+                        Enumeration<? extends ZipEntry> entries=z.entries();
+                        for(int i=0;i<65536&&entries.hasMoreElements();i++){
+                            ZipEntry e=entries.nextElement();
+                            if(!valid(e.getName())||e.isDirectory())continue;
+                            if(e.getMethod()!=ZipEntry.STORED&&e.getMethod()!=ZipEntry.DEFLATED)continue;
+                            if(kind.equals("-map"))add(zip,e.getName(),archiveName,e.getSize()>0);
+                            else try(DataInputStream stream=new DataInputStream(z.getInputStream(e))){
+                                add(zip,e.getName(),archiveName,compatible(e.getName(),stream,e.getSize()));
+                            }
                         }
                     }
+                }else for(ResourceZip.Entry e:ResourceZip.entries(in)){
+                    if(!valid(e.name)||e.name.endsWith("/")||e.size<=0)continue;
+                    if(kind.equals("-map")||BatchLaunch.definition(kind))add(zip,e.name,archiveName,true);
+                    else try(DataInputStream stream=new DataInputStream(ResourceZip.open(in,e))){
+                        add(zip,e.name,archiveName,compatible(e.name,stream,e.size));
+                    }catch(IOException invalid){add(zip,e.name,archiveName,false);}
                 }
                 return;
             }
@@ -163,64 +173,53 @@ final class MapCatalog {
                     }
                 }
             }
-            for(Map.Entry<String,Boolean> e:found.entrySet())add(names,e.getKey(),f.getName(),e.getValue());
+            for(Map.Entry<String,Boolean> e:found.entrySet())add(names,e.getKey(),archiveName,e.getValue());
         }
     }
-    private void mount(File root,File f,boolean blood){
-        try { archive(BatchLaunch.scoped(root,f.getName()),blood); }
-        catch(IOException ignored) { /* unavailable archive */ }
+    private void mount(ResourceTree tree,String path,boolean blood){
+        try { archive(tree,path,blood); } catch(IOException ignored) { }
     }
-    private void directory(File root,String main,boolean blood,boolean mods)throws IOException{
-        File[] files=root.listFiles();
-        if(files==null)return;
-        Arrays.sort(files,Comparator.comparing(File::getName,String.CASE_INSENSITIVE_ORDER));
-        for(File f:files){
-            String name=f.getName();
-            if(valid(name) && f.isFile() && f.canRead()){
-                try { looseFile(root,name); }
-                catch(IOException ignored){}
+    private void directory(ResourceTree root,String base,String main,boolean blood,boolean mods)throws IOException{
+        String[] files=root.list(base);
+        Arrays.sort(files,String.CASE_INSENSITIVE_ORDER);
+        for(String name:files){
+            String path=ResourceTree.join(base,name);
+            if(valid(name)&&root.isFile(path)){
+                try{looseFileTree(root,path,name);}catch(IOException ignored){}
             }
-            if(name.equalsIgnoreCase(main))mount(root,f,blood);
+            if(name.equalsIgnoreCase(main))mount(root,path,blood);
         }
-        if(mods)groups(root,files);
+        if(mods)groups(root,base,files);
     }
-    String resolve(File root,String name)throws IOException{
-        if(name==null || name.isEmpty() || !valid(name))return null;
-        if(name.indexOf('/')>=0 && !names.containsKey(name)){
-            looseFile(root,name);
-            return loose.get(name);
-        }
+    String resolve(File root,String name)throws IOException{return resolveTree(ResourceTree.local(root),name);}
+    String resolveTree(ResourceTree root,String name)throws IOException{
+        if(root==null||name==null||name.isEmpty()||!valid(name))return null;
+        if(name.indexOf('/')>=0&&!names.containsKey(name)){looseFileTree(root,name,name);return loose.get(name);}
         return names.get(name);
     }
-    void looseFile(File root,String name)throws IOException{
-        if(!valid(name))return;
-        File f=BatchLaunch.scoped(root,name);
-        if(f==null || !f.isFile() || !f.canRead())return;
-        try(RandomAccessFile data=new RandomAccessFile(f,"r")){
+    void looseFile(File root,String name)throws IOException{looseFileTree(ResourceTree.local(root),name,name);}
+    void looseFileTree(ResourceTree root,String path,String name)throws IOException{
+        if(root==null||!valid(name)||!root.isFile(path))return;
+        try(ResourceReader data=new ResourceReader(root.open(path))){
             add(loose,name,"Loose file",compatible(name,data,data.length()));
         }
     }
-    private void groups(File root,File[] files){
+    private void groups(ResourceTree root,String base,String[] files)throws IOException{
         for(String ext:new String[]{".grp",".zip",".pk3",".pk4"})
-            for(File f:files)if(f.getName().toLowerCase(Locale.ROOT).endsWith(ext))mount(root,f,false);
+            for(String name:files)if(name.toLowerCase(Locale.ROOT).endsWith(ext))mount(root,ResourceTree.join(base,name),false);
     }
-    private void autoload(File root,String relative)throws IOException{
-        File dir=BatchLaunch.scoped(root,relative);
-        File[] files=dir.listFiles();
-        if(files==null)return;
-        Arrays.sort(files,Comparator.comparing(File::getName,String.CASE_INSENSITIVE_ORDER));
-        groups(dir,files);
+    private void autoload(ResourceTree root,String relative)throws IOException{
+        String[] files=root.list(relative);Arrays.sort(files,String.CASE_INSENSITIVE_ORDER);groups(root,relative,files);
     }
-    private static boolean autoloadEnabled(File root,GamePreset game)throws IOException{
-        File config=BatchLaunch.scoped(root,game.configName);
-        if(!config.isFile() || config.length()>1048576)return false;
+    private static boolean autoloadEnabled(ResourceTree root,GamePreset game)throws IOException{
+        if(!root.isFile(game.configName)||root.length(game.configName)>1048576)return false;
         boolean setup=false;
-        try(BufferedReader reader=new BufferedReader(new FileReader(config))){
+        try(BufferedReader reader=new BufferedReader(new StringReader(root.readText(game.configName,1048576)))){
             String line;
             while((line=reader.readLine())!=null){
                 line=line.trim();
                 if(line.startsWith("["))setup=line.equalsIgnoreCase("[Setup]");
-                else if(setup && line.matches("(?i)NoAutoLoad\\s*=\\s*0\\s*(;.*)?"))return true;
+                else if(setup&&line.matches("(?i)NoAutoLoad\\s*=\\s*0\\s*(;.*)?"))return true;
             }
         }
         return false;
@@ -229,6 +228,12 @@ final class MapCatalog {
         return load(root,game,args,"-map",false);
     }
     static MapCatalog load(File root,GamePreset game,List<String> args,String kind,boolean script)throws IOException{
+        return loadTree(ResourceTree.local(root),game,args,kind,script);
+    }
+    static MapCatalog loadTree(ResourceTree root,GamePreset game,List<String> args)throws IOException{
+        return loadTree(root,game,args,"-map",false);
+    }
+    static MapCatalog loadTree(ResourceTree root,GamePreset game,List<String> args,String kind,boolean script)throws IOException{
         MapCatalog result=new MapCatalog();
         result.kind=kind;
         result.game=game;
@@ -243,37 +248,35 @@ final class MapCatalog {
             case BLOODCM: main="BloodCM.grp";break;
             default: main="DUKE3D.GRP";
         }
-        result.directory(root,main,game==GamePreset.NBLOOD,false);
+        result.directory(root,"",main,game==GamePreset.NBLOOD,false);
         boolean auto=game!=GamePreset.SHADOWWARRIOR && game!=GamePreset.NBLOOD && autoloadEnabled(root,game);
         if(auto){
             result.autoload(root,"autoload");
             result.autoload(root,"autoload/"+main);
         }
-        if(game==GamePreset.NBLOOD)result.directory(BatchLaunch.scoped(root,"nblood-android"),"",false,false);
+        if(game==GamePreset.NBLOOD)result.directory(root,"nblood-android","",false,false);
         String mod=null;
         for(int i=0;i<args.size();i++){
             String arg=args.get(i);
             if(arg.equals("-game_dir"))mod=args.get(++i);
-            else if(arg.startsWith("-j"))result.directory(BatchLaunch.scoped(root,arg.substring(2)),"",false,false);
+            else if(arg.startsWith("-j"))result.directory(root,ResourceTree.relative(arg.substring(2)),"",false,false);
         }
-        if(mod!=null)result.directory(BatchLaunch.scoped(root,mod),"",false,true);
+        if(mod!=null)result.directory(root,ResourceTree.relative(mod),"",false,true);
         for(int i=0;i<args.size();i++){
             String arg=args.get(i);
             if(arg.equals("-game_dir")){i++;continue;}
             if(arg.startsWith("-g")){
-                result.archive(BatchLaunch.scoped(root,arg.substring(2)),false);
+                result.archive(root,ResourceTree.relative(arg.substring(2)),false);
                 if(auto)result.autoload(root,"autoload/"+arg.substring(2));
             }
         }
         if(kind.equals("-music")){
             String folder="music";
             if(game==GamePreset.SHADOWWARRIOR){
-                String[] dirs=root.list();
+                String[] dirs=root.list("");
                 if(dirs!=null)for(String dir:dirs)if(dir.equalsIgnoreCase("music"))folder=dir;
             }
-            File music=BatchLaunch.scoped(root,folder);
-            File[] tracks=music.listFiles();
-            if(tracks!=null)for(File track:tracks)result.looseFile(root,folder+"/"+track.getName());
+            for(String track:root.list(folder))result.looseFileTree(root,ResourceTree.join(folder,track),folder+"/"+track);
         }
         result.sources.putAll(result.zipSource);
         result.sources.putAll(result.looseSource);

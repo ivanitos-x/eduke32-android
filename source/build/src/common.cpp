@@ -9,6 +9,7 @@
 #include "common.h"
 
 #include "vfs.h"
+#include "android_saf_io.h"
 
 void PrintBuildInfo(void)
 {
@@ -143,6 +144,9 @@ int32_t check_file_exist(const char *fn)
 #ifdef USE_PHYSFS
     return !PHYSFS_exists(fn);
 #else
+#if defined(__ANDROID__)
+    if (safResourceExists(fn)) return 0;
+#endif
     int32_t opsm = pathsearchmode;
     char *tfn;
 

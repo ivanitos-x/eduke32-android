@@ -15248,6 +15248,10 @@ void tileInvalidate(int16_t tilenume, int32_t pal, int32_t how)
 #endif
 }
 
+#if defined(__ANDROID__) && DIAGNOSTICS
+#include "android_tile_inspector.inc"
+#endif
+
 /*
  * vim:ts=8:
  */

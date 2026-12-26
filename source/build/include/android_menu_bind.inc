@@ -175,16 +175,17 @@ static void Menu_UpdateAndroidVideoSetup()
 static void Menu_OpenAndroidVideoSetup()
 {
     androidFPSCounter = ud.showfps != 0;
-    static int rates[17];
-    static char labels[16][16];
-    static char const *names[17];
-    int const rateCount = AndroidMenuFrameRates(rates, 16);
+    static AndroidMenuFrameLimits limits;
+    static char labels[AndroidMenuFrameLimits::MaxRates][16];
+    static char const *names[AndroidMenuFrameLimits::MaxRates + 1];
+    limits.read();
+    auto &rates = limits.values;
+    int const rateCount = limits.rateCount;
     for (int i = 0; i < rateCount; ++i)
     {
         Bsnprintf(labels[i], sizeof(labels[i]), "%d fps", rates[i]);
         names[i] = labels[i];
     }
-    rates[rateCount] = -2;
     names[rateCount] = "Unlimited";
     auto &options = *MEO_VIDEOSETUP_FRAMELIMIT.options;
     options.optionNames = names;
@@ -194,9 +195,8 @@ static void Menu_OpenAndroidVideoSetup()
 
     newAndroidRenderer = Menu_GetAndroidRenderer();
     newmaxfps = r_maxfps;
-    for (int i = 0; i <= rateCount; ++i)
-        if (rates[i] == newmaxfps)
-            return;
+    if (limits.indexOf(newmaxfps) >= 0)
+        return;
 
     int const actual = AndroidMenuCurrentRefreshRate();
     newmaxfps = rates[0];
@@ -214,8 +214,7 @@ static void Menu_ApplyAndroidFPSCounter()
 static void Menu_ApplyAndroidFrameLimit()
 {
     r_maxfps = newmaxfps;
-    g_frameDelay = calcFrameDelay(r_maxfps);
-    AndroidMenuSelectFrameRate(r_maxfps);
+    AndroidVideoApplyFrameLimit();
     CONFIG_WriteSetup(0);
 }
 

@@ -475,7 +475,10 @@ int32_t ScanGroups(void)
     LOG_F(INFO, "Searching for game data...");
 
     LoadGameList();
-    LoadGroupsCache();
+#ifdef __ANDROID__
+    if (!getenv("EDUKE32_SAF_READ_TREE"))
+#endif
+        LoadGroupsCache();
 
     native_t maxsize = 0;
     for (grpinfo_t * grpinfo = listgrps; grpinfo; grpinfo = grpinfo->next)
