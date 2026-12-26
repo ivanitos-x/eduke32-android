@@ -1,13 +1,14 @@
 # Ordinary links consume the pinned response. SAF consumes the resulting ordinary link.
-function Use-SharedCodecs {
+function Use-SharedCoreUnits {
     param([string] $Link, [string] $CoreLibrary, [switch] $Saf)
     if (!(Test-Path -LiteralPath $CoreLibrary -PathType Leaf)) { throw 'Build the shared Android core library first.' }
     $core = '"' + $CoreLibrary.Replace('\','/') + '"'
     $old = [regex]::Matches($Link, '"[^"\r\n]+[\\/]libeduke_core\.so"')
     if ($old.Count -ne [int]$Saf.IsPresent -or [regex]::Matches($Link, 'libeduke_core\.so').Count -ne $old.Count) { throw "Unexpected eduke_core count: $($old.Count)" }
-    foreach ($unit in 'lz4','xxhash') {
-        $objects = [regex]::Matches($Link, '"[^"\r\n]+[\\/]' + $unit + '\.c\.o"')
-        if ($objects.Count -ne [int](!$Saf) -or [regex]::Matches($Link, $unit + '\.c\.o').Count -ne $objects.Count) { throw "Unexpected $unit object count: $($objects.Count)" }
+    foreach ($unit in 'lz4.c.o','xxhash.c.o','opl3.cpp.o','pitch.cpp.o') {
+        $pattern = [regex]::Escape($unit)
+        $objects = [regex]::Matches($Link, '"[^"\r\n]+[\\/]' + $pattern + '"')
+        if ($objects.Count -ne [int](!$Saf) -or [regex]::Matches($Link, $pattern).Count -ne $objects.Count) { throw "Unexpected $unit object count: $($objects.Count)" }
         if (!$Saf) { $Link = $Link.Replace($objects[0].Value, '') }
     }
     if ($Saf) { return $Link.Replace($old[0].Value, $core) }

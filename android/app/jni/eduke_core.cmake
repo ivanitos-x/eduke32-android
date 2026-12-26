@@ -23,14 +23,16 @@ target_link_libraries(eduke_core PRIVATE SDL2 m)
 
 if(TARGET nblood)
     # NBlood keeps its own headers. A revision change must not silently change its ABI.
-    foreach(file IN ITEMS src/lz4.c src/xxhash.c include/lz4.h include/xxhash.h include/xxhash_config.h)
-        set(local "${EDUKE_ROOT}/source/build/${file}")
-        set(upstream "${blood_root}/build/${file}")
+    foreach(file IN ITEMS
+            build/src/lz4.c build/src/xxhash.c build/include/lz4.h build/include/xxhash.h build/include/xxhash_config.h
+            audiolib/src/opl3.cpp audiolib/include/opl3.h audiolib/src/pitch.cpp audiolib/src/pitch.h)
+        set(local "${EDUKE_ROOT}/source/${file}")
+        set(upstream "${blood_root}/${file}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${local}" "${upstream}")
         file(SHA256 "${local}" local_hash)
         file(SHA256 "${upstream}" upstream_hash)
         if(NOT local_hash STREQUAL upstream_hash)
-            message(FATAL_ERROR "NBlood codec mismatch: ${file}")
+            message(FATAL_ERROR "NBlood shared unit mismatch: ${file}")
         endif()
     endforeach()
 endif()
@@ -39,7 +41,9 @@ foreach(client IN ITEMS main voidsw nblood)
     if(TARGET ${client})
         get_target_property(client_units ${client} SOURCES)
         if(client STREQUAL "nblood")
-            set(shared_units "${blood_root}/build/src/lz4.c" "${blood_root}/build/src/xxhash.c")
+            set(shared_units
+                "${blood_root}/build/src/lz4.c" "${blood_root}/build/src/xxhash.c"
+                "${blood_root}/audiolib/src/opl3.cpp" "${blood_root}/audiolib/src/pitch.cpp")
         else()
             set(shared_units ${core_units} ${codec_units})
             set_property(TARGET ${client} PROPERTY EDUKE_CORE_CLIENT ON)

@@ -85,7 +85,7 @@ try {
     if (!(Test-Path -LiteralPath $menuLibrary)) { throw 'Build the shared Android menu library first.' }
     $link += [Environment]::NewLine + '"' + $menuLibrary.Replace('\', '/') + '"'
     $coreLibrary = Join-Path $libraryOutput 'libeduke_core.so'
-    $link = Use-SharedCodecs -Link $link -CoreLibrary $coreLibrary
+    $link = Use-SharedCoreUnits -Link $link -CoreLibrary $coreLibrary
     [IO.File]::WriteAllText($response, $link)
     $target = $flags | Where-Object { $_ -like '--target=*' }
     & $compiler $target "@$response" '-Wl,-soname,libredneck.so' -o $library

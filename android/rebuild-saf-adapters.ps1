@@ -106,7 +106,7 @@ try {
   $menu=(Join-Path $libraryOutput 'libeduke_menu.so').Replace('\','/')
   $core=(Join-Path $libraryOutput 'libeduke_core.so').Replace('\','/')
   $link=[regex]::Replace($link,'"[^"]+/libeduke_menu\.so"','"'+$menu+'"')
-  $link=Use-SharedCodecs -Link $link -CoreLibrary $core -Saf
+  $link=Use-SharedCoreUnits -Link $link -CoreLibrary $core -Saf
   $link=Use-CurrentPolymer -Link $link -Commands $commands
   $rsp=Join-Path $stage "$name.rsp";[IO.File]::WriteAllText($rsp,$link)
   & $compiler '--target=aarch64-none-linux-android24' "@$rsp" "-Wl,-soname,lib$name.so" -o (Join-Path $stage "arm64-v8a/lib$name.so")
