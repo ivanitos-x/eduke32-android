@@ -5,6 +5,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/use-current-polymer.ps1"
+. "$PSScriptRoot/legacy-sampler-archive.ps1"
 . "$PSScriptRoot/tile-inspector-legacy.ps1"
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
@@ -108,6 +109,7 @@ try {
   $link=[regex]::Replace($link,'"[^"]+/libeduke_menu\.so"','"'+$menu+'"')
   $link=Use-SharedCoreUnits -Stage $stage -Commands $commands -Link $link -CoreLibrary $core -Saf
   $link=Use-CurrentPolymer -Link $link -Commands $commands
+  $link=Use-LegacySamplerArchive -Link $link -Stage $stage -Compiler $compiler -CurrentArchive "$PSScriptRoot/app/jni/lib/libGL.a"
   $rsp=Join-Path $stage "$name.rsp";[IO.File]::WriteAllText($rsp,$link)
   & $compiler '--target=aarch64-none-linux-android24' "@$rsp" "-Wl,-soname,lib$name.so" -o (Join-Path $stage "arm64-v8a/lib$name.so")
   if($LASTEXITCODE -ne 0){throw "Link failed: $name"}

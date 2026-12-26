@@ -7,6 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/use-current-polymer.ps1"
+. "$PSScriptRoot/legacy-sampler-archive.ps1"
 . "$PSScriptRoot/tile-inspector-legacy.ps1"
 $migration = (Resolve-Path -LiteralPath $MigrationDirectory).Path.Replace('\', '/')
 $commands = (Resolve-Path -LiteralPath $CompileCommands).Path
@@ -77,6 +78,7 @@ try {
     $coreLibrary = Join-Path $libraryOutput 'libeduke_core.so'
     $link = Use-SharedCoreUnits -Stage $stage -Commands $commands -Link $link -CoreLibrary $coreLibrary
     $response = "$stage/exhumed.rsp"
+    $link = Use-LegacySamplerArchive -Link $link -Stage $stage -Compiler $compiler -CurrentArchive "$PSScriptRoot/app/jni/lib/libGL.a"
     [IO.File]::WriteAllText($response, $link)
     $target = $flags | Where-Object { $_ -like '--target=*' }
     & $compiler $target "@$response" '-Wl,-soname,libexhumed.so' -o "$stage/libexhumed.so"

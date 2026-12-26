@@ -232,6 +232,14 @@ int samplerParameterfv(glsampler_t* sampler, GLenum pname, const GLfloat *params
         default:
             return 0;
     }
+    // Desktop sampler objects are emulated by deferred GLES texture state.
+    // Mutating a bound sampler must revisit every unit that references it.
+    // Embedded texture samplers have no sampler-object name and use the
+    // texture-parameter path instead; preserve that existing behavior.
+    if (sampler->glname)
+        for (int i = 0; i < MAX_TEX; ++i)
+            if (glstate->samplers.sampler[i] == sampler && glstate->bound_changed < i+1)
+                glstate->bound_changed = i+1;
     noerrorShim();
     return 1;
 }
