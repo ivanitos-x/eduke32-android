@@ -1,6 +1,6 @@
 # Ordinary links consume the pinned response. SAF consumes the resulting ordinary link.
 function Use-SharedCoreUnits {
-    param([string] $Link, [string] $CoreLibrary, [string] $Commands, [switch] $Saf)
+    param([string] $Link, [string] $CoreLibrary, [string] $Commands, [string] $Stage, [switch] $Saf)
     if (!(Test-Path -LiteralPath $CoreLibrary -PathType Leaf)) { throw 'Build the shared Android core library first.' }
     $core = '"' + $CoreLibrary.Replace('\','/') + '"'
     $old = [regex]::Matches($Link, '"[^"\r\n]+[\\/]libeduke_core\.so"')
@@ -11,6 +11,11 @@ function Use-SharedCoreUnits {
         if ($objects.Count -ne [int](!$Saf) -or [regex]::Matches($Link, $pattern).Count -ne $objects.Count) { throw "Unexpected $unit object count: $($objects.Count)" }
         if (!$Saf) { $Link = $Link.Replace($objects[0].Value, '') }
     }
+    # Retain each driver's local device and Android chunk size, without demo capture.
+    $driver = [regex]::Matches($Link, '"[^"\r\n]+[\\/](driver_sdl\.cpp|legacy-driver_sdl)\.o"')
+    if ($driver.Count -ne 1) { throw 'Missing or duplicate legacy SDL audio driver.' }
+    $audio = Get-CurrentAdapterObject -Commands $Commands -Stage $Stage -Unit 'driver_sdl'
+    $Link = $Link.Replace($driver[0].Value, '"' + $audio.Replace('\','/') + '"')
     # These two legacy clients use Duke's VoiceNode layout and local mixer globals.
     $dir = Join-Path (Split-Path $Commands) 'CMakeFiles/eduke_core.dir'
     $adapter = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter 'pcm_adapter.cpp.o')
@@ -47,24 +52,26 @@ function Use-CurrentPolymer {
 
 # The prelinked Redneck and Exhumed engines share the Android bootstrap but
 # do not implement Duke's interactive demo JNI entry points.
-function Get-CurrentAdapterBootstrap {
-    param([string] $Commands, [string] $Stage)
+function Get-CurrentAdapterObject {
+    param([string] $Commands, [string] $Stage, [ValidateSet('main','driver_sdl')][string] $Unit)
+    $audio = $Unit -eq 'driver_sdl'
+    $source = if ($audio) { '/source/audiolib/src/driver_sdl.cpp' } else { '/android/app/jni/main.cpp' }
     $db=Get-Content -LiteralPath $Commands -Raw | ConvertFrom-Json
-    $row=@($db | Where-Object { $_.file.Replace('\','/') -match '/android/app/jni/main\.cpp$' -and $_.command -match 'CMakeFiles[\\/]main\.dir[\\/]' })
-    if($row.Count -ne 1){throw 'Expected a unique Android bootstrap command.'}
+    $row=@($db | Where-Object { $_.file.Replace('\','/').EndsWith($source) -and $_.command -match 'CMakeFiles[\\/]main\.dir[\\/]' })
+    if($row.Count -ne 1){throw "Expected one main compile command for $source"}
     $argsList=@([regex]::Matches($row[0].command, '(?:[^\s"]+|"[^"]*")+') |
         ForEach-Object { $_.Value.Replace('"','') })
     $compiler=$argsList[0]
     $flags=$argsList[1..($argsList.Count-1)]
     $out=[array]::IndexOf($flags,'-o')
-    if($out -lt 0 -or $out+1 -ge $flags.Count){throw 'Missing bootstrap output flag.'}
-    $object=Join-Path $Stage 'legacy-adapter-bootstrap.o'
+    if($out -lt 0 -or $out+1 -ge $flags.Count){throw 'Missing adapter output flag.'}
+    $object=Join-Path $Stage $(if ($audio) { 'legacy-driver_sdl.o' } else { 'legacy-adapter-bootstrap.o' })
     $flags[$out+1]=$object
     $flags=@('-DEDUKE_ANDROID_LEGACY_ADAPTER=1')+$flags
     Push-Location -LiteralPath $row[0].directory
     try {
         & $compiler @flags | Out-Host
-        if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $object)){throw 'Failed to compile legacy Android adapter bootstrap.'}
+        if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $object)){throw "Failed to compile legacy Android $source"}
     } finally { Pop-Location }
     return $object
 }

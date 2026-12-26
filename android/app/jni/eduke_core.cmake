@@ -12,7 +12,7 @@ set(codec_units
     "${EDUKE_ROOT}/source/build/src/lz4.c"
     "${EDUKE_ROOT}/source/build/src/xxhash.c")
 add_library(eduke_core SHARED ${core_units} ${codec_units} core_music.cpp core_mp3.cpp core_input.cpp
-    core_pcm.cpp pcm_adapter.cpp)
+    core_pcm.cpp core_pcm_ring.cpp pcm_adapter.cpp)
 target_include_directories(eduke_core PRIVATE
     "${EDUKE_ROOT}/source/build/include" "${EDUKE_ROOT}/source/audiolib/include"
     "${EDUKE_ROOT}/source/audiolib/src" "${EDUKE_ROOT}/source/glad/include"

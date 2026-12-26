@@ -63,7 +63,7 @@ try {
 
     # Reuse the existing game objects and the Polymer object from the current Android build.
     $link = Get-Content -LiteralPath "$migration/redneck-polymer-sky.rsp" -Raw
-    $bootstrap = Get-CurrentAdapterBootstrap -Commands $commands -Stage $stage
+    $bootstrap = Get-CurrentAdapterObject -Unit main -Commands $commands -Stage $stage
     $link = $link.Replace('"' + "$migration/combined-bootstrap.o" + '"',
                            '"' + $bootstrap.Replace('\', '/') + '"')
     $link = Use-CurrentPolymer -Link $link -Commands $commands
@@ -85,7 +85,7 @@ try {
     if (!(Test-Path -LiteralPath $menuLibrary)) { throw 'Build the shared Android menu library first.' }
     $link += [Environment]::NewLine + '"' + $menuLibrary.Replace('\', '/') + '"'
     $coreLibrary = Join-Path $libraryOutput 'libeduke_core.so'
-    $link = Use-SharedCoreUnits -Commands $commands -Link $link -CoreLibrary $coreLibrary
+    $link = Use-SharedCoreUnits -Stage $stage -Commands $commands -Link $link -CoreLibrary $coreLibrary
     [IO.File]::WriteAllText($response, $link)
     $target = $flags | Where-Object { $_ -like '--target=*' }
     & $compiler $target "@$response" '-Wl,-soname,libredneck.so' -o $library

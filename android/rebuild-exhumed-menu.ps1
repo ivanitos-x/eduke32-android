@@ -42,7 +42,7 @@ try {
     # Use the same current Polymer object as the main Android and Rednukem builds.
     $link = Get-Content -LiteralPath "$migration/exhumed-combined.rsp" -Raw
     $link = Use-CurrentPolymer -Link $link -Commands $commands
-    $bootstrap = Get-CurrentAdapterBootstrap -Commands $commands -Stage $stage
+    $bootstrap = Get-CurrentAdapterObject -Unit main -Commands $commands -Stage $stage
     $link = $link.Replace('"' + "$migration/combined-bootstrap.o" + '"',
                            '"' + $bootstrap.Replace('\', '/') + '"')
     $outputIndex = [array]::IndexOf($flags, '-o')
@@ -75,7 +75,7 @@ try {
     if (!(Test-Path -LiteralPath $menuLibrary)) { throw 'Build the shared Android menu library first.' }
     $link += [Environment]::NewLine + '"' + $menuLibrary.Replace('\', '/') + '"'
     $coreLibrary = Join-Path $libraryOutput 'libeduke_core.so'
-    $link = Use-SharedCoreUnits -Commands $commands -Link $link -CoreLibrary $coreLibrary
+    $link = Use-SharedCoreUnits -Stage $stage -Commands $commands -Link $link -CoreLibrary $coreLibrary
     $response = "$stage/exhumed.rsp"
     [IO.File]::WriteAllText($response, $link)
     $target = $flags | Where-Object { $_ -like '--target=*' }

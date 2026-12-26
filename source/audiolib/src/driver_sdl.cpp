@@ -31,7 +31,13 @@
 #include "sdl_inc.h"
 #include "vfs.h"
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__)
+#include "android_pcm_ring.h"
+#endif
+#if defined(__ANDROID__) && !defined(EDUKE_SDL_DEFAULT_BUFFER)
+#if !defined(EDUKE_ANDROID_LEGACY_ADAPTER) || defined(EDUKE_ANDROID_VOIDSW)
+#define EDUKE_SDL_CAPTURE
+#endif
 #ifdef EDUKE_ANDROID_VOIDSW
 #include "in_android.h"
 #else
@@ -54,16 +60,20 @@ static int Initialised;
 static int Playing;
 static uint32_t StartedSDL;
 
+#if defined(__ANDROID__)
+static PcmRing ring;
+#else
 static char *MixBuffer;
 static int MixBufferSize;
 static int MixBufferCount;
 static int MixBufferCurrent;
 static int MixBufferUsed;
-#ifdef __ANDROID__
+static void (*MixCallBack)(void);
+#endif
+#ifdef EDUKE_SDL_CAPTURE
 static int captureRate, captureChannels;
 static bool captureActive;
 #endif
-static void (*MixCallBack)(void);
 
 #if (SDL_MAJOR_VERSION >= 2)
 static SDL_AudioDeviceID audio_dev;
@@ -78,6 +88,9 @@ static void fillData(void * userdata, Uint8 * ptr, int remaining)
 {
     UNREFERENCED_PARAMETER(userdata);
 
+#if defined(__ANDROID__)
+    PcmRingFill(ring, ptr, remaining);
+#else
     if (!MixBuffer || !MixCallBack)
       return;
 
@@ -107,6 +120,7 @@ static void fillData(void * userdata, Uint8 * ptr, int remaining)
             remaining -= len;
         }
     }
+#endif
 }
 
 int SDLDrv_GetError(void) { return ErrorCode; }
@@ -186,7 +200,7 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
     }
 
     int chunksize = 512;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) && !defined(EDUKE_SDL_DEFAULT_BUFFER)
     chunksize = droidinfo.audio_buffer_size;
 #endif
 
@@ -276,7 +290,7 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
         return SDLErr_Error;
     }
 
-#ifdef __ANDROID__
+#ifdef EDUKE_SDL_CAPTURE
     captureRate = *mixrate;
     captureChannels = *numchannels;
 #endif
@@ -308,9 +322,17 @@ int SDLDrv_PCM_BeginPlayback(char *BufferStart, int BufferSize,
         return SDLErr_Error;
     }
 
+#if defined(__ANDROID__)
+    PcmRing const next{BufferStart, BufferSize, NumDivisions, 0, 0, CallBackFunc};
+    if (!next.valid()) return SDLErr_Error;
+#endif
     if (Playing)
         SDLDrv_PCM_StopPlayback();
 
+#if defined(__ANDROID__)
+    ring = next;
+    ring.refill();
+#else
     MixBuffer = BufferStart;
     MixBufferSize = BufferSize;
     MixBufferCount = NumDivisions;
@@ -320,9 +342,10 @@ int SDLDrv_PCM_BeginPlayback(char *BufferStart, int BufferSize,
 
     // prime the buffer
     MixCallBack();
+#endif
 
 #if (SDL_MAJOR_VERSION >= 2)
-#ifdef __ANDROID__
+#ifdef EDUKE_SDL_CAPTURE
     if (!captureActive)
 #endif
         SDL_PauseAudioDevice(audio_dev, 0);
@@ -334,14 +357,14 @@ int SDLDrv_PCM_BeginPlayback(char *BufferStart, int BufferSize,
     return SDLErr_Ok;
 }
 
-#ifdef __ANDROID__
+#ifdef EDUKE_SDL_CAPTURE
 bool SDLDrv_PCM_BeginCapture(int &rate, int &channels)
 {
     if (!Playing || !audio_dev || captureActive)
         return false;
     SDL_PauseAudioDevice(audio_dev, 1);
     captureActive = true;
-    MixBufferUsed = MixBufferSize;
+    ring.used = ring.size;
     rate = captureRate;
     channels = captureChannels;
     return true;
