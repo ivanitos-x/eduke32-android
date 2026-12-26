@@ -12,7 +12,7 @@ set(codec_units
     "${EDUKE_ROOT}/source/build/src/lz4.c"
     "${EDUKE_ROOT}/source/build/src/xxhash.c")
 add_library(eduke_core SHARED ${core_units} ${codec_units} core_music.cpp core_mp3.cpp core_input.cpp
-    core_unproject.cpp core_art_expand.cpp core_texture_mip.cpp core_ogg_crc.cpp core_tsf.cpp core_voxel_cache.cpp core_pcm.cpp core_pcm_ring.cpp core_midi.cpp pcm_adapter.cpp)
+    core_tess.cpp core_unproject.cpp core_art_expand.cpp core_texture_mip.cpp core_ogg_crc.cpp core_tsf.cpp core_voxel_cache.cpp core_pcm.cpp core_pcm_ring.cpp core_midi.cpp pcm_adapter.cpp)
 target_include_directories(eduke_core PRIVATE
     "${EDUKE_ROOT}/source/build/include" "${EDUKE_ROOT}/source/audiolib/include"
     "${EDUKE_ROOT}/source/audiolib/src" "${EDUKE_ROOT}/source/glad/include"
@@ -23,6 +23,15 @@ target_compile_options(eduke_core PRIVATE -funsigned-char -fno-strict-aliasing -
 target_link_libraries(eduke_core PRIVATE SDL2 m)
 
 if(TARGET nblood)
+    # The pinned client uses original declarations; the shared implementation supplies explicit allocators.
+    set(tess_pinned "${blood_root}/build/include/libtess2.h")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tess_pinned}")
+    file(READ "${tess_pinned}" tess_pinned_text)
+    string(REPLACE "\r\n" "\n" tess_pinned_text "${tess_pinned_text}")
+    string(SHA256 tess_pinned_hash "${tess_pinned_text}")
+    if(NOT tess_pinned_hash STREQUAL "62efeb143ecfb2528e12b2a8a32048ac7946dfa24d55e51586f8cb03132a79c4")
+        message(FATAL_ERROR "NBlood tessellation declarations changed; revalidate shared ABI")
+    endif()
     # Compile the same callback adapter with NBlood's own VoiceNode and task type.
     target_sources(nblood PRIVATE pcm_adapter.cpp)
     set_property(SOURCE pcm_adapter.cpp APPEND PROPERTY COMPILE_OPTIONS

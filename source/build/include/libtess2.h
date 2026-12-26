@@ -1130,6 +1130,7 @@ static int tessMeshSetWindingNumber(TESSmesh *mesh, int value, int keepOnlyBound
 	return 1;
 }
 
+#ifndef LIBTESS2_CORE_IMPLEMENTATION
 static FORCE_INLINE void *heapAlloc(void *userData, unsigned int size)
 {
     UNREFERENCED_PARAMETER(userData);
@@ -1162,10 +1163,17 @@ static TESSalloc defaulAlloc =
 	0,
 };
 
+#endif
+
 TESStesselator* tessNewTess(TESSalloc* alloc)
 {
+#ifdef LIBTESS2_CORE_IMPLEMENTATION
+	// Android clients supply their own original default allocator.
+	if (alloc == NULL) return 0;
+#else
 	if (alloc == NULL)
 		alloc = &defaulAlloc;
+#endif
 
 	/* Only initialize fields which can be changed by the api.  Other fields
 	* are initialized where they are used.
@@ -1625,11 +1633,17 @@ int tessTesselate(TESStesselator *tess, int windingRule, int elementType,
 	return 1;
 }
 
-inline int tessGetVertexCount(TESStesselator const *tess) { return tess->vertexCount; }
-inline const GLfloat *tessGetVertices(TESStesselator const *tess) { return tess->vertices; }
-inline const TESSindex *tessGetVertexIndices(TESStesselator const *tess) { return tess->vertexIndices; }
-inline int tessGetElementCount(TESStesselator const *tess) { return tess->elementCount; }
-inline const int *tessGetElements(TESStesselator const *tess) { return tess->elements; }
+#ifdef LIBTESS2_CORE_IMPLEMENTATION
+# define LIBTESS2_GETTER
+#else
+# define LIBTESS2_GETTER inline
+#endif
+LIBTESS2_GETTER int tessGetVertexCount(TESStesselator const *tess) { return tess->vertexCount; }
+LIBTESS2_GETTER const GLfloat *tessGetVertices(TESStesselator const *tess) { return tess->vertices; }
+LIBTESS2_GETTER const TESSindex *tessGetVertexIndices(TESStesselator const *tess) { return tess->vertexIndices; }
+LIBTESS2_GETTER int tessGetElementCount(TESStesselator const *tess) { return tess->elementCount; }
+LIBTESS2_GETTER const int *tessGetElements(TESStesselator const *tess) { return tess->elements; }
+#undef LIBTESS2_GETTER
 
 //#define CHECK_BOUNDS
 

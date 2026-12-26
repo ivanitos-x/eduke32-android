@@ -42,9 +42,14 @@
 # define PR_MIRROR_SAMPLE "  vec4 mirrorTexel = texture2DRect(mirrorMap, mirrorCoords);\n"
 #endif
 
+#ifdef __ANDROID__
+#include "libtess2.h"
+#include "android_tess_client.inc"
+#else
 #define LIBTESS2_IMPLEMENTATION
 
 #include "libtess2.h"
+#endif
 
 // CVARS
 #ifdef __APPLE__
