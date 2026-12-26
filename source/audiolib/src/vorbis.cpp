@@ -35,6 +35,9 @@
 
 #define BLOCKSIZE 512
 
+#ifdef __ANDROID__
+#define EDUKE_SHARED_OGG_CRC
+#endif
 #define OGG_IMPL
 #define VORBIS_IMPL
 #define OV_EXCLUDE_STATIC_CALLBACKS

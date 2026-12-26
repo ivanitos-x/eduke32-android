@@ -815,6 +815,9 @@ extern int ov_halfrate_p(OggVorbis_File *vf);
 #endif
 
 #ifdef OGG_IMPL
+#ifdef EDUKE_SHARED_OGG_CRC
+#include "android_ogg_crc.h"
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -2017,6 +2020,7 @@ static void _ogg_crc_init(){
 
 /*#include <ogg/os_types.h>*/
 
+#ifndef EDUKE_SHARED_OGG_CRC
 static const ogg_uint32_t crc_lookup[8][256]={
 {0x00000000,0x04c11db7,0x09823b6e,0x0d4326d9,0x130476dc,0x17c56b6b,0x1a864db2,0x1e475005,
  0x2608edb8,0x22c9f00f,0x2f8ad6d6,0x2b4bcb61,0x350c9b64,0x31cd86d3,0x3c8ea00a,0x384fbdbd,
@@ -2281,6 +2285,7 @@ static const ogg_uint32_t crc_lookup[8][256]={
  0x4c1c7e6e,0x17bda2a4,0xfb5fc7fa,0xa0fe1b30,0x265a10f1,0x7dfbcc3b,0x9119a965,0xcab875af,
  0x3548049b,0x6ee9d851,0x820bbd0f,0xd9aa61c5,0x5f0e6a04,0x04afb6ce,0xe84dd390,0xb3ec0f5a,
  0xe1c4d9a5,0xba65056f,0x56876031,0x0d26bcfb,0x8b82b73a,0xd0236bf0,0x3cc10eae,0x6760d264}};
+#endif
 
 /* init the encode/decode logical stream state */
 
@@ -2388,6 +2393,7 @@ static int _os_lacing_expand(ogg_stream_state *os,long needed){
 /* Direct table CRC; note that this will be faster in the future if we
    perform the checksum simultaneously with other copies */
 
+#ifndef EDUKE_SHARED_OGG_CRC
 static ogg_uint32_t _os_update_crc(ogg_uint32_t crc, unsigned char *buffer, int size){
   while (size>=8){
     crc^=((ogg_uint32_t)buffer[0]<<24)|((ogg_uint32_t)buffer[1]<<16)|((ogg_uint32_t)buffer[2]<<8)|((ogg_uint32_t)buffer[3]);
@@ -2405,6 +2411,7 @@ static ogg_uint32_t _os_update_crc(ogg_uint32_t crc, unsigned char *buffer, int 
     crc=(crc<<8)^crc_lookup[0][((crc >> 24)&0xff)^*buffer++];
   return crc;
 }
+#endif
 
 void ogg_page_checksum_set(ogg_page *og){
   if(og){
@@ -2416,8 +2423,12 @@ void ogg_page_checksum_set(ogg_page *og){
     og->header[24]=0;
     og->header[25]=0;
 
+#ifdef EDUKE_SHARED_OGG_CRC
+    crc_reg=AndroidOgg_page_crc(og->header,og->header_len,og->body,og->body_len);
+#else
     crc_reg=_os_update_crc(crc_reg,og->header,og->header_len);
     crc_reg=_os_update_crc(crc_reg,og->body,og->body_len);
+#endif
 
     og->header[22]=(unsigned char)(crc_reg&0xff);
     og->header[23]=(unsigned char)((crc_reg>>8)&0xff);
