@@ -41,6 +41,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "pragmas.h"
 #include "sndcards.h"
 
+#ifdef __ANDROID__
+#include "android_midi_core.h"
+#endif
+
 extern int MV_MixRate;
 extern int ASS_MIDISoundDriver;
 
@@ -107,6 +111,9 @@ void MIDI_Restart(void)
 
 static int _MIDI_ReadNumber(void *from, size_t size)
 {
+#ifdef __ANDROID__
+    return AndroidMidiCore::ReadNumber(from, size);
+#else
     if (size > 4)
         size = 4;
 
@@ -120,10 +127,14 @@ static int _MIDI_ReadNumber(void *from, size_t size)
     }
 
     return value;
+#endif
 }
 
 static int _MIDI_ReadDelta(track *ptr)
 {
+#ifdef __ANDROID__
+    return AndroidMidiCore::ReadDelta(ptr->pos);
+#else
     int value;
 
     GET_NEXT_EVENT(ptr, value);
@@ -142,6 +153,7 @@ static int _MIDI_ReadDelta(track *ptr)
     }
 
     return value;
+#endif
 }
 
 static void _MIDI_ResetTracks(void)
@@ -177,6 +189,15 @@ static void _MIDI_ResetTracks(void)
 
 static void _MIDI_AdvanceTick(void)
 {
+#ifdef __ANDROID__
+    AndroidMidiCore::TickState state{_MIDI_PositionInTicks, _MIDI_Time, _MIDI_Tick, _MIDI_Beat, _MIDI_Measure};
+    AndroidMidiCore::AdvanceTick(state, _MIDI_FPSecondsPerTick, _MIDI_TicksPerBeat, _MIDI_BeatsPerMeasure);
+    _MIDI_PositionInTicks = state.position;
+    _MIDI_Time = state.time;
+    _MIDI_Tick = state.tick;
+    _MIDI_Beat = state.beat;
+    _MIDI_Measure = state.measure;
+#else
     _MIDI_PositionInTicks++;
     _MIDI_Time += _MIDI_FPSecondsPerTick;
 
@@ -191,6 +212,7 @@ static void _MIDI_AdvanceTick(void)
         _MIDI_Beat -= _MIDI_BeatsPerMeasure;
         _MIDI_Measure++;
     }
+#endif
 }
 
 static void _MIDI_SysEx(track *Track)

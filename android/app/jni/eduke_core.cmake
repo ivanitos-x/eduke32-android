@@ -12,7 +12,7 @@ set(codec_units
     "${EDUKE_ROOT}/source/build/src/lz4.c"
     "${EDUKE_ROOT}/source/build/src/xxhash.c")
 add_library(eduke_core SHARED ${core_units} ${codec_units} core_music.cpp core_mp3.cpp core_input.cpp
-    core_pcm.cpp core_pcm_ring.cpp pcm_adapter.cpp)
+    core_pcm.cpp core_pcm_ring.cpp core_midi.cpp pcm_adapter.cpp)
 target_include_directories(eduke_core PRIVATE
     "${EDUKE_ROOT}/source/build/include" "${EDUKE_ROOT}/source/audiolib/include"
     "${EDUKE_ROOT}/source/audiolib/src" "${EDUKE_ROOT}/source/glad/include"
@@ -30,7 +30,8 @@ if(TARGET nblood)
     # NBlood keeps its own headers. A revision change must not silently change its ABI.
     foreach(file IN ITEMS
             build/src/lz4.c build/src/xxhash.c build/include/lz4.h build/include/xxhash.h build/include/xxhash_config.h
-            audiolib/src/opl3.cpp audiolib/include/opl3.h audiolib/src/pitch.cpp audiolib/src/pitch.h)
+            audiolib/src/opl3.cpp audiolib/include/opl3.h audiolib/src/pitch.cpp audiolib/src/pitch.h
+            audiolib/src/midi.h audiolib/src/_midi.h)
         set(local "${EDUKE_ROOT}/source/${file}")
         set(upstream "${blood_root}/${file}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${local}" "${upstream}")
