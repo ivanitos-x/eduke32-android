@@ -32,6 +32,9 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "keys.h"
 #include "names2.h"
 #include "jnames.h"
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(POLYMER)
+#include "polymer.h"
+#endif
 #include "panel.h"
 #include "game.h"
 #include "tags.h"
@@ -639,6 +642,31 @@ JS_ProcessEchoSpot()
 int camloopcnt = 0;                    // Timer to cycle through player
 // views
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+static bool SW_RegisteredCamera(int slot)
+{
+    auto const &m = mirror[slot];
+    return m.ismagic && (unsigned)(m.campic - CAMSPRITE) < 8 &&
+           (unsigned)m.camera < MAXSPRITES && (unsigned)m.camsprite < MAXSPRITES &&
+           (unsigned)m.mirrorwall < (unsigned)numwalls &&
+           sprite[m.camsprite].picnum == m.campic && TEST_BOOL1(&sprite[m.camera]);
+}
+
+extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerCameraSprite(int owner, int pic)
+{
+    if ((unsigned)(pic - CAMSPRITE) >= 8)
+        return false;
+    for (int i = 0; i < mirrorcnt && i < MAXMIRRORS; ++i)
+        if (mirror[i].camsprite == owner && mirror[i].campic == pic && SW_RegisteredCamera(i))
+            return true;
+    return false;
+}
+
+// The screen's tile need not correspond to its slot or share the wall label byte.
+static bool SW_CameraVisible(int slot)
+{
+    return slot < mirrorcnt && SW_RegisteredCamera(slot) && bitmap_test(gotpic, mirror[slot].campic);
+}
+
 // Only registered ordinary mirror walls belong to Polymer's reflective pass.
 // The same reserved labels also name magic mirrors/cameras; never conflate them.
 extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerWallMirror(int wallnum)
@@ -682,13 +710,26 @@ JS_DrawMirrors(PLAYERp pp, int tx, int ty, int tz, fix16_t tpq16ang, fix16_t tpq
     auto const gotpicptr = (uint8_t const *)&gotpic[MIRRORLABEL>>3];
     auto const gotmirrors = gotpicptr[0];
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+    bool pending = gotmirrors != 0;
+    for (int i = 0; !pending && i < mirrorcnt && i < MAXMIRRORS; ++i)
+        pending = SW_CameraVisible(i);
+    if (pending)
+#else
     if (gotmirrors)
+#endif
     {
         uint32_t oscilation_delta = ototalclock - oscilationclock;
         oscilation_delta -= oscilation_delta % 4;
         oscilationclock += oscilation_delta;
         oscilation_delta *= 2;
         for (cnt = MAXMIRRORS - 1; cnt >= 0; cnt--)
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+            if (cnt < mirrorcnt && (bitmap_test(gotpic, cnt + MIRRORLABEL) || SW_CameraVisible(cnt)))
+            {
+                bIsWallMirror = bitmap_test(gotpic, cnt + MIRRORLABEL) ? TRUE : FALSE;
+                bitmap_clear(gotpic, bIsWallMirror ? cnt + MIRRORLABEL : mirror[cnt].campic);
+#else
             //if (bitmap_test(gotpic, cnt + MIRRORLABEL) || bitmap_test(gotpic, cnt + CAMSPRITE))
             if (bitmap_test(gotpic, cnt + MIRRORLABEL) || ((unsigned)mirror[cnt].campic < MAXTILES && bitmap_test(gotpic, mirror[cnt].campic)))
             {
@@ -705,6 +746,7 @@ JS_DrawMirrors(PLAYERp pp, int tx, int ty, int tz, fix16_t tpq16ang, fix16_t tpq
                     bitmap_clear(gotpic, mirror[cnt].campic);
                 }
 
+#endif
                 mirrorinview = TRUE;
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
                 // Polymer reflects ordinary registered walls in its own FBO pass.
@@ -889,6 +931,11 @@ JS_DrawMirrors(PLAYERp pp, int tx, int ty, int tz, fix16_t tpq16ang, fix16_t tpq
                             {
                                 drawroomstotile(sp->x, sp->y, sp->z, fix16_from_int(SP_TAG5(sp)), fix16_from_int(camhoriz), sp->sectnum, mirror[cnt].campic);
                             }
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(POLYMER)
+                            // Tile size and ART texture can change without changing the sprite hash.
+                            if (videoGetRenderMode() == REND_POLYMER && SW_RegisteredCamera(cnt))
+                                polymer_invalidatesprite(mirror[cnt].camsprite);
+#endif
                         }
                     }
                 }

@@ -53,6 +53,7 @@
 
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
 extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerWallMirror(int wallnum);
+extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerCameraSprite(int owner, int pic);
 #endif
 
 static inline bool polymer_isordinarymirror(int wallnum)
@@ -1113,6 +1114,9 @@ static struct
     unsigned generation, candidates, sectors;
     bool pass, sampler, counting;
 } mirrorProbe;
+#ifdef EDUKE_ANDROID_VOIDSW
+static struct { bool label, closed, full, target, fallback; } swMirrorTrace;
+#endif
 static struct
 {
     _prplane const *plane;
@@ -1509,6 +1513,10 @@ void                polymer_loadboard(void)
 {
 #ifdef __ANDROID__
 #if defined(__ANDROID__) && DIAGNOSTICS
+#ifdef EDUKE_ANDROID_VOIDSW
+    mirrorProbe = {mirrorProbe.generation, 0, 0, false, false, false};
+    swMirrorTrace = {};
+#endif
     if (AndroidProbeEnabled()) androidLightTrace.newBoard();
 #endif
     androidSkyShadeSet = false;
@@ -2271,6 +2279,19 @@ void                polymer_drawsprite(int32_t snum)
     bloodSpriteMaterial = &s->plane.material;
 #endif
     polymer_drawplane(&s->plane);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+    // Feed the next JS_DrawMirrors call only from a submitted main-view screen.
+    // Initially zero-sized screens project as a point until the first camera update.
+    if (!depth && !pr_nullrender && searchit != 2 && s->plane.vertcount == 4 &&
+        SW_PolymerCameraSprite(spritenum, tspr->picnum))
+    {
+        GLfloat projection[16], frustum[20];
+        glGetFloatv(GL_PROJECTION_MATRIX, projection);
+        polymer_extractfrustum(rootmodelviewmatrix, projection, frustum);
+        if (polymer_planeinfrustum(s->plane, frustum))
+            bitmap_set(gotpic, tspr->picnum);
+    }
+#endif
 #ifdef NBLOOD_ANDROID_RENDER
     bloodSpriteMaterial = nullptr;
 #endif
@@ -2961,6 +2982,15 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
             if (!depth && !mirrorProbe.pass && AndroidProbeEnabled())
             {
                 int const w = sec->wallptr + i;
+#ifdef EDUKE_ANDROID_VOIDSW
+                if (!swMirrorTrace.label && (unsigned)(wall[w].overpicnum - 6000) < 8)
+                {
+                    swMirrorTrace.label = true;
+                    LOG_F(INFO, "SW mirror init=%u first label wall=%d sector=%d tile=%d cstat=%u registeredOrdinary=%d",
+                          mirrorProbe.generation, w, int(sectorqueue[front]), int(wall[w].overpicnum),
+                          unsigned(wall[w].cstat), int(polymer_isordinarymirror(w)));
+                }
+#endif
                 if (polymer_isordinarymirror(w))
                 {
                     bool const facing = wallFacesView(w);
@@ -2972,7 +3002,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
                     {
                         mirrorProbe.candidates |= 1u << state;
                         LOG_F(INFO, "Polymer mirror init=%u candidate wall=%d neighbor=%d facing=%d frustum=%d material=%d",
-                              mirrorProbe.generation, w, wall[w].nextsector, int(facing), int(inFrustum), int(state >> 3));
+                              mirrorProbe.generation, w, int(wall[w].nextsector), int(facing), int(inFrustum), int(state >> 3));
                     }
                 }
             }
@@ -2993,6 +3023,13 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
                     if ((w->mask.buffer[0].y >= w->mask.buffer[3].y) &&
                         (w->mask.buffer[1].y >= w->mask.buffer[2].y))
                     {
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+                        if (!depth && !swMirrorTrace.closed && AndroidProbeEnabled() && polymer_isordinarymirror(sec->wallptr + i))
+                        {
+                            swMirrorTrace.closed = true;
+                            LOG_F(INFO, "SW mirror init=%u wall=%d rejected closed mask", mirrorProbe.generation, sec->wallptr + i);
+                        }
+#endif
                         i--;
                         continue;
                     }
@@ -3006,6 +3043,14 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
                         localmaskwall[localmaskwallcnt++] = sec->wallptr + i;
                 }
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+                if (!depth && mirrorcount >= ARRAY_SIZE(mirrorlist) && !swMirrorTrace.full &&
+                    AndroidProbeEnabled() && polymer_isordinarymirror(sec->wallptr + i))
+                {
+                    swMirrorTrace.full = true;
+                    LOG_F(INFO, "SW mirror init=%u wall=%d rejected full list", mirrorProbe.generation, sec->wallptr + i);
+                }
+#endif
                 if (!depth && (overridematerial & (1 << PR_BIT_MIRROR_MAP)) &&
                      mirrorcount < ARRAY_SIZE(mirrorlist) &&
                      polymer_isordinarymirror(sec->wallptr + i))
@@ -3206,7 +3251,17 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 #endif
 #ifdef __ANDROID__
     if (mirrorcount && !polymer_prepareMirrorTarget())
+    {
+#if defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+        if (!swMirrorTrace.target && AndroidProbeEnabled())
+        {
+            swMirrorTrace.target = true;
+            LOG_F(INFO, "SW mirror init=%u wall=%d target unavailable cachedStatus=0x%x view=%dx%d",
+                  mirrorProbe.generation, int(mirrorlist[0].wallnum), unsigned(androidMirrorTargetStatus), xdim, ydim);
+        }
+#endif
         mirrorcount = 0; // The ordinary surface was already drawn.
+    }
 #endif
     i = mirrorcount-1;
     while (i >= 0)
@@ -6984,6 +7039,14 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
 #ifdef __ANDROID__
     if (!program && (programbits & (1 << PR_BIT_MIRROR_MAP)))
     {
+#if defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+        if (!swMirrorTrace.fallback && AndroidProbeEnabled())
+        {
+            swMirrorTrace.fallback = true;
+            LOG_F(INFO, "SW mirror init=%u shader fallback bits=0x%x texture=%u",
+                  mirrorProbe.generation, unsigned(programbits), unsigned(material->mirrormap));
+        }
+#endif
         auto fallback = *material;
         fallback.mirrormap = 0;
         return polymer_bindmaterial(&fallback, lights, matlightcount);
