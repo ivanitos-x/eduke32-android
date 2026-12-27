@@ -27,6 +27,12 @@ SDL_GLContext Android_GLES_CreateContext(_THIS, SDL_Window *window);
 int Android_GLES_MakeCurrent(_THIS, SDL_Window *window, SDL_GLContext context);
 int Android_GLES_SwapWindow(_THIS, SDL_Window *window);
 int Android_GLES_LoadLibrary(_THIS, const char *path);
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+void Android_GLES_PrivateDeleteContext(_THIS, SDL_GLContext context);
+void Android_GLES_PrivateUnloadLibrary(_THIS);
+void Android_PrivateGL4ESContextLoss(const char *reason);
+SDL_bool Android_PrivateGL4ESContextReady(void);
+#endif
 
 #endif /* SDL_androidgl_h_ */
 

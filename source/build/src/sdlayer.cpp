@@ -29,7 +29,11 @@
 # include "glbuild.h"
 # include "glsurface.h"
 # if defined(__ANDROID__) && defined(EDUKE32_GLES)
-#  include "android_gl4es.h"
+#  ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+#   include "client.h"
+#  else
+#   include "android_gl4es.h"
+#  endif
 # endif
 #endif
 
@@ -418,7 +422,9 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
             return 0;
 #endif
         case SDL_APP_LOWMEMORY:
-#ifdef EDUKE_ANDROID_VOIDSW
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+            AndroidDeferGL4ESInvalidation();
+#elif defined(EDUKE_ANDROID_VOIDSW)
             swInvalidateTextures.store(true);
 #elif defined(USE_OPENGL)
             gltexinvalidatetype(INVALIDATE_ALL);
@@ -433,7 +439,11 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
             // A detached drawable doesn't discard the context's texture objects.
             // VoidSW handles low memory and actual context loss separately.
 #if defined(USE_OPENGL) && !defined(EDUKE_ANDROID_VOIDSW)
+# ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+            AndroidDeferGL4ESInvalidation();
+# else
             gltexinvalidatetype(INVALIDATE_ALL);
+# endif
 #endif
             // tear down video?
             return 0;
@@ -862,6 +872,14 @@ int32_t initsystem(void)
 //
 // uninitsystem() -- uninit SDL systems
 //
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+static void destroy_window_resources();
+__attribute__((visibility("hidden"))) void AndroidPreparePrivateGL4ESShutdown()
+{
+    AndroidRequirePrivateGL4ESCleanup();
+}
+#endif
+
 void uninitsystem(void)
 {
     uninitinput();
@@ -879,6 +897,11 @@ void uninitsystem(void)
 
 #ifdef USE_OPENGL
 # if SDL_MAJOR_VERSION >= 2
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+    // Normal engine shutdown has freed its own GL objects. ImGui must stop
+    // before the shared translator, which must stop before context destruction.
+    if (sdl_window || sdl_context || g_ImGui_IO) destroy_window_resources();
+#endif
     SDL_GL_UnloadLibrary();
 # endif
 #endif
@@ -1630,6 +1653,9 @@ char const *videoGetDisplayName(int display)
 
 static void destroy_window_resources()
 {
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+    AndroidRequirePrivateGL4ESCleanup();
+#endif
 /* We should NOT destroy the window surface. This is done automatically
    when SDL_DestroyWindow or SDL_SetVideoMode is called.             */
 
@@ -1653,6 +1679,9 @@ static void destroy_window_resources()
 #if defined(__ANDROID__) && defined(USE_OPENGL) && defined(EDUKE32_GLES)
         // GL4ES is process-global and does not support tearing down/recreating its state
         // for every SDL surface replacement. Keep it alive across SDL context resets.
+#endif
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+        AndroidStopGL4ES();
 #endif
         SDL_GL_DeleteContext(sdl_context);
     }
@@ -3215,6 +3244,14 @@ int32_t handleevents(void)
 #endif
 #ifdef __ANDROID__
     androidRestoreSurface();
+#endif
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+    if (AndroidTakeGL4ESInvalidation()
+# ifdef EDUKE_ANDROID_VOIDSW
+        && bpp > 8
+# endif
+        )
+        gltexinvalidatetype(INVALIDATE_ALL);
 #endif
 
     inputchecked = 0;

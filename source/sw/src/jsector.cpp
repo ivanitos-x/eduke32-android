@@ -638,6 +638,22 @@ JS_ProcessEchoSpot()
 
 int camloopcnt = 0;                    // Timer to cycle through player
 // views
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+// Only registered ordinary mirror walls belong to Polymer's reflective pass.
+// The same reserved labels also name magic mirrors/cameras; never conflate them.
+extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerWallMirror(int wallnum)
+{
+    if ((unsigned)wallnum >= (unsigned)numwalls)
+        return false;
+    auto const &wal = wall[wallnum];
+    int const slot = wal.overpicnum - MIRRORLABEL;
+    return (unsigned)slot < MAXMIRRORS && slot < mirrorcnt &&
+           (wal.cstat & 32) && wal.nextsector >= 0 && wal.nextsector < numsectors &&
+           mirror[slot].mirrorwall == wallnum && mirror[slot].mirrorsector == wal.nextsector &&
+           !mirror[slot].ismagic && wal.lotag != TAG_WALL_MAGIC_MIRROR;
+}
+#endif
+
 short camplayerview = 1;                // Don't show yourself!
 
 void
@@ -690,6 +706,13 @@ JS_DrawMirrors(PLAYERp pp, int tx, int ty, int tz, fix16_t tpq16ang, fix16_t tpq
                 }
 
                 mirrorinview = TRUE;
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+                // Polymer reflects ordinary registered walls in its own FBO pass.
+                // The classic/Polymost reverse-frame path must not draw over it.
+                if (videoGetRenderMode() == REND_POLYMER && bIsWallMirror &&
+                    SW_PolymerWallMirror(mirror[cnt].mirrorwall))
+                    continue;
+#endif
 
 //                tx = pp->oposx + mulscale16(pp->posx - pp->oposx, smoothratio);
 //                ty = pp->oposy + mulscale16(pp->posy - pp->oposy, smoothratio);

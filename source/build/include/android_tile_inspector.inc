@@ -169,6 +169,10 @@ void sample(unsigned now, int self, int32_t x, int32_t y, int32_t z, int sect,
                 }
             std::snprintf(caption, sizeof(caption), "TILE %d\n%d \xc3\x97 %d", t.tile, w, h);
         }
+        else {
+            size_t const used = std::strlen(line);
+            std::snprintf(line + used, sizeof(line) - used, " | NO ART PREVIEW");
+        }
     }
     bool const force = !s.reported || now - s.lastSync >= kSyncMs;
     bool const imageChanged = !s.reported || pw != s.width || ph != s.height ||

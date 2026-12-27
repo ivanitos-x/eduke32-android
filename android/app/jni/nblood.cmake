@@ -88,7 +88,7 @@ foreach(layer sdlayer baselayer engine)
             SDL_LogError(SDL_LOG_CATEGORY_VIDEO, "Could not load GL4ES OpenGL functions");
             nogl = 1;
         }]=] layer_contents "${layer_contents}")
-            set(layer_contents "#include \"${EDUKE_ROOT}/source/build/include/android_gl4es.h\"\n${layer_contents}")
+            set(layer_contents "#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT\n#include \"client.h\"\n#else\n#include \"${EDUKE_ROOT}/source/build/include/android_gl4es.h\"\n#endif\n${layer_contents}")
         endif()
         string(REPLACE "int32_t handleevents_pollsdl(void);"
             "#include \"${EDUKE_ROOT}/source/build/include/android_surface.inc\"\nint32_t handleevents_pollsdl(void);" layer_contents "${layer_contents}")
@@ -115,6 +115,35 @@ foreach(layer sdlayer baselayer engine)
     if (SDL_MUSTLOCK(sdl_surface) && SDL_LockSurface(sdl_surface) < 0)
         return;]=] layer_contents "${layer_contents}")
         string(REPLACE "            gltexinvalidatetype(INVALIDATE_ALL);" "" layer_contents "${layer_contents}")
+        # Private GL4ES prototype only; NBlood's existing Android invalidation
+        # removal above stays unchanged. Clean up ImGui before closing GL4ES,
+        # and close the lease before SDL deletes/unloads EGL.
+        string(REPLACE "void uninitsystem(void)\n{" [=[
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+static void destroy_window_resources();
+__attribute__((visibility("hidden"))) void AndroidPreparePrivateGL4ESShutdown()
+{
+    AndroidRequirePrivateGL4ESCleanup();
+}
+#endif
+void uninitsystem(void)
+{]=] layer_contents "${layer_contents}")
+        string(REPLACE "    SDL_GL_UnloadLibrary();" [=[
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+    if (sdl_window || sdl_context || g_ImGui_IO) destroy_window_resources();
+#endif
+    SDL_GL_UnloadLibrary();]=] layer_contents "${layer_contents}")
+        string(REPLACE "static void destroy_window_resources()\n{" [=[
+static void destroy_window_resources()
+{
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+    AndroidRequirePrivateGL4ESCleanup();
+#endif]=] layer_contents "${layer_contents}")
+        string(REPLACE "        SDL_GL_DeleteContext(sdl_context);" [=[
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+        AndroidStopGL4ES();
+#endif
+        SDL_GL_DeleteContext(sdl_context);]=] layer_contents "${layer_contents}")
         string(REPLACE "#if !defined EDUKE32_IOS\n        case SDL_MOUSEMOTION:" [=[
 #if !defined EDUKE32_IOS
         case SDL_FINGERDOWN:
@@ -157,6 +186,55 @@ foreach(layer sdlayer baselayer engine)
         set(layer_contents "#include \"${EDUKE_ROOT}/source/build/include/android_touch_input.h\"\nbool NBloodAndroidUsesTouchControls();\n${layer_contents}")
         string(REPLACE "int mobile_halted = 0;" "vec2_t g_nbloodMenuPress;\nbool g_nbloodMenuTouchPending;\nint mobile_halted = 0;" layer_contents "${layer_contents}")
     elseif(layer STREQUAL "engine")
+        string(REPLACE "void engineUnInit(void)\n{" [=[
+void engineUnInit(void)
+{
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+    extern __attribute__((visibility("hidden"))) void AndroidPreparePrivateGL4ESShutdown();
+    AndroidPreparePrivateGL4ESShutdown();
+#endif]=] layer_contents "${layer_contents}")
+        # Only use the shared layout for a matching NBlood fixed-point implementation.
+        set(sprite_engine "${EDUKE_ROOT}/source/build/src/engine.cpp")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${sprite_engine}")
+        file(READ "${sprite_engine}" sprite_build)
+        string(FIND "${layer_contents}" "void dorotspr_handle_bit2(" sprite_begin)
+        string(FIND "${layer_contents}" "\n\n\n//\n// dorotatesprite (internal)" sprite_end)
+        if(sprite_begin LESS 0 OR sprite_end LESS_EQUAL sprite_begin)
+            message(FATAL_ERROR "Missing NBlood sprite layout")
+        endif()
+        math(EXPR sprite_len "${sprite_end} - ${sprite_begin}")
+        string(SUBSTRING "${layer_contents}" ${sprite_begin} ${sprite_len} sprite_old)
+        string(FIND "${sprite_build}" "#ifdef __ANDROID__\n#include \"android_sprite_layout.h\"" sprite_start)
+        string(FIND "${sprite_build}" "#else\n${sprite_old}\n#endif" sprite_stop)
+        if(sprite_start LESS 0 OR sprite_stop LESS_EQUAL sprite_start)
+            message(FATAL_ERROR "NBlood sprite layout differs from Build")
+        endif()
+        math(EXPR sprite_len "${sprite_stop} - ${sprite_start}")
+        string(SUBSTRING "${sprite_build}" ${sprite_start} ${sprite_len} sprite_android)
+        string(REPLACE "\"android_sprite_layout.h\"" "\"${EDUKE_ROOT}/source/build/include/android_sprite_layout.h\"" sprite_android "${sprite_android}")
+        string(REPLACE "${sprite_old}" "${sprite_android}#endif" layer_contents "${layer_contents}")
+
+        # Replace only the identical map polygon clipper. Keep NBlood's scratch buffers.
+        set(map_engine "${EDUKE_ROOT}/source/build/src/engine.cpp")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${map_engine}")
+        file(READ "${map_engine}" map_build)
+        string(FIND "${layer_contents}" "static inline int32_t addscaleclamp" map_begin)
+        string(FIND "${layer_contents}" "\n\n\n//\n// clippoly4" map_end)
+        if(map_begin LESS 0 OR map_end LESS_EQUAL map_begin)
+            message(FATAL_ERROR "Missing NBlood map clipper")
+        endif()
+        math(EXPR map_len "${map_end} - ${map_begin}")
+        string(SUBSTRING "${layer_contents}" ${map_begin} ${map_len} map_old)
+        string(FIND "${map_build}" "#ifdef __ANDROID__\n#include \"android_map_clip.h\"" map_start)
+        string(FIND "${map_build}" "#else\n${map_old}\n#endif" map_stop)
+        if(map_start LESS 0 OR map_stop LESS_EQUAL map_start)
+            message(FATAL_ERROR "NBlood map clipper differs from Build")
+        endif()
+        math(EXPR map_len "${map_stop} - ${map_start}")
+        string(SUBSTRING "${map_build}" ${map_start} ${map_len} map_android)
+        string(REPLACE "\"android_map_clip.h\"" "\"${EDUKE_ROOT}/source/build/include/android_map_clip.h\"" map_android "${map_android}")
+        string(REPLACE "${map_old}" "${map_android}#endif" layer_contents "${layer_contents}")
+
         string(REPLACE "fix16_t __fastcall getq16angledelta(" "#include \"${EDUKE_ROOT}/source/build/include/android_angle_threadsafe.inc\"\nfix16_t __fastcall getq16angledelta("
             layer_contents "${layer_contents}")
         string(REPLACE "        if (videoGetRenderMode() == REND_POLYMOST)\n            PolymostProcessVoxels();"
@@ -1283,5 +1361,6 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
     target_sources(nblood PRIVATE "${blood_root}/glad/src/glad.c" "${blood_root}/imgui/src/imgui_impl_opengl3.cpp")
     target_compile_definitions(nblood PRIVATE NBLOOD_ANDROID_RENDER=1 USE_OPENGL=1 POLYMER=1 POLYMER_FRAME_PROFILE=1 USE_GLEXT=1 IMGUI_IMPL_OPENGL_ES2=1)
     target_include_directories(nblood PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../third_party/gl4es/include")
-    target_link_libraries(nblood PRIVATE GL EGL GLESv2)
+    target_link_libraries(nblood PRIVATE ${eduke_gl4es_target} EGL GLESv2)
+    eduke_configure_gl4es_client(nblood "${blood_root}/imgui/src/imgui_impl_opengl3.cpp")
 endif()

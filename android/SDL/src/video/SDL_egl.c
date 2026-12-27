@@ -156,8 +156,16 @@ static const char *SDL_EGL_GetErrorName(EGLint eglErrorCode)
     return "";
 }
 
+#if defined(SDL_VIDEO_DRIVER_ANDROID) && defined(EDUKE_PRIVATE_GL4ES_EXPERIMENT)
+#include "android/SDL_androidgl.h"
+#endif
+
 int SDL_EGL_SetErrorEx(const char *message, const char *eglFunctionName, EGLint eglErrorCode)
 {
+#if defined(SDL_VIDEO_DRIVER_ANDROID) && defined(EDUKE_PRIVATE_GL4ES_EXPERIMENT)
+    if (eglErrorCode == EGL_CONTEXT_LOST || eglErrorCode == EGL_BAD_CONTEXT)
+        Android_PrivateGL4ESContextLoss(eglFunctionName);
+#endif
     const char *errorText = SDL_EGL_GetErrorName(eglErrorCode);
     char altErrorText[32];
     if (errorText[0] == '\0') {

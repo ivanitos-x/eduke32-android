@@ -52,10 +52,18 @@ int Android_GetDisplayDPI(_THIS, SDL_VideoDisplay *display, float *ddpi, float *
 
 #include "../SDL_egl_c.h"
 #define Android_GLES_GetProcAddress SDL_EGL_GetProcAddress
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+#define Android_GLES_UnloadLibrary Android_GLES_PrivateUnloadLibrary
+#else
 #define Android_GLES_UnloadLibrary SDL_EGL_UnloadLibrary
+#endif
 #define Android_GLES_SetSwapInterval SDL_EGL_SetSwapInterval
 #define Android_GLES_GetSwapInterval SDL_EGL_GetSwapInterval
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+#define Android_GLES_DeleteContext Android_GLES_PrivateDeleteContext
+#else
 #define Android_GLES_DeleteContext   SDL_EGL_DeleteContext
+#endif
 
 /* Android driver bootstrap functions */
 

@@ -5,7 +5,7 @@ function Use-SharedCoreUnits {
     $core = '"' + $CoreLibrary.Replace('\','/') + '"'
     $old = [regex]::Matches($Link, '"[^"\r\n]+[\\/]libeduke_core\.so"')
     if ($old.Count -ne [int]$Saf.IsPresent -or [regex]::Matches($Link, 'libeduke_core\.so').Count -ne $old.Count) { throw "Unexpected eduke_core count: $($old.Count)" }
-    foreach ($unit in 'lz4.c.o','xxhash.c.o','opl3.cpp.o','pitch.cpp.o','mix.cpp.o','mixst.cpp.o') {
+    foreach ($unit in 'lz4.c.o','xxhash.c.o','miniz.c.o','miniz_tdef.c.o','miniz_tinfl.c.o','sjson.cpp.o','opl3.cpp.o','pitch.cpp.o','mix.cpp.o','mixst.cpp.o') {
         $pattern = [regex]::Escape($unit)
         $objects = [regex]::Matches($Link, '"[^"\r\n]+[\\/]' + $pattern + '"')
         if ($objects.Count -ne [int](!$Saf) -or [regex]::Matches($Link, $pattern).Count -ne $objects.Count) { throw "Unexpected $unit object count: $($objects.Count)" }
@@ -25,6 +25,27 @@ function Use-SharedCoreUnits {
     if ($prior.Count -ne [int]$Saf.IsPresent -or [regex]::Matches($Link,'pcm_adapter\.cpp\.o').Count -ne $prior.Count) {
         throw 'Missing or duplicate PCM adapter'
     }
+    # Ordinary links add one adapter each. SAF replaces all three in the ordinary response.
+    # Reuse the current ImGui object that imports the common CPU font block.
+    $fontRoot = Join-Path (Split-Path $Commands) 'CMakeFiles/main.dir'
+    $draw = @(Get-ChildItem -LiteralPath $fontRoot -Recurse -File -Filter 'imgui_draw.cpp.o')
+    $drawPrior = [regex]::Matches($Link, '"[^"\r\n]+[\\/]imgui_draw\.cpp\.o"')
+    if ($draw.Count -ne 1 -or $drawPrior.Count -ne 1) {
+        throw 'Expected one current ImGui draw object.'
+    }
+    $Link = $Link.Replace($drawPrior[0].Value, '"' + $draw[0].FullName.Replace('\','/') + '"')
+    foreach ($adapter in 'core_miniz_adapter.c.o','core_sjson_adapter.cpp.o','core_stbtt_adapter.cpp.o') {
+        $matchesFound = @(Get-ChildItem -LiteralPath (Join-Path (Split-Path $Commands) 'CMakeFiles/main.dir') -Recurse -File -Filter $adapter)
+        if ($matchesFound.Count -ne 1) { throw "Build exactly one $adapter first." }
+        $replacement = '"' + $matchesFound[0].FullName.Replace('\','/') + '"'
+        $pattern = [regex]::Escape($adapter)
+        $previous = [regex]::Matches($Link, '"[^"\r\n]+[\\/]' + $pattern + '"')
+        if ($previous.Count -ne [int]$Saf.IsPresent -or [regex]::Matches($Link,$pattern).Count -ne $previous.Count) {
+            throw "Unexpected $adapter count: $($previous.Count)"
+        }
+        if ($Saf) { $Link = $Link.Replace($previous[0].Value, $replacement) }
+        else { $Link += [Environment]::NewLine + $replacement }
+    }
     if ($Saf) { return $Link.Replace($prior[0].Value, $object).Replace($old[0].Value, $core) }
     $Link += [Environment]::NewLine + $object
     return $Link + [Environment]::NewLine + $core
@@ -41,7 +62,7 @@ function Use-CurrentPolymer {
     if ($old.Count -ne 1) { throw 'Expected a single Polymer object in the game link response.' }
     $Link = $Link.Replace($old[0].Value, $current)
     # Prelinked adapters must use the same surface handling and cache reader.
-    foreach ($unit in 'engine', 'sdlayer', 'texcache', 'baselayer', 'glbuild', 'polymost', 'mdsprite', 'driver_sf2', 'midi', 'vorbis') {
+    foreach ($unit in 'engine', 'sdlayer', 'texcache', 'kplib', 'baselayer', 'glbuild', 'polymost', 'mdsprite', 'driver_sf2', 'midi', 'vorbis') {
         $object = @(Get-ChildItem -LiteralPath $objectRoot -Recurse -File -Filter "$unit.cpp.o")
         $match = [regex]::Matches($Link, '"[^"]+/' + $unit + '\.cpp\.o"')
         if ($match.Count -ne 1 -or $object.Count -ne 1) { throw "Missing or ambiguous $unit object" }

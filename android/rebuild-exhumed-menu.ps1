@@ -11,6 +11,9 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/tile-inspector-legacy.ps1"
 $migration = (Resolve-Path -LiteralPath $MigrationDirectory).Path.Replace('\', '/')
 $commands = (Resolve-Path -LiteralPath $CompileCommands).Path
+if ((Get-Content -LiteralPath (Join-Path (Split-Path $commands) 'CMakeCache.txt') -Raw) -match '(?m)^EDUKE_SHARED_GL4ES:BOOL=ON\r?$') {
+    throw 'Use a regular full-access configuration for the ordinary legacy adapter, not shared SAF GL4ES.'
+}
 $exhumedSource = "$migration/Rednukem-reference/source/exhumed/src"
 $stageRelative = 'android/app/build/exhumed-menu'
 

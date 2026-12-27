@@ -304,7 +304,32 @@ static int getter_scissor4(GLfloat *params) {
     return 1;
 }
 
+/* The public API returns logical texture names and unit, not deferred GLES state.
+ * Keep integer object names out of the floating-point conversion path. */
+static int gl4es_logicalTextureQuery(GLenum pname, GLuint *value) {
+    unsigned target;
+    switch (pname) {
+        case GL_ACTIVE_TEXTURE:
+            *value = GL_TEXTURE0 + glstate->texture.active;
+            return 1;
+        case GL_TEXTURE_BINDING_1D: target = ENABLED_TEX1D; break;
+        case GL_TEXTURE_BINDING_2D: target = ENABLED_TEX2D; break;
+        case GL_TEXTURE_BINDING_3D: target = ENABLED_TEX3D; break;
+        case GL_TEXTURE_BINDING_RECTANGLE_ARB: target = ENABLED_TEXTURE_RECTANGLE; break;
+        case GL_TEXTURE_BINDING_CUBE_MAP: target = ENABLED_CUBE_MAP; break;
+        default: return 0;
+    }
+    gltexture_t *tex = glstate->texture.bound[glstate->texture.active][target];
+    *value = tex ? tex->texture : 0;
+    return 1;
+}
+
 int gl4es_commonGet(GLenum pname, GLfloat *params) {
+    GLuint texture;
+    if (gl4es_logicalTextureQuery(pname, &texture)) {
+        *params = (GLfloat)texture;
+        return 1;
+    }
     switch (pname) {
         case GL_MAJOR_VERSION:
             *params = globals4es.gl/10;
@@ -480,21 +505,6 @@ int gl4es_commonGet(GLenum pname, GLfloat *params) {
             break;
         case GL_MAX_LIST_NESTING:
             *params=64;	// fake, no limit in fact
-            break;
-        case GL_TEXTURE_BINDING_1D:
-            *params=glstate->texture.bound[glstate->texture.active][ENABLED_TEX1D]?glstate->texture.bound[glstate->texture.active][ENABLED_TEX1D]->glname:0;
-            break;
-        case GL_TEXTURE_BINDING_2D:
-            *params=glstate->texture.bound[glstate->texture.active][ENABLED_TEX2D]?glstate->texture.bound[glstate->texture.active][ENABLED_TEX2D]->glname:0;
-            break;
-        case GL_TEXTURE_BINDING_3D:
-            *params=glstate->texture.bound[glstate->texture.active][ENABLED_TEX3D]?glstate->texture.bound[glstate->texture.active][ENABLED_TEX3D]->glname:0;
-            break;
-        case GL_TEXTURE_BINDING_RECTANGLE_ARB:
-            *params=glstate->texture.bound[glstate->texture.active][ENABLED_TEXTURE_RECTANGLE]?glstate->texture.bound[glstate->texture.active][ENABLED_TEXTURE_RECTANGLE]->glname:0;
-            break;
-        case GL_TEXTURE_BINDING_CUBE_MAP:
-            *params=glstate->texture.bound[glstate->texture.active][ENABLED_CUBE_MAP]?glstate->texture.bound[glstate->texture.active][ENABLED_CUBE_MAP]->glname:0;
             break;
         case  GL_ARRAY_BUFFER_BINDING:
             *params=(glstate->vao->vertex)?glstate->vao->vertex->buffer:0;
@@ -853,34 +863,17 @@ void APIENTRY_GL4ES gl4es_glGetIntegerv(GLenum pname, GLint *params) {
     GLint dummy;
     LOAD_GLES(glGetIntegerv);
     noerrorShim();
+    GLuint texture;
+    if (gl4es_logicalTextureQuery(pname, &texture)) {
+        *params = (GLint)texture;
+        return;
+    }
     GLfloat fparam;
     if (gl4es_commonGet(pname, &fparam)) {
         params[0] = fparam;
         return;
     }
-    gltexture_t* tex;
     switch (pname) {
-        // texture binding only make sense with int
-        case GL_TEXTURE_BINDING_1D:
-            tex=glstate->texture.bound[glstate->texture.active][ENABLED_TEX1D];
-            *params=tex->texture;
-            break;
-        case GL_TEXTURE_BINDING_2D:
-            tex=glstate->texture.bound[glstate->texture.active][ENABLED_TEX2D];
-            *params=tex->texture;
-            break;
-        case GL_TEXTURE_BINDING_3D:
-            tex=glstate->texture.bound[glstate->texture.active][ENABLED_TEX3D];
-            *params=tex->texture;
-            break;
-        case GL_TEXTURE_BINDING_CUBE_MAP:
-            tex=glstate->texture.bound[glstate->texture.active][ENABLED_CUBE_MAP];
-            *params=tex->texture;
-            break;
-        case GL_TEXTURE_BINDING_RECTANGLE_ARB:
-            tex=glstate->texture.bound[glstate->texture.active][ENABLED_TEXTURE_RECTANGLE];
-            *params=tex->texture;
-            break;
         // arrays...
         case GL_POINT_SIZE_RANGE:
         case GL_ALIASED_POINT_SIZE_RANGE:

@@ -1,0 +1,57 @@
+/* Compile the unchanged codec sources with private prefixed C ABI names. */
+#pragma once
+#define mz_free eduke_core_mz_free
+#define mz_adler32 eduke_core_mz_adler32
+#define mz_crc32 eduke_core_mz_crc32
+#define mz_version eduke_core_mz_version
+#define mz_deflateInit eduke_core_mz_deflateInit
+#define mz_deflateInit2 eduke_core_mz_deflateInit2
+#define mz_deflateReset eduke_core_mz_deflateReset
+#define mz_deflate eduke_core_mz_deflate
+#define mz_deflateEnd eduke_core_mz_deflateEnd
+#define mz_deflateBound eduke_core_mz_deflateBound
+#define mz_compress eduke_core_mz_compress
+#define mz_compress2 eduke_core_mz_compress2
+#define mz_compressBound eduke_core_mz_compressBound
+#define mz_inflateInit eduke_core_mz_inflateInit
+#define mz_inflateInit2 eduke_core_mz_inflateInit2
+#define mz_inflateReset eduke_core_mz_inflateReset
+#define mz_inflate eduke_core_mz_inflate
+#define mz_inflateEnd eduke_core_mz_inflateEnd
+#define mz_uncompress eduke_core_mz_uncompress
+#define mz_uncompress2 eduke_core_mz_uncompress2
+#define mz_error eduke_core_mz_error
+#define miniz_def_alloc_func eduke_core_miniz_def_alloc_func
+#define miniz_def_free_func eduke_core_miniz_def_free_func
+#define miniz_def_realloc_func eduke_core_miniz_def_realloc_func
+#define tdefl_compress_mem_to_heap eduke_core_tdefl_compress_mem_to_heap
+#define tdefl_compress_mem_to_mem eduke_core_tdefl_compress_mem_to_mem
+#define tdefl_write_image_to_png_file_in_memory_ex eduke_core_tdefl_write_image_to_png_file_in_memory_ex
+#define tdefl_write_image_to_png_file_in_memory eduke_core_tdefl_write_image_to_png_file_in_memory
+#define tdefl_compress_mem_to_output eduke_core_tdefl_compress_mem_to_output
+#define tdefl_init eduke_core_tdefl_init
+#define tdefl_compress eduke_core_tdefl_compress
+#define tdefl_compress_buffer eduke_core_tdefl_compress_buffer
+#define tdefl_get_prev_return_status eduke_core_tdefl_get_prev_return_status
+#define tdefl_get_adler32 eduke_core_tdefl_get_adler32
+#define tdefl_create_comp_flags_from_zip_params eduke_core_tdefl_create_comp_flags_from_zip_params
+#define tdefl_compressor_alloc eduke_core_tdefl_compressor_alloc
+#define tdefl_compressor_free eduke_core_tdefl_compressor_free
+#define tinfl_decompress_mem_to_heap eduke_core_tinfl_decompress_mem_to_heap
+#define tinfl_decompress_mem_to_mem eduke_core_tinfl_decompress_mem_to_mem
+#define tinfl_decompress_mem_to_callback eduke_core_tinfl_decompress_mem_to_callback
+#define tinfl_decompressor_alloc eduke_core_tinfl_decompressor_alloc
+#define tinfl_decompressor_free eduke_core_tinfl_decompressor_free
+#define tinfl_decompress eduke_core_tinfl_decompress
+
+/* Include the original configuration and declarations first; then change
+ * only the internal allocator macros for the shared implementation.
+ * The engine-local adapter supplies its exact owning heap for each call. */
+#include "miniz.h"
+#include "core_miniz_allocator.h"
+#undef MZ_MALLOC
+#undef MZ_REALLOC
+#undef MZ_FREE
+#define MZ_MALLOC(n) eduke_core_miniz_alloc((n), __LINE__, __FILE__, __func__)
+#define MZ_REALLOC(p,n) eduke_core_miniz_realloc((p), (n), __LINE__, __FILE__, __func__)
+#define MZ_FREE(p) eduke_core_miniz_free(p)

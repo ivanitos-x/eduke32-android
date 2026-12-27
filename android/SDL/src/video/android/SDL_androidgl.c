@@ -36,8 +36,13 @@
 
 #include <dlfcn.h>
 
+#include "SDL_android_private_gl4es.inc"
+
 int Android_GLES_MakeCurrent(_THIS, SDL_Window *window, SDL_GLContext context)
 {
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+    private_before_bind(context);
+#endif
     if (window && context) {
         return SDL_EGL_MakeCurrent(_this, ((SDL_WindowData *)window->driverdata)->egl_surface, context);
     } else {
@@ -50,10 +55,21 @@ SDL_GLContext Android_GLES_CreateContext(_THIS, SDL_Window *window)
     /* EDuke32: surface lifetime belongs to the video thread. Never keep
        the UI input lock across an EGL call, including context recovery. */
     EGLSurface surface;
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+    private_before_create();
+#endif
     Android_ActivityMutex_Lock_Running();
     surface = ((SDL_WindowData *)window->driverdata)->egl_surface;
     SDL_UnlockMutex(Android_ActivityMutex);
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+    {
+        SDL_GLContext created = SDL_EGL_CreateContext(_this, surface);
+        if (created) private_record_created();
+        return created;
+    }
+#else
     return SDL_EGL_CreateContext(_this, surface);
+#endif
 }
 
 int Android_GLES_SwapWindow(_THIS, SDL_Window *window)
@@ -66,6 +82,9 @@ int Android_GLES_SwapWindow(_THIS, SDL_Window *window)
     SDL_UnlockMutex(Android_ActivityMutex);
     /* A compositor fence may wait indefinitely. The UI can still send
        touch, focus, resize and pause while the video thread is here. */
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+    if (surface != EGL_NO_SURFACE) private_before_submit();
+#endif
     return surface == EGL_NO_SURFACE ? 0 : SDL_EGL_SwapBuffers(_this, surface);
 }
 

@@ -55,6 +55,12 @@ static void noerrorShim(void){} static void errorShim(GLenum e){++errors;}
 static GLenum minmag_float(GLenum a){assert(0);return a;} static GLenum minmag_forcenpot(GLenum a){assert(0);return a;}
 static void gles_glActiveTexture(GLenum unit){gpu_unit=(int)(unit-GL_TEXTURE0);assert(gpu_unit>=0&&gpu_unit<MAX_TEX);}
 static void gles_glBindTexture(GLenum target,GLuint id){assert(target==GL_TEXTURE_2D);assert(id==tex[gpu_unit].glname);}
+#if defined(GL_ACTIVE_TEXTURE) && defined(GL_TEXTURE_BINDING_2D)
+static void gles_glGetIntegerv(GLenum pname,GLint *value){
+    assert(pname==GL_ACTIVE_TEXTURE||pname==GL_TEXTURE_BINDING_2D);
+    *value=(pname==GL_ACTIVE_TEXTURE)?GL_TEXTURE0+gpu_unit:tex[gpu_unit].glname;
+}
+#endif
 static void gles_glGenerateMipmap(GLenum target){assert(0);}
 void gles_glTexParameteri(GLenum target,GLenum pname,GLint value){assert(target==GL_TEXTURE_2D);if(pname==GL_TEXTURE_MIN_FILTER){gpu_min[gpu_unit]=value;visits[gpu_unit]++;}if(pname==GL_TEXTURE_MAG_FILTER)gpu_mag[gpu_unit]=value;}
 void realize_textures(int drawing);

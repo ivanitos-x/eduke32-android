@@ -27,6 +27,10 @@
 #include "SDL_hints.h"
 #include "SDL_androidkeyboard.h"
 #include "SDL_androidwindow.h"
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+#include "SDL_androidgl.h"
+#include "SDL_timer.h"
+#endif
 #include "../SDL_sysvideo.h"
 #include "../../events/SDL_events_c.h"
 
@@ -143,6 +147,9 @@ static void android_egl_context_restore(SDL_Window *window)
                 }
                 return;
             }
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+            Android_PrivateGL4ESContextLoss("EGL context lost on restore");
+#endif
             replacement = (EGLContext)SDL_GL_CreateContext(window);
             if (!replacement) return;
             data->egl_context = replacement;
@@ -190,7 +197,11 @@ static void android_egl_context_backup(SDL_Window *window)
  * No polling necessary
  */
 
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+static void Android_PumpEvents_BlockingOnce(_THIS)
+#else
 void Android_PumpEvents_Blocking(_THIS)
+#endif
 {
     SDL_VideoData *videodata = (SDL_VideoData *)_this->driverdata;
 #ifdef SDL_VIDEO_OPENGL_EGL
@@ -262,7 +273,11 @@ void Android_PumpEvents_Blocking(_THIS)
     }
 }
 
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+static void Android_PumpEvents_NonBlockingOnce(_THIS)
+#else
 void Android_PumpEvents_NonBlocking(_THIS)
+#endif
 {
     SDL_VideoData *videodata = (SDL_VideoData *)_this->driverdata;
     static int backup_context = 0;
@@ -343,6 +358,62 @@ void Android_PumpEvents_NonBlocking(_THIS)
         aaudio_ResumeDevices();
     }
 }
+
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+/* This is a private diagnostic game-process barrier, not a production EGL
+   recovery policy. Run only on the SDL video thread, outside ActivityMutex.
+   A detached context must never return to any engine GL caller. Reuse the
+   existing pump/restore path instead of creating a new context. While paused
+   preserve the selected SDL pump's ordinary pause/resume semantics; only
+   resumed time counts toward the one-second drawable retry budget. */
+static void android_private_gl4es_finish_pump(_THIS, void (*pump_once)(_THIS))
+{
+    SDL_VideoData *video = (SDL_VideoData *)_this->driverdata;
+    Uint64 start = 0;
+    SDL_bool tracking = SDL_FALSE;
+    while (!Android_PrivateGL4ESContextReady()) {
+        if (SDL_HasEvent(SDL_QUIT))
+            Android_PrivateGL4ESContextLoss("quit while original EGL context detached");
+
+        /* SDL normally waits for the app to dequeue the background event
+           before acknowledging pause. In this particular unbound private
+           path, returning to the app to dequeue is unsafe. If resume is
+           already signaled, acknowledge the pending pause so the ordinary
+           resume branch can append foreground events after the queued
+           background events, without consuming either in the barrier. */
+        if (video->isPausing && SDL_SemValue(Android_ResumeSem)) {
+            video->isPausing = 0;
+            video->isPaused = 1;
+        }
+
+        if (video->isPaused || video->isPausing || SDL_SemValue(Android_PauseSem)) {
+            tracking = SDL_FALSE;
+        } else {
+            Uint64 now = SDL_GetTicks64();
+            if (!tracking) {
+                start = now;
+                tracking = SDL_TRUE;
+            } else if (now - start >= 1000) {
+                Android_PrivateGL4ESContextLoss("original EGL drawable did not rebind within 1000ms");
+            }
+        }
+        SDL_Delay(12);
+        pump_once(_this);
+    }
+}
+
+void Android_PumpEvents_Blocking(_THIS)
+{
+    Android_PumpEvents_BlockingOnce(_this);
+    android_private_gl4es_finish_pump(_this, Android_PumpEvents_BlockingOnce);
+}
+
+void Android_PumpEvents_NonBlocking(_THIS)
+{
+    Android_PumpEvents_NonBlockingOnce(_this);
+    android_private_gl4es_finish_pump(_this, Android_PumpEvents_NonBlockingOnce);
+}
+#endif
 
 #endif /* SDL_VIDEO_DRIVER_ANDROID */
 

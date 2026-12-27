@@ -1099,6 +1099,9 @@ static void huffgetval(int32_t index, int32_t curbits, int32_t num, int32_t *dav
     *dabits = 16; *daval = 0;
 }
 
+#if defined(__ANDROID__)
+#include "android_kplib_jpeg_client.inc"
+#else
 static void invdct8x8(int32_t *dc, uint8_t dcflag)
 {
 #define SQRT2 23726566   //(sqrt(2))<<24
@@ -1145,6 +1148,8 @@ static void invdct8x8(int32_t *dc, uint8_t dcflag)
     }
     while (dc < edc);
 }
+
+#endif
 
 static void yrbrend(int32_t x, int32_t y, int32_t *ldct)
 {
@@ -1616,6 +1621,9 @@ static int32_t kpegrend(const char *kfilebuf, int32_t kfilength,
 static uint8_t suffix[4100], filbuffer[768], tempstack[4096];
 static int32_t prefix[4100];
 
+#if defined(__ANDROID__)
+#include "android_kplib_gif_client.inc"
+#else
 static int32_t kgifrend(const char *kfilebuf, int32_t kfilelength,
                         intptr_t dakpframeplace, int32_t dakpbytesperline, int32_t daxres, int32_t dayres)
 {
@@ -1736,6 +1744,8 @@ static int32_t kgifrend(const char *kfilebuf, int32_t kfilelength,
     }
 }
 
+#endif
+
 //===============================  GIF ends ==================================
 //==============================  CEL begins =================================
 
@@ -1782,6 +1792,9 @@ static int32_t kcelrend(const char *buf, int32_t fleng,
 //===============================  CEL ends ==================================
 //=============================  TARGA begins ================================
 
+#if defined(__ANDROID__)
+#include "android_kplib_simple_client.inc"
+#else
 static int32_t ktgarend(const char *header, int32_t fleng,
                         intptr_t dakpframeplace, int32_t dakpbytesperline, int32_t daxres, int32_t dayres)
 {
@@ -2075,6 +2088,8 @@ static int32_t kpcxrend(const char *buf, int32_t fleng,
 }
 
 //===============================  PCX ends ==================================
+#endif
+
 //==============================  DDS begins =================================
 
 //Note:currently supports: DXT1,DXT2,DXT3,DXT4,DXT5,A8R8G8B8

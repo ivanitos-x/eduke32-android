@@ -773,6 +773,57 @@ void realize_1texture(GLenum target, int wantedTMU, gltexture_t* tex, glsampler_
     LOAD_GLES(glBindTexture);
     // check sampler stuff
     if(!sampler) sampler = &tex->sampler;
+    // FBO attachment applies the texture's own parameters, not the active
+    // drawing sampler. Flushing deferred texture binds can move the GLES
+    // active unit; capture its *actual* state only after that flush. The
+    // temporary bind must never change another unit or leave a false
+    // hardware-name / filter entry in the translator's cache.
+    if (wantedTMU == -1 && target == GL_TEXTURE_2D) {
+        LOAD_GLES(glGetIntegerv);
+        realize_textures(0);
+        GLint physicalActive = GL_TEXTURE0 + glstate->gleshard->active;
+        GLint previousBinding = 0;
+        gles_glGetIntegerv(GL_ACTIVE_TEXTURE, &physicalActive);
+        int const unit = physicalActive - GL_TEXTURE0;
+        if (unit < 0 || unit >= MAX_TEX) {
+            errorShim(GL_INVALID_OPERATION);
+            return;
+        }
+        gles_glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousBinding);
+        GLuint const previous = (GLuint)previousBinding;
+        glstate->gleshard->active = unit;
+        // Repair only the observed physical cache slot, leaving the logical
+        // binding alone. A subsequent draw will realize any mismatch.
+        if (glstate->actual_tex2d[unit] != previous) {
+            glstate->actual_tex2d[unit] = previous;
+            if (glstate->bound_changed < unit+1) glstate->bound_changed = unit+1;
+        }
+        if (previous != tex->glname) gles_glBindTexture(GL_TEXTURE_2D, tex->glname);
+        // A complete FBO says nothing about texture sampling completeness.
+        // Force all four parameters at this rare allocation/attach boundary.
+        GLenum const minFilter = get_texture_min_filter(tex, sampler);
+        GLenum const magFilter = sampler->mag_filter;
+        GLenum const wrapS = get_texture_wrap_s(tex, sampler);
+        GLenum const wrapT = get_texture_wrap_t(tex, sampler);
+        gles_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
+        gles_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
+        gles_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapS);
+        gles_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrapT);
+        tex->actual.min_filter = minFilter;
+        tex->actual.mag_filter = magFilter;
+        tex->actual.wrap_s = wrapS;
+        tex->actual.wrap_t = wrapT;
+        if (previous != tex->glname) gles_glBindTexture(GL_TEXTURE_2D, previous);
+        // Its own parameters may differ from an explicitly bound sampler.
+        // Mark any affected drawing units dirty for the regular realization.
+        for (int i=0; i<MAX_TEX; ++i) {
+            if ((glstate->actual_tex2d[i] == tex->glname ||
+                 glstate->texture.bound[i][ENABLED_TEX2D] == tex) &&
+                glstate->bound_changed < i+1)
+                glstate->bound_changed = i+1;
+        }
+        return;
+    }
     GLuint oldtex = 0;
     int TMU = (wantedTMU==-1)?glstate->gleshard->active:wantedTMU;
     GLenum param;

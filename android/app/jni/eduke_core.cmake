@@ -8,15 +8,25 @@ foreach(unit IN ITEMS gmtimbre opl3 pitch)
     list(APPEND core_units "${EDUKE_ROOT}/source/audiolib/src/${unit}.cpp")
 endforeach()
 
+set(miniz_units
+    "${EDUKE_ROOT}/source/build/src/miniz.c"
+    "${EDUKE_ROOT}/source/build/src/miniz_tdef.c"
+    "${EDUKE_ROOT}/source/build/src/miniz_tinfl.c")
 set(codec_units
     "${EDUKE_ROOT}/source/build/src/lz4.c"
-    "${EDUKE_ROOT}/source/build/src/xxhash.c")
+    "${EDUKE_ROOT}/source/build/src/xxhash.c"
+    ${miniz_units})
+# Prefix only the shared miniz implementation; original client C ABI is
+# preserved by thin forwarding adapters. Keep upstream codec sources intact.
+set_property(SOURCE ${miniz_units} APPEND PROPERTY COMPILE_OPTIONS
+    "-include${CMAKE_CURRENT_LIST_DIR}/core_miniz_prefix.h")
 add_library(eduke_core SHARED ${core_units} ${codec_units} core_music.cpp core_mp3.cpp core_input.cpp
-    core_tess.cpp core_unproject.cpp core_art_expand.cpp core_texture_mip.cpp core_ogg_crc.cpp core_tsf.cpp core_voxel_cache.cpp core_pcm.cpp core_pcm_ring.cpp core_midi.cpp pcm_adapter.cpp)
+    core_stbtt.cpp core_miniz_allocator.c core_sjson.cpp core_kplib_simple.cpp core_kplib_jpeg.cpp
+    core_sprite_layout.cpp core_map_clip.cpp core_tess.cpp core_unproject.cpp core_art_expand.cpp core_texture_mip.cpp core_ogg_crc.cpp core_tsf.cpp core_voxel_cache.cpp core_pcm.cpp core_pcm_ring.cpp core_midi.cpp pcm_adapter.cpp)
 target_include_directories(eduke_core PRIVATE
     "${EDUKE_ROOT}/source/build/include" "${EDUKE_ROOT}/source/audiolib/include"
     "${EDUKE_ROOT}/source/audiolib/src" "${EDUKE_ROOT}/source/glad/include"
-    "${EDUKE_ROOT}/source/voidwrap/include")
+    "${EDUKE_ROOT}/source/voidwrap/include" "${EDUKE_ROOT}/source/imgui/include")
 target_compile_definitions(eduke_core PRIVATE RENDERTYPESDL=1 SDL_TARGET=2 USE_OPENGL=1
     POLYMER=1 HAVE_VORBIS=1 NOASM=1 NETCODE_DISABLE)
 target_compile_options(eduke_core PRIVATE -funsigned-char -fno-strict-aliasing -fexceptions)
@@ -39,6 +49,12 @@ if(TARGET nblood)
     # NBlood keeps its own headers. A revision change must not silently change its ABI.
     foreach(file IN ITEMS
             build/src/lz4.c build/src/xxhash.c build/include/lz4.h build/include/xxhash.h build/include/xxhash_config.h
+            build/src/sjson.cpp build/include/sjson.h
+            build/src/miniz.c build/src/miniz_tdef.c build/src/miniz_tinfl.c
+            build/include/miniz.h build/include/miniz_common.h build/include/miniz_export.h
+            build/include/miniz_tdef.h build/include/miniz_tinfl.h
+            imgui/src/imgui_draw.cpp imgui/include/imstb_truetype.h imgui/include/imstb_rectpack.h
+            imgui/include/imgui.h imgui/include/imgui_internal.h imgui/include/imconfig.h
             audiolib/src/opl3.cpp audiolib/include/opl3.h audiolib/src/pitch.cpp audiolib/src/pitch.h
             audiolib/src/midi.h audiolib/src/_midi.h)
         set(local "${EDUKE_ROOT}/source/${file}")
@@ -58,11 +74,13 @@ foreach(client IN ITEMS main voidsw nblood)
         if(client STREQUAL "nblood")
             set(audio_dir "${blood_root}/audiolib/src")
             set(shared_units
+                "${blood_root}/build/src/sjson.cpp"
                 "${blood_root}/build/src/lz4.c" "${blood_root}/build/src/xxhash.c"
+                "${blood_root}/build/src/miniz.c" "${blood_root}/build/src/miniz_tdef.c" "${blood_root}/build/src/miniz_tinfl.c"
                 "${blood_root}/audiolib/src/opl3.cpp" "${blood_root}/audiolib/src/pitch.cpp")
         else()
             set(audio_dir "${EDUKE_ROOT}/source/audiolib/src")
-            set(shared_units ${core_units} ${codec_units})
+            set(shared_units ${core_units} ${codec_units} "${EDUKE_ROOT}/source/build/src/sjson.cpp")
             set_property(TARGET ${client} PROPERTY EDUKE_CORE_CLIENT ON)
         endif()
         list(APPEND shared_units "${audio_dir}/mix.cpp" "${audio_dir}/mixst.cpp")
@@ -76,6 +94,7 @@ foreach(client IN ITEMS main voidsw nblood)
             endif()
         endforeach()
         set_property(TARGET ${client} PROPERTY SOURCES "${client_units}")
+        target_sources(${client} PRIVATE core_miniz_adapter.c core_sjson_adapter.cpp core_stbtt_adapter.cpp)
         target_link_libraries(${client} PRIVATE eduke_core)
     endif()
 endforeach()
@@ -85,3 +104,9 @@ foreach(unit IN ITEMS multivoc mp3)
     set_property(SOURCE "${EDUKE_ROOT}/source/audiolib/src/${unit}.cpp" APPEND PROPERTY
         COMPILE_DEFINITIONS "$<$<BOOL:$<TARGET_PROPERTY:EDUKE_CORE_CLIENT>>:EDUKE_CORE_CLIENT=1>")
 endforeach()
+
+# Only the targeted ImGui draw TU drops its embedded font implementation.
+set_property(SOURCE "${EDUKE_ROOT}/source/imgui/src/imgui_draw.cpp" APPEND PROPERTY COMPILE_DEFINITIONS IMGUI_DISABLE_STB_TRUETYPE_IMPLEMENTATION)
+if(TARGET nblood)
+    set_property(SOURCE "${blood_root}/imgui/src/imgui_draw.cpp" APPEND PROPERTY COMPILE_DEFINITIONS IMGUI_DISABLE_STB_TRUETYPE_IMPLEMENTATION)
+endif()

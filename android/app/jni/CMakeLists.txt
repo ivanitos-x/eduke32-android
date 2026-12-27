@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(eduke32_android LANGUAGES C CXX)
 option(DIAGNOSTICS "Enable optional Android tracing and profiling" ON)
+option(EDUKE_SHARED_GL4ES "Use one shared GL4ES translator for scoped SAF Debug" OFF)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,6 +22,48 @@ set(NO_INIT_CONSTRUCTOR ON CACHE BOOL "" FORCE)
 set(DEFAULT_ES 2 CACHE STRING "" FORCE)
 set(USE_ANDROID_LOG ON CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../third_party/gl4es" gl4es)
+# Leave the historical tracked legacy archive unmodified; source builds
+# use their own CMake output in both modes.
+set_target_properties(GL PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shared-gl4es-archive")
+# Shared translator is deliberately opt-in at CMake level; Gradle enables it
+# for the standard SAF Debug variant. Full-access still links GL.
+if(EDUKE_SHARED_GL4ES)
+    if(NOT ANDROID OR ANDROID_USE_DEBUG_DUKE_BASELINE)
+        message(FATAL_ERROR "Shared GL4ES requires source-built Android engines")
+    endif()
+    set(shared_gl4es_dir "${CMAKE_CURRENT_LIST_DIR}/shared_gl4es")
+    target_compile_definitions(SDL2 PRIVATE EDUKE_PRIVATE_GL4ES_EXPERIMENT=1)
+    add_library(eduke_gl4es SHARED "${shared_gl4es_dir}/bridge.cpp")
+    target_include_directories(eduke_gl4es PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/../../SDL/include"
+        "${CMAKE_CURRENT_LIST_DIR}/../../third_party/gl4es/include")
+    target_compile_options(eduke_gl4es PRIVATE -O2 -fvisibility=hidden -fno-exceptions -fno-rtti)
+    target_link_options(eduke_gl4es PRIVATE -nostdlib++
+        "-Wl,--version-script=${shared_gl4es_dir}/exports.map"
+        -Wl,-Bsymbolic -Wl,--no-undefined -Wl,--build-id=sha1)
+    set_property(TARGET eduke_gl4es APPEND PROPERTY LINK_DEPENDS "${shared_gl4es_dir}/exports.map")
+    target_link_libraries(eduke_gl4es PRIVATE GL SDL2 log m EGL)
+    set(eduke_gl4es_target eduke_gl4es)
+else()
+    set(eduke_gl4es_target GL)
+endif()
+
+# GLAD belongs to each engine; ImGui directly-linked GLES functions must use
+# the same translator's 48-entry dispatch.
+function(eduke_configure_gl4es_client target imgui_source)
+    if(EDUKE_SHARED_GL4ES)
+        target_compile_definitions(${target} PRIVATE EDUKE_PRIVATE_GL4ES_EXPERIMENT=1)
+        target_include_directories(${target} PRIVATE "${shared_gl4es_dir}")
+        get_property(configured SOURCE "${imgui_source}" PROPERTY EDUKE_GL4ES_DISPATCH_CONFIGURED)
+        if(NOT configured)
+            set_property(SOURCE "${imgui_source}" PROPERTY EDUKE_GL4ES_DISPATCH_CONFIGURED TRUE)
+            set_property(SOURCE "${imgui_source}" APPEND PROPERTY COMPILE_DEFINITIONS ENGINE_IMGUI)
+            set_property(SOURCE "${imgui_source}" APPEND PROPERTY COMPILE_OPTIONS
+                -include "${shared_gl4es_dir}/dispatch.h")
+        endif()
+    endif()
+endfunction()
+
 get_filename_component(EDUKE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 add_library(eduke_menu SHARED menu_runtime.cpp menu_android.cpp android_host.cpp)
 target_include_directories(eduke_menu PRIVATE "${EDUKE_ROOT}/source/build/include")
@@ -49,10 +92,14 @@ function(eduke_configure_build_client target)
     target_compile_definitions(${target} PRIVATE RENDERTYPESDL=1 SDL_TARGET=2 USE_OPENGL=1 POLYMER=1
         HAVE_VORBIS=1 IMGUI_IMPL_OPENGL_ES2=1 NOASM=1 NETCODE_DISABLE EDUKE32_TOUCH_DEVICES=1 ${ARGN})
     target_compile_options(${target} PRIVATE -funsigned-char -fno-strict-aliasing -fexceptions)
-    target_link_libraries(${target} PRIVATE eduke_menu SDL2 GL log android dl EGL GLESv2 m)
+    target_link_libraries(${target} PRIVATE eduke_menu SDL2 ${eduke_gl4es_target} log android dl EGL GLESv2 m)
+    eduke_configure_gl4es_client(${target} "${EDUKE_ROOT}/source/imgui/src/imgui_impl_opengl3.cpp")
 endfunction()
 
 option(ANDROID_USE_DEBUG_DUKE_BASELINE "Package a separately supplied verified Duke Debug library" OFF)
+if(EDUKE_SHARED_GL4ES AND ANDROID_USE_DEBUG_DUKE_BASELINE)
+    message(FATAL_ERROR "Shared GL4ES cannot use a prebuilt Duke baseline")
+endif()
 if(NOT ANDROID_USE_DEBUG_DUKE_BASELINE)
 add_library(main SHARED ${BUILD_CPP} ${BUILD_C} ${DUKE_CPP} ${MACT_CPP} ${AUDIOLIB_CPP} ${IMGUI_CPP} ${POLYMOST_SHADER_SOURCES} "${EDUKE_ROOT}/source/glad/src/glad.c" main.cpp)
 target_include_directories(main PRIVATE

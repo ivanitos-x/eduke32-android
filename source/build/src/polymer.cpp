@@ -51,6 +51,19 @@
 #include "libtess2.h"
 #endif
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerWallMirror(int wallnum);
+#endif
+
+static inline bool polymer_isordinarymirror(int wallnum)
+{
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+    return SW_PolymerWallMirror(wallnum);
+#else
+    return wall[wallnum].overpicnum == 560 && (wall[wallnum].cstat & 32);
+#endif
+}
+
 // CVARS
 #ifdef __APPLE__
 int32_t pr_ati_textureformat_one = 0;
@@ -958,6 +971,7 @@ int32_t         rotatespritematerialbits;
 _prrt           *prrts;
 #ifdef __ANDROID__
 static GLenum androidMirrorTargetStatus;
+static uint32_t androidMirrorLastAllocation;
 static bool polymer_prepareMirrorTarget();
 static bool polymer_prepareViewTarget(_prrt &target,GLenum &status,const char *label);
 struct LinkedRoomTarget
@@ -2947,7 +2961,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
             if (!depth && !mirrorProbe.pass && AndroidProbeEnabled())
             {
                 int const w = sec->wallptr + i;
-                if (wall[w].overpicnum == 560 && (wall[w].cstat & 32))
+                if (polymer_isordinarymirror(w))
                 {
                     bool const facing = wallFacesView(w);
                     bool const inFrustum = wall[w].nextsector >= 0 &&
@@ -2993,8 +3007,8 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
                 }
 
                 if (!depth && (overridematerial & (1 << PR_BIT_MIRROR_MAP)) &&
-                     wall[sec->wallptr + i].overpicnum == 560 &&
-                     wall[sec->wallptr + i].cstat & 32)
+                     mirrorcount < ARRAY_SIZE(mirrorlist) &&
+                     polymer_isordinarymirror(sec->wallptr + i))
                 {
                     mirrorlist[mirrorcount].plane = &prwalls[sec->wallptr + i]->mask;
                     mirrorlist[mirrorcount].sectnum = sectorqueue[front];
@@ -3420,7 +3434,18 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         if (sampleMirror && probeX >= 0)
             mirrorBaseProbe = { mirrorlist[i].plane, probeX, probeY };
 #endif
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+        // The scene is already lit inside the reflection target.
+        // Do not add or overwrite it with the placeholder wall's light passes.
+        auto *const reflectedPlane = mirrorlist[i].plane;
+        auto const savedLightCount = reflectedPlane->lightcount;
+        if (mirrorlist[i].wallnum >= 0 && SW_PolymerWallMirror(mirrorlist[i].wallnum))
+            reflectedPlane->lightcount = 0;
+#endif
         polymer_drawplane(mirrorlist[i].plane);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+        reflectedPlane->lightcount = savedLightCount;
+#endif
         mirrorlist[i].plane->material.mirrormap = 0;
 #if defined(__ANDROID__) && DIAGNOSTICS
         mirrorBaseProbe = {};
@@ -4935,6 +4960,19 @@ static void         polymer_updatewall(int16_t wallnum)
             if (wal->cstat & 48)
             {
                 // mask
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+                if (SW_PolymerWallMirror(wallnum))
+                {
+                    // MIRRORLABEL art is deliberately zero-sized. The screen-coordinate
+                    // reflection needs an opaque plane, not that missing texture.
+                    polymer_getscratchmaterial(&w->mask.material);
+                    w->mask.bucket = nullptr;
+                    w->mask.material.diffusemodulation[0] =
+                        w->mask.material.diffusemodulation[1] =
+                        w->mask.material.diffusemodulation[2] = 0;
+                }
+                else
+#endif
                 w->mask.bucket = polymer_getbuildmaterial(&w->mask.material, walloverpicnum, wal->pal, wal->shade, sec->visibility, DAMETH_WALL | ((wal->cstat & 48) == 48 ? DAMETH_NOMASK : DAMETH_MASK));
 
                 if (wal->cstat & 128)
@@ -5002,6 +5040,11 @@ static void         polymer_updatewall(int16_t wallnum)
 
                 curpicnum = walloverpicnum;
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+                if (SW_PolymerWallMirror(wallnum))
+                    ypancoef = 0;
+                else
+#endif
                 if (wal->ypanning)
                     // mask / 1-way
                     ypancoef = calc_ypancoef(wal->ypanning, curpicnum, 0);
@@ -5016,8 +5059,20 @@ static void         polymer_updatewall(int16_t wallnum)
                     else
                         dist = (float)(xref == 0);
 
-                    w->mask.buffer[i].u = ((dist * 8.0f * wal->xrepeat) + wal->xpanning) / (float)(tilesiz[curpicnum].x);
-                    w->mask.buffer[i].v = (-(float)(yref + (w->mask.buffer[i].y * 16)) / ((tilesiz[curpicnum].y * 2048.0f) / (float)(wal->yrepeat))) + ypancoef;
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+                    if (SW_PolymerWallMirror(wallnum))
+                    {
+                        // Finite nondegenerate UVs keep the tangent frame valid.
+                        // The reflection itself uses gl_FragCoord.
+                        w->mask.buffer[i].u = (i == 0 || i == 3) ? 0.f : 1.f;
+                        w->mask.buffer[i].v = (i < 2) ? 1.f : 0.f;
+                    }
+                    else
+#endif
+                    {
+                        w->mask.buffer[i].u = ((dist * 8.0f * wal->xrepeat) + wal->xpanning) / (float)(tilesiz[curpicnum].x);
+                        w->mask.buffer[i].v = (-(float)(yref + (w->mask.buffer[i].y * 16)) / ((tilesiz[curpicnum].y * 2048.0f) / (float)(wal->yrepeat))) + ypancoef;
+                    }
 
                     if (wal->cstat & 256) w->mask.buffer[i].v = -w->mask.buffer[i].v;
 
@@ -8169,57 +8224,97 @@ static bool polymer_prepareViewTarget(_prrt &target,GLenum &status,const char *l
 {
     if (xdim <= 0 || ydim <= 0)
         return false;
-
-    if (target.xdim == xdim && target.ydim == ydim)
-        return status == GL_FRAMEBUFFER_COMPLETE_EXT;
+    if (target.xdim == xdim && target.ydim == ydim && status == GL_FRAMEBUFFER_COMPLETE_EXT)
+        return true;
 
     target.xdim = xdim;
     target.ydim = ydim;
     status = 0;
-    GLint previousFbo, previousTexture;
+    auto const drainErrors = []()
+    {
+        GLenum first = GL_NO_ERROR;
+        for (int i = 0; i < 16; ++i)
+        {
+            GLenum const error = glGetError();
+            if (error == GL_NO_ERROR) break;
+            if (first == GL_NO_ERROR) first = error;
+        }
+        return first;
+    };
+    GLenum const priorError = drainErrors();
+    GLint previousFbo = 0, previousTexture = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &previousFbo);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
-    // Use and restore the actual binding on the current unit. The BuildGL
-    // cache and the shadow targets remain untouched.
-    auto const resize = [](GLuint &texture, GLenum format, GLenum type)
+    GLenum const queryError = drainErrors();
+    if (queryError != GL_NO_ERROR)
     {
-        if (!texture)
-            glGenTextures(1, &texture);
-        if (!texture)
-            return false;
-
+        LOG_F(WARNING, "Polymer %s target binding query failed: priorGL=0x%x query=0x%x",
+              label, unsigned(priorError), unsigned(queryError));
+        return false;
+    }
+    // Restore the actual logical binding on the current texture unit.
+    // BuildGL's texture accounting and shadow targets remain untouched.
+    auto const resize = [&](GLuint &texture, GLenum format, GLenum type)
+    {
+        if (!texture) glGenTextures(1, &texture);
+        GLenum const generateError = drainErrors();
+        if (!texture || generateError != GL_NO_ERROR) return false;
         glBindTexture(GL_TEXTURE_2D, texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, format, xdim, ydim, 0, format, type, nullptr);
-        // A failed reallocation can leave the old image attached and complete.
-        bool const allocated = glGetError() == GL_NO_ERROR;
+        if (drainErrors() != GL_NO_ERROR) return false;
+        // Limited NPOT GL4ES implementations choose backing storage using
+        // sampler state at TexImage time; avoid repeat/mipmap defaults.
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        return allocated;
+        if (drainErrors() != GL_NO_ERROR) return false;
+        glTexImage2D(GL_TEXTURE_2D, 0, format, xdim, ydim, 0, format, type, nullptr);
+        // Failed reallocation can leave the old image attached and complete.
+        return drainErrors() == GL_NO_ERROR;
     };
     bool const colorReady = resize(target.color, GL_RGB, GL_UNSIGNED_BYTE);
     bool const depthReady = resize(target.z, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT);
     glBindTexture(GL_TEXTURE_2D, previousTexture);
-    if (colorReady && depthReady)
+    GLenum const textureRestore = drainErrors();
+    if (colorReady && depthReady && textureRestore == GL_NO_ERROR)
     {
-        if (!target.fbo)
-            glGenFramebuffersEXT(1, &target.fbo);
-        if (target.fbo)
+        if (!target.fbo) glGenFramebuffersEXT(1, &target.fbo);
+        GLenum const generateError = drainErrors();
+        if (target.fbo && generateError == GL_NO_ERROR)
         {
             glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, target.fbo);
-            glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, target.color, 0);
-            glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_TEXTURE_2D, target.z, 0);
-            status = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
+            if (drainErrors() == GL_NO_ERROR)
+            {
+                glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, target.color, 0);
+                GLenum const colorAttachError = drainErrors();
+                glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_TEXTURE_2D, target.z, 0);
+                GLenum const depthAttachError = drainErrors();
+                if (colorAttachError == GL_NO_ERROR && depthAttachError == GL_NO_ERROR)
+                {
+                    status = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
+                    if (drainErrors() != GL_NO_ERROR) status = 0;
+                }
+            }
             glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, previousFbo);
+            if (drainErrors() != GL_NO_ERROR) status = 0;
         }
     }
     if (status != GL_FRAMEBUFFER_COMPLETE_EXT)
-        LOG_F(WARNING, "Polymer %s target resize failed (%dx%d, status 0x%x).",
-              label, xdim, ydim, unsigned(status));
+        LOG_F(WARNING, "Polymer %s target resize failed (%dx%d, priorGL 0x%x, status 0x%x).",
+              label, xdim, ydim, unsigned(priorError), unsigned(status));
     return status == GL_FRAMEBUFFER_COMPLETE_EXT;
 }
-static bool polymer_prepareMirrorTarget(){return prrts && polymer_prepareViewTarget(prrts[0],androidMirrorTargetStatus,"mirror");}
+static bool polymer_prepareMirrorTarget()
+{
+    if (!prrts || xdim <= 0 || ydim <= 0) return false;
+    bool const sameSize = prrts[0].xdim == xdim && prrts[0].ydim == ydim;
+    if (sameSize && androidMirrorTargetStatus == GL_FRAMEBUFFER_COMPLETE_EXT) return true;
+    uint32_t const now = timerGetTicks();
+    // Retry a failed allocation at the same size, but never every frame.
+    if (sameSize && now - androidMirrorLastAllocation < 1000) return false;
+    androidMirrorLastAllocation = now;
+    return polymer_prepareViewTarget(prrts[0], androidMirrorTargetStatus, "mirror");
+}
 // A linked room is sampled only for colour. Depth is a private renderbuffer,
 // not a sampled shadow texture. Allocate from a known GL error boundary and
 // verify completeness even if unrelated prior rendering left a GL error.
@@ -8299,6 +8394,7 @@ static void         polymer_initrendertargets(int32_t count)
     {
 #ifdef __ANDROID__
         androidMirrorTargetStatus = 0;
+        androidMirrorLastAllocation = 0;
 #endif
         if (prrts)
         {

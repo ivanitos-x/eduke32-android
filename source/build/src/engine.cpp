@@ -7454,6 +7454,16 @@ static void renderFillPolygon(int32_t npoints)
     faketimerhandler();
 }
 
+#ifdef __ANDROID__
+#include "android_map_clip.h"
+
+static int32_t clippoly(int32_t npoints, int32_t clipstat)
+{
+    AndroidMapClip const clip = { { rx1, ry1, xb1 }, { rx2, ry2, xb2 }, bunchp2, MAXWALLSB,
+                                  windowxy1.x, windowxy1.y, windowxy2.x, windowxy2.y };
+    return AndroidMap_clipPolygon(&clip, npoints, clipstat);
+}
+#else
 static inline int32_t addscaleclamp(int32_t a, int32_t b, int32_t s1, int32_t s2)
 {
     // a + scale(b, s1, s1-s2), but without arithmetic exception when the
@@ -7682,6 +7692,7 @@ static int32_t clippoly(int32_t npoints, int32_t clipstat)
     }
     return npoints;
 }
+#endif
 
 
 //
@@ -7746,6 +7757,22 @@ static int32_t clippoly4(int32_t cx1, int32_t cy1, int32_t cx2, int32_t cy2)
 // INTERNAL helper function for classic/polymost dorotatesprite
 //  sxptr, sxptr, z: in/out
 //  ret_yxaspect, ret_xyaspect: out
+#ifdef __ANDROID__
+#include "android_sprite_layout.h"
+static_assert(int(RS_AUTO) == SpriteAuto && int(RS_NOCLIP) == SpriteNoClip &&
+              int(RS_ALIGN_MASK) == SpriteAlignMask && int(RS_ALIGN_R) == SpriteAlignRight &&
+              int(RS_STRETCH) == SpriteStretch && int(RS_CENTERORIGIN) == SpriteCenterOrigin);
+
+void dorotspr_handle_bit2(int32_t *sxptr, int32_t *syptr, int32_t *z, int32_t dastat,
+                          int32_t cx1_plus_cx2, int32_t cy1_plus_cy2,
+                          int32_t *ret_yxaspect, int32_t *ret_xyaspect)
+{
+    AndroidSpriteView const view = { xdim, ydim, xdimen, xdimenscale, yxaspect, xyaspect,
+                                     rotatesprite_y_offset, rotatesprite_yxaspect };
+    AndroidSprite_layout(&view, sxptr, syptr, z, dastat, cx1_plus_cx2, cy1_plus_cy2,
+                         ret_yxaspect, ret_xyaspect);
+}
+#else
 void dorotspr_handle_bit2(int32_t *sxptr, int32_t *syptr, int32_t *z, int32_t dastat,
                           int32_t cx1_plus_cx2, int32_t cy1_plus_cy2,
                           int32_t *ret_yxaspect, int32_t *ret_xyaspect)
@@ -7845,6 +7872,7 @@ void dorotspr_handle_bit2(int32_t *sxptr, int32_t *syptr, int32_t *z, int32_t da
         *ret_xyaspect = ourxyaspect;
     }
 }
+#endif
 
 
 //
@@ -9293,6 +9321,10 @@ int32_t enginePostInit(void)
 //
 void engineUnInit(void)
 {
+#ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
+    extern __attribute__((visibility("hidden"))) void AndroidPreparePrivateGL4ESShutdown();
+    AndroidPreparePrivateGL4ESShutdown();
+#endif
     communityapiShutdown();
 
 #ifdef USE_OPENGL

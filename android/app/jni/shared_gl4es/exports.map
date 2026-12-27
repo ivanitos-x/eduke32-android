@@ -1,0 +1,1 @@
+{ global: EDukeGL_Open_v2; EDukeGL_Close_v2; EDukeGL_CanUse_v2; local: *; };
