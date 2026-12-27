@@ -21,8 +21,8 @@ set(codec_units
 set_property(SOURCE ${miniz_units} APPEND PROPERTY COMPILE_OPTIONS
     "-include${CMAKE_CURRENT_LIST_DIR}/core_miniz_prefix.h")
 add_library(eduke_core SHARED ${core_units} ${codec_units} core_music.cpp core_mp3.cpp core_input.cpp
-    core_stbtt.cpp core_imgui_geometry.cpp core_miniz_allocator.c core_sjson.cpp core_kplib_simple.cpp core_kplib_jpeg.cpp
-    core_sprite_layout.cpp core_map_clip.cpp core_tess.cpp core_unproject.cpp core_art_expand.cpp core_texture_mip.cpp core_ogg_crc.cpp core_tsf.cpp core_voxel_cache.cpp core_pcm.cpp core_pcm_ring.cpp core_midi.cpp pcm_adapter.cpp)
+    core_stbtt.cpp core_imgui_geometry.cpp core_imgui_palette.cpp core_imgui_cpu.cpp core_miniz_allocator.c core_sjson.cpp core_kplib_simple.cpp core_kplib_jpeg.cpp
+    core_sprite_layout.cpp core_map_clip.cpp core_tess.cpp core_unproject.cpp core_art_expand.cpp core_texture_mip.cpp core_ogg_crc.cpp core_vorbis_transforms.cpp core_md4.cpp core_xa_decode.cpp core_tsf.cpp core_voxel_cache.cpp core_pcm.cpp core_pcm_ring.cpp core_midi.cpp pcm_adapter.cpp)
 target_include_directories(eduke_core PRIVATE
     "${EDUKE_ROOT}/source/build/include" "${EDUKE_ROOT}/source/audiolib/include"
     "${EDUKE_ROOT}/source/audiolib/src" "${EDUKE_ROOT}/source/glad/include"
@@ -54,6 +54,23 @@ if(TARGET nblood)
     if(NOT tess_pinned_hash STREQUAL "62efeb143ecfb2528e12b2a8a32048ac7946dfa24d55e51586f8cb03132a79c4")
         message(FATAL_ERROR "NBlood tessellation declarations changed; revalidate shared ABI")
     endif()
+    # XA decoder source is byte-identical at the pinned revision. Keep the
+    # upstream VoiceNode ABI by compiling an adapted copy in the config dir.
+    set(xa_upstream "${blood_root}/audiolib/src/xa.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${xa_upstream}")
+    file(SHA256 "${xa_upstream}" xa_hash)
+    if(NOT xa_hash STREQUAL "4748c21e95a4a0f45bf3926d8c3a36093fc3ee51a383702da3adc237b0a01683")
+        message(FATAL_ERROR "NBlood XA source changed; review decoder adapter")
+    endif()
+    set(xa_adapted "${CMAKE_CURRENT_BINARY_DIR}/nblood-xa-shared.cpp")
+    set(xa_local "${EDUKE_ROOT}/source/audiolib/src/xa.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${xa_local}")
+    file(READ "${xa_local}" xa_contents)
+    string(REPLACE "#include \"_multivc.h\"" "#include \"${blood_root}/audiolib/src/_multivc.h\"" xa_contents "${xa_contents}")
+    file(CONFIGURE OUTPUT "${xa_adapted}" CONTENT "${xa_contents}" @ONLY)
+    set_property(SOURCE "${xa_adapted}" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_XA=1)
+    set_property(SOURCE "${xa_adapted}" APPEND PROPERTY COMPILE_OPTIONS
+        "-I${blood_root}/audiolib/src" "-I${EDUKE_ROOT}/source/build/include")
     # Compile the same callback adapter with NBlood's own VoiceNode and task type.
     target_sources(nblood PRIVATE pcm_adapter.cpp)
     set_property(SOURCE pcm_adapter.cpp APPEND PROPERTY COMPILE_OPTIONS
@@ -61,7 +78,7 @@ if(TARGET nblood)
     # NBlood keeps its own headers. A revision change must not silently change its ABI.
     foreach(file IN ITEMS
             build/src/lz4.c build/src/xxhash.c build/include/lz4.h build/include/xxhash.h build/include/xxhash_config.h
-            build/src/sjson.cpp build/include/sjson.h
+            build/src/sjson.cpp build/include/sjson.h build/src/md4.cpp build/include/md4.h
             build/src/miniz.c build/src/miniz_tdef.c build/src/miniz_tinfl.c
             build/include/miniz.h build/include/miniz_common.h build/include/miniz_export.h
             build/include/miniz_tdef.h build/include/miniz_tinfl.h
@@ -92,15 +109,21 @@ foreach(client IN ITEMS main voidsw nblood)
                 list(REMOVE_AT client_units ${idx})
                 list(APPEND client_units "${EDUKE_ROOT}/source/imgui/src/${unit}")
             endforeach()
+            list(FIND client_units "${xa_upstream}" xa_index)
+            if(xa_index EQUAL -1)
+                message(FATAL_ERROR "Missing pinned NBlood XA implementation")
+            endif()
+            list(REMOVE_AT client_units ${xa_index})
+            list(APPEND client_units "${xa_adapted}")
             set(audio_dir "${blood_root}/audiolib/src")
             set(shared_units
-                "${blood_root}/build/src/sjson.cpp"
+                "${blood_root}/build/src/sjson.cpp" "${blood_root}/build/src/md4.cpp"
                 "${blood_root}/build/src/lz4.c" "${blood_root}/build/src/xxhash.c"
                 "${blood_root}/build/src/miniz.c" "${blood_root}/build/src/miniz_tdef.c" "${blood_root}/build/src/miniz_tinfl.c"
                 "${blood_root}/audiolib/src/opl3.cpp" "${blood_root}/audiolib/src/pitch.cpp")
         else()
             set(audio_dir "${EDUKE_ROOT}/source/audiolib/src")
-            set(shared_units ${core_units} ${codec_units} "${EDUKE_ROOT}/source/build/src/sjson.cpp")
+            set(shared_units ${core_units} ${codec_units} "${EDUKE_ROOT}/source/build/src/sjson.cpp" "${EDUKE_ROOT}/source/build/src/md4.cpp")
             set_property(TARGET ${client} PROPERTY EDUKE_CORE_CLIENT ON)
         endif()
         list(APPEND shared_units "${audio_dir}/mix.cpp" "${audio_dir}/mixst.cpp")
@@ -114,13 +137,13 @@ foreach(client IN ITEMS main voidsw nblood)
             endif()
         endforeach()
         set_property(TARGET ${client} PROPERTY SOURCES "${client_units}")
-        target_sources(${client} PRIVATE core_miniz_adapter.c core_sjson_adapter.cpp core_stbtt_adapter.cpp)
+        target_sources(${client} PRIVATE core_miniz_adapter.c core_sjson_adapter.cpp core_stbtt_adapter.cpp core_md4_adapter.cpp)
         target_link_libraries(${client} PRIVATE eduke_core)
     endif()
 endforeach()
 
-# Only these two translation units need to suppress the local definitions.
-foreach(unit IN ITEMS multivoc mp3)
+# These client translation units suppress implementations supplied by the shared core.
+foreach(unit IN ITEMS multivoc mp3 vorbis xa)
     set_property(SOURCE "${EDUKE_ROOT}/source/audiolib/src/${unit}.cpp" APPEND PROPERTY
         COMPILE_DEFINITIONS "$<$<BOOL:$<TARGET_PROPERTY:EDUKE_CORE_CLIENT>>:EDUKE_CORE_CLIENT=1>")
 endforeach()

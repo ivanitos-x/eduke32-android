@@ -37,6 +37,9 @@
 
 #ifdef __ANDROID__
 #define EDUKE_SHARED_OGG_CRC
+#if defined(EDUKE_CORE_CLIENT)
+#define EDUKE_SHARED_VORBIS_TRANSFORMS
+#endif
 #endif
 #define OGG_IMPL
 #define VORBIS_IMPL
