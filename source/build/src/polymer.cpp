@@ -132,6 +132,24 @@ _prhighpalookup *prhighpalookups[MAXBASEPALS];
 
 // One U8 texture per tile
 GLuint prartmaps[MAXTILES];
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(EDUKE_TEST_SW_3338_PADDED_ART)
+#include "legacy_npot_wall.h"
+static GLuint pr3338PaddedArt;
+extern "C" __attribute__((visibility("hidden"))) void polymer_invalidate3338PaddedArt(void)
+{
+    if (!pr3338PaddedArt)
+        return;
+    glDeleteTextures(1, &pr3338PaddedArt);
+    pr3338PaddedArt = 0;
+    // The original ART object can be independently re-created by UI/sprites.
+    // Force this one wall to rebuild before using its deleted variant.
+    if (numwalls > 2531 && prwalls[2531])
+    {
+        prwalls[2531]->flags.invalidtex = 1;
+        prwalls[2531]->flags.uptodate = 0;
+    }
+}
+#endif
 // 256 U8U8U8 values per basepal
 GLuint prbasepalmaps[MAXBASEPALS];
 // numshades full indirections (32*256) per lookup
@@ -3992,6 +4010,9 @@ static void         polymer_animatesprites(void)
 
 static void         polymer_freeboard(void)
 {
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(EDUKE_TEST_SW_3338_PADDED_ART)
+    polymer_invalidate3338PaddedArt();
+#endif
     int32_t         i;
 
     i = 0;
@@ -4781,6 +4802,54 @@ static float calc_ypancoef(char curypanning, int16_t curpicnum, int32_t dopancor
 #define NBYTES_WALL_CSTAT_THROUGH_YPANNING \
     (offsetof(walltype, ypanning)+sizeof(wall[0].ypanning) - offsetof(walltype, cstat))
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(EDUKE_TEST_SW_3338_PADDED_ART)
+static bool polymer_install3338PaddedArt(_prwall *w, walltype const *wal,
+                                         int wallnum, int sectnum, int tilenum)
+{
+    // Deliberately limited to the observed legacy wall and original indexed ART.
+    // Other walls, modern maps, replacements, mirrors, cameras, sprites and UI
+    // continue to use their existing materials and texture coordinates.
+    if (wallnum != 2531 || sectnum != 397 || tilenum != 3338 ||
+        g_loadedMapVersion >= 10 || !glinfo.texnpot ||
+        wal->cstat != 2 || wal->xrepeat != 21 || wal->yrepeat != 6 ||
+        wal->xpanning != 168 || wal->ypanning != 2 ||
+        tilesiz[3338].x != 169 || tilesiz[3338].y != 149 ||
+        (picanm[3338].tileflags & TILEFLAGS_TRUENPOT) ||
+        !waloff[3338] || !w->over.material.artmap ||
+        w->over.material.artmap != prartmaps[3338] || w->over.material.mirrormap)
+        return false;
+    if (!pr3338PaddedArt)
+    {
+        constexpr int width = 169, height = 149, period = 256;
+        auto *pixels = (uint8_t *)Xmalloc(width * period);
+        legacyNpotExpandArt(pixels, (uint8_t const *)waloff[3338], width, height, period);
+        glGenTextures(1, &pr3338PaddedArt);
+        if (pr3338PaddedArt)
+        {
+            buildgl_bindTexture(GL_TEXTURE_2D, pr3338PaddedArt);
+            glTexImage2D(GL_TEXTURE_2D, 0, PR_INDEX_FORMAT, width, period, 0,
+                         PR_INDEX_FORMAT, GL_UNSIGNED_BYTE, pixels);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+            buildgl_bindTexture(GL_TEXTURE_2D, 0);
+#if DIAGNOSTICS
+            if (AndroidProbeEnabled())
+                LOG_F(INFO, "SW3338 padded ART base=%u variant=%u size=169x256", unsigned(prartmaps[3338]), unsigned(pr3338PaddedArt));
+#endif
+        }
+        Xfree(pixels);
+        if (!pr3338PaddedArt)
+            return false;
+    }
+    w->over.material.artmap = pr3338PaddedArt;
+    w->over.bucket = nullptr;
+    return true;
+}
+#endif
+
 static void         polymer_updatewall(int16_t wallnum)
 {
     int16_t         nwallnum, nnwallnum, curpicnum, wallpicnum, walloverpicnum, nwallpicnum;
@@ -5050,6 +5119,9 @@ static void         polymer_updatewall(int16_t wallnum)
             curpicnum = wallpicnum;
 
             w->over.bucket = polymer_getbuildmaterial(&w->over.material, curpicnum, wal->pal, wal->shade, sec->visibility, DAMETH_WALL);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(EDUKE_TEST_SW_3338_PADDED_ART)
+            bool const padded3338 = polymer_install3338PaddedArt(w, wal, wallnum, sectofwall, curpicnum);
+#endif
 
             if (wal->cstat & 48)
             {
@@ -5101,6 +5173,10 @@ static void         polymer_updatewall(int16_t wallnum)
                 w->over.buffer[i].v = (-(float)(yref + (w->over.buffer[i].y * 16)) / ((tilesiz[curpicnum].y * 2048.0f) / (float)(wal->yrepeat))) + ypancoef;
 
                 if (wal->cstat & 256) w->over.buffer[i].v = -w->over.buffer[i].v;
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(EDUKE_TEST_SW_3338_PADDED_ART)
+                if (padded3338)
+                    w->over.buffer[i].v *= 149.f / 256.f;
+#endif
 
                 i++;
             }

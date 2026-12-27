@@ -15255,6 +15255,9 @@ void renderSetRollAngle(int32_t rolla)
 //         bit 7: ignored (67% translucence, using clamping)
 //       clamping is for sprites, repeating is for walls
 //
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(EDUKE_TEST_SW_3338_PADDED_ART)
+extern "C" __attribute__((visibility("hidden"))) void polymer_invalidate3338PaddedArt(void);
+#endif
 void tileInvalidate(int16_t tilenume, int32_t pal, int32_t how)
 {
 #if !defined USE_OPENGL
@@ -15276,7 +15279,13 @@ void tileInvalidate(int16_t tilenume, int32_t pal, int32_t how)
 
 #ifdef POLYMER
         if (videoGetRenderMode() == REND_POLYMER)
+        {
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(EDUKE_TEST_SW_3338_PADDED_ART)
+            if (tilenume == 3338)
+                polymer_invalidate3338PaddedArt();
+#endif
             polymer_invalidateartmap(tilenume);
+        }
 #endif
     }
 #endif

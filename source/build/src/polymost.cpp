@@ -873,7 +873,9 @@ void polymost_useGlowMapping(char useGlowMapping)
 
 void polymost_npotEmulation(char npotEmulation, float factor, float xOffset)
 {
-    if (gl.currentShaderProgramID != polymost1CurrentShaderProgramID || npotEmulation == polymost1NPOTEmulation.z)
+    if (gl.currentShaderProgramID != polymost1CurrentShaderProgramID ||
+        (npotEmulation == polymost1NPOTEmulation.z && factor == polymost1NPOTEmulation.y &&
+         xOffset == polymost1NPOTEmulation.x))
         return;
 
     polymost1NPOTEmulation = { xOffset, factor, (float)npotEmulation, 1.f/factor };
@@ -3592,6 +3594,38 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
     {
         polymost_npotEmulation(false, 1.f, 0.f);
     }
+#elif defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+    // Android uses the RGBA Polymost shader, without desktop USE_GLEXT.
+    // Only old-map repeating ART walls use Classic's power-of-two Y period.
+    bool const legacyNpotWall = videoGetRenderMode() == REND_POLYMOST &&
+        glinfo.texnpot && r_npotwallmode == 2 && g_loadedMapVersion < 10 &&
+        (method & DAMETH_WALL) && !(method & DAMETH_CLAMPED) &&
+        !drawingskybox && !depthOnly && !pth->hicr &&
+        !(pth->flags & (PTH_HIGHTILE | PTH_INDEXED | PTH_NPOTWALL | PTH_ART_FALLBACK | PTH_SKYBOX)) &&
+        !(picanm[globalpicnum].tileflags & TILEFLAGS_TRUENPOT) &&
+        tsiz.x > 0 && tsiz.y > 0 && tsiz == pth->siz && check_nonpow2(tsiz.y);
+    if (legacyNpotWall)
+    {
+        int period = 1;
+        while (period < tsiz.y)
+            period <<= 1;
+        polymost_npotEmulation(true, float(period) / tsiz.y, 1.f / tsiz.x);
+    }
+    else
+        polymost_npotEmulation(false, 1.f, 0.f);
+#if defined(EDUKE_SW_NPOT_TRACE) && DIAGNOSTICS
+    static unsigned npotPolymostReports;
+    if (globalpicnum == 3338 && AndroidProbeEnabled() && npotPolymostReports < 8)
+    {
+        ++npotPolymostReports;
+        LOG_F(INFO, "SW3338 Polymost enabled=%d map=%d tex=%u method=0x%x pth=0x%x size=%dx%d program=%u expected=%u location=%d factor=%g offset=%g active=%g clamp=%d",
+            int(legacyNpotWall), int(g_loadedMapVersion), unsigned(pth->glpic), unsigned(method),
+            unsigned(pth->flags), tsiz.x, tsiz.y, unsigned(gl.currentShaderProgramID),
+            unsigned(polymost1CurrentShaderProgramID), int(polymost1NPOTEmulationLoc),
+            double(polymost1NPOTEmulation.y), double(polymost1NPOTEmulation.x), double(polymost1NPOTEmulation.z),
+            int(polymost_getClamp()));
+    }
+#endif
 #endif
 
     vec2f_t hacksc = { 1.f, 1.f };

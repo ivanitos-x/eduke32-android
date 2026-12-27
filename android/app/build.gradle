@@ -8,6 +8,8 @@ if (safExperiment && gradle.startParameter.taskNames.any { it.toLowerCase(java.u
 def debugDiagnostics = diagnosticsOverride ?: "true"
 def swNpotTrace = providers.gradleProperty("SW_NPOT_TRACE").orNull == "true"
 if (swNpotTrace && (!safExperiment || debugDiagnostics != "true")) throw new GradleException("SW NPOT trace requires SAF Debug diagnostics")
+def swPaddedArtTest = providers.gradleProperty("SW_3338_PADDED_ART_TEST").orNull == "true"
+if (swPaddedArtTest && !safExperiment) throw new GradleException("SW padded ART test requires SAF Debug")
 def releaseDiagnostics = "false"
 if (diagnosticsOverride == "true" && gradle.startParameter.taskNames.any { it.toLowerCase(java.util.Locale.ROOT).contains("release") }) {
     throw new GradleException("Production release diagnostics are disabled; use assembleDebug for diagnostics")
@@ -93,6 +95,7 @@ android {
             externalNativeBuild { cmake {
                 arguments "-DDIAGNOSTICS=" + (debugDiagnostics == "true" ? "ON" : "OFF")
                 arguments "-DEDUKE_TEST_SW_NPOT_TRACE=" + (swNpotTrace ? "ON" : "OFF")
+                arguments "-DEDUKE_TEST_SW_3338_PADDED_ART=" + (swPaddedArtTest ? "ON" : "OFF")
                 if (debugDukeBaseline != null) arguments "-DANDROID_USE_DEBUG_DUKE_BASELINE=ON"
             } }
             signingConfig signingConfigs.debug
