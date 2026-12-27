@@ -113,7 +113,11 @@ public class LauncherActivity extends Activity {
             String detail = entry.optString("batch");
             if (selected) detail = detail.isEmpty() ? "Selected" : "Selected · " + detail;
             View card = addLauncherAction(panel, selected ? "✓" : "MOD", entry.optString("name"), detail,
-                    () -> { if (selectCustomPreset(id, entry)) dialog.dismiss(); },
+                    () -> {
+                        if (selectCustomPreset(id, entry)) dialog.dismiss();
+                        else if (pendingSafPick != null && id.equals(pendingSafPick.getString("target")))
+                            pendingSafDialog = dialog;
+                    },
                     selected ? 0xFF153049 : 0xFF1A222D,0xFFF4F6F8,0xFFADB5C0,0xFF70B3FF,density);
             card.setOnLongClickListener(view -> { dialog.dismiss(); manageCustomPreset(id, entry); return true; });
         }
@@ -175,6 +179,30 @@ public class LauncherActivity extends Activity {
         syncPresetBackup();
     }
 
+    private void saveNamedPreset(String existingId, String title, String gameId, boolean scoped,
+                                 String uri, File folder, String batch) throws org.json.JSONException {
+        android.content.SharedPreferences prefs = getSharedPreferences("launcher_settings", MODE_PRIVATE);
+        // Never write back the JSON captured when the dialog opened. Fail closed on a corrupt list.
+        org.json.JSONObject entries = new org.json.JSONObject(prefs.getString("custom_presets", "{}"));
+        if (existingId != null) {
+            entries.getJSONObject(existingId).put("name", title);
+        } else {
+            if (scoped && (!gameId.equals(prefs.getString("game_preset", "duke3d"))
+                    || !uri.equals(safPrefFor(preset)) || !batch.equals(prefs.getString(gameId+"_batch", ""))))
+                throw new org.json.JSONException("Game folder or BAT changed");
+            org.json.JSONObject entry = new org.json.JSONObject();
+            entry.put("game", gameId);
+            if (scoped) entry.put("saf_uri", uri);
+            else entry.put("folder", folder.getAbsolutePath());
+            entry.put("batch", batch);
+            entry.put("name", title);
+            String id;
+            do { id = java.util.UUID.randomUUID().toString(); } while (entries.has(id));
+            entries.put(id, entry);
+        }
+        saveCustomPresets(entries);
+    }
+
     private void nameCustomPreset(String existingId) {
         org.json.JSONObject entries = customPresets();
         org.json.JSONObject existing = existingId == null ? null : entries.optJSONObject(existingId);
@@ -202,16 +230,7 @@ public class LauncherActivity extends Activity {
                 return;
             }
             try {
-                org.json.JSONObject entry = existing == null ? new org.json.JSONObject() : existing;
-                if (existing == null) {
-                    entry.put("game", gameId);
-                    if(scoped)entry.put("saf_uri",uri);
-                    else entry.put("folder", folder.getAbsolutePath());
-                    entry.put("batch", batch);
-                }
-                entry.put("name", title);
-                entries.put(existing == null ? java.util.UUID.randomUUID().toString() : existingId, entry);
-                saveCustomPresets(entries);
+                saveNamedPreset(existingId, title, gameId, scoped, uri, folder, batch);
                 prompt.dismiss();
                 choosePreset();
             } catch (org.json.JSONException error) {
@@ -265,6 +284,13 @@ public class LauncherActivity extends Activity {
             dialog.dismiss();
             nameCustomPreset(id);
         });
+        if (org.libsdl.app.BuildConfig.SAF_EXPERIMENT) {
+            presetAction(panel, "MOD", "Relink folder", "Change only this preset’s game folder", () -> {
+                dialog.dismiss();
+                try { pickPresetFolder(id, entry); }
+                catch (Exception error) { launchError(error.getMessage()); }
+            });
+        }
         presetAction(panel, "×", "Delete", "Remove the preset from the launcher", () -> {
             dialog.dismiss();
             LinearLayout confirm = presetDialogContent("Delete " + entry.optString("name") + "?");
@@ -317,13 +343,12 @@ public class LauncherActivity extends Activity {
             if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){
                 String uri=entry.optString("saf_uri");
                 if(!hasScopedGrant(uri)) {
-                    pendingScopedCustom=id;
                     Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
                     picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
                     if(android.os.Build.VERSION.SDK_INT>=26)
                         picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI,DocumentsContract.buildDocumentUri(Uri.parse(uri).getAuthority(),DocumentsContract.getTreeDocumentId(Uri.parse(uri))));
                     Toast.makeText(this,"Grant access to "+DocumentsContract.getTreeDocumentId(Uri.parse(uri)),Toast.LENGTH_LONG).show();
-                    startActivityForResult(picker,PICK_SAF_CUSTOM);
+                    startSafPick(picker, PICK_SAF_CUSTOM, id, uri);
                     return false;
                 }
                 String batch=entry.optString("batch");
@@ -405,8 +430,17 @@ public class LauncherActivity extends Activity {
         }
     }
 
+    private boolean editingSafFolder() {
+        if (!org.libsdl.app.BuildConfig.SAF_EXPERIMENT) return false;
+        String tree = safPrefFor(preset);
+        return !tree.equals(getSharedPreferences("launcher_settings", MODE_PRIVATE)
+                .getString(preset.id+"_builtin_saf_tree", tree));
+    }
+
     private String argumentKey(){
         String custom=activeCustomPreset(customPresets());
+        if (custom.isEmpty() && editingSafFolder())
+            custom = "tree:" + java.util.UUID.nameUUIDFromBytes(safPrefFor(preset).getBytes(StandardCharsets.UTF_8));
         return "args:"+preset.id+":"+custom;
     }
 
@@ -888,7 +922,9 @@ public class LauncherActivity extends Activity {
         String key=argumentKey();
         android.content.SharedPreferences.Editor settings=getSharedPreferences("launcher_settings",MODE_PRIVATE).edit()
                 .putString(preset.id+"_batch",name).remove(key);
-        if(active.isEmpty()) settings.putString(preset.id+"_builtin_batch",name);
+        if(active.isEmpty()) {
+            if (!editingSafFolder()) settings.putString(preset.id+"_builtin_batch",name);
+        }
         else {
             presets.getJSONObject(active).put("batch",name);
             settings.putString("custom_presets",presets.toString());
@@ -1206,7 +1242,7 @@ public class LauncherActivity extends Activity {
             presetBackup = new PresetBackup(this);
             touchLayoutBackup = new TouchLayoutBackup(this);
         }
-        if (state != null) {backupAccessPending = state.getBoolean("backup_access_pending");pendingScopedCustom=state.getString("pending_scoped_custom");}
+        if (state != null) {backupAccessPending = state.getBoolean("backup_access_pending");pendingSafPick=state.getBundle("pending_saf_pick");}
         if(state!=null && state.containsKey("pending_direct_preset"))pendingDirectPreset=GamePreset.fromId(state.getString("pending_direct_preset"));
         File configDir = new File(getFilesDir(), ".config/eduke32");
         gameData = new File(configDir, "DUKE3D.GRP");
@@ -1224,7 +1260,7 @@ public class LauncherActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putBoolean("backup_access_pending", backupAccessPending);
-        if(pendingScopedCustom!=null)state.putString("pending_scoped_custom",pendingScopedCustom);
+        if (pendingSafPick != null) state.putBundle("pending_saf_pick", pendingSafPick);
         if(pendingDirectPreset!=null)state.putString("pending_direct_preset",pendingDirectPreset.id);
     }
 
@@ -1384,7 +1420,7 @@ public class LauncherActivity extends Activity {
                 : folder != null && missingData != null ? "Missing game data: " + missingData
                 : "Select game data to get started");
         status.setTextSize(14);
-        File directFolder=DirectGameStorage.selected(this,preset);
+        File directFolder=org.libsdl.app.BuildConfig.SAF_EXPERIMENT ? null : DirectGameStorage.selected(this,preset);
         if(directFolder!=null)status.append((preset == GamePreset.SHADOWWARRIOR ? "\nData folder: " : "\nRead/write folder: ")
                 + directFolder.getAbsolutePath());
         if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT && !safPref("saf_tree").isEmpty())
@@ -1912,8 +1948,35 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    private static final int PICK_SAF_FOLDER = 1099, PICK_SAF_MOD=1098, PICK_SAF_BACKUP=1097, PICK_SAF_CUSTOM=1096;
-    private String pendingScopedCustom;
+    private static final int PICK_SAF_FOLDER = 1099, PICK_SAF_MOD=1098, PICK_SAF_BACKUP=1097, PICK_SAF_CUSTOM=1096, PICK_SAF_RELINK=1095;
+    // Keep picker ownership across recreation. Same-game custom presets share the
+    // live tree and BAT preferences, so a GamePreset alone cannot identify the caller.
+    private Bundle pendingSafPick;
+    private android.app.Dialog pendingSafDialog;
+
+    private void startSafPick(Intent picker, int code, String target, String expectedUri) {
+        android.content.SharedPreferences prefs = getSharedPreferences("launcher_settings", MODE_PRIVATE);
+        Bundle owner = new Bundle();
+        owner.putInt("code", code);
+        owner.putString("game", preset.id);
+        owner.putString("active", prefs.getString("active_custom_preset", ""));
+        owner.putString("tree", safPrefFor(preset));
+        owner.putString("batch", prefs.getString(preset.id+"_batch", ""));
+        owner.putString("target", target);
+        owner.putString("expected", expectedUri);
+        pendingSafPick = owner;
+        startActivityForResult(picker, code);
+    }
+
+    private boolean currentSafOwner(Bundle owner) {
+        android.content.SharedPreferences prefs = getSharedPreferences("launcher_settings", MODE_PRIVATE);
+        return preset.id.equals(owner.getString("game"))
+                && preset.id.equals(prefs.getString("game_preset", "duke3d"))
+                && prefs.getString("active_custom_preset", "").equals(owner.getString("active"))
+                && safPrefFor(preset).equals(owner.getString("tree"))
+                && prefs.getString(preset.id+"_batch", "").equals(owner.getString("batch"));
+    }
+
     private String safPrefFor(GamePreset game){
         android.content.SharedPreferences settings=getSharedPreferences("launcher_settings",MODE_PRIVATE);
         String key=game.id+"_saf_tree";
@@ -1936,16 +1999,130 @@ public class LauncherActivity extends Activity {
     private void pickSafFolder(int request){
         Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        pendingDirectPreset=preset;
         if(request==PICK_SAF_FOLDER&&android.os.Build.VERSION.SDK_INT>=26) {
             String existing=safPref("saf_tree");
-            if(!existing.isEmpty()&&!hasScopedGrant(existing))try{
+            if(!existing.isEmpty())try{
                 Uri u=Uri.parse(existing);
                 picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI,DocumentsContract.buildDocumentUri(u.getAuthority(),DocumentsContract.getTreeDocumentId(u)));
             }catch(Exception ignored){}
         }
-        startActivityForResult(picker,request);
+        startSafPick(picker, request, null, null);
     }
+    private void pickPresetFolder(String id, org.json.JSONObject entry) throws Exception {
+        Uri current = Uri.parse(entry.getString("saf_uri"));
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        if (android.os.Build.VERSION.SDK_INT >= 26)
+            picker.putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                    DocumentsContract.buildDocumentUri(current.getAuthority(), DocumentsContract.getTreeDocumentId(current)));
+        startSafPick(picker, PICK_SAF_RELINK, id, entry.toString());
+    }
+
+    private org.json.JSONObject relinkTarget(Bundle owner, org.json.JSONObject entries) throws Exception {
+        org.json.JSONObject entry = entries.getJSONObject(owner.getString("target"));
+        if (!currentSafOwner(owner) || !entry.toString().equals(owner.getString("expected")))
+            throw new java.io.IOException("Preset changed. Select it again.");
+        return entry;
+    }
+
+    private void confirmPresetFolder(Bundle owner, Uri actual, int flags) throws Exception {
+        org.json.JSONObject entry = relinkTarget(owner, customPresets());
+        Uri old = Uri.parse(entry.getString("saf_uri"));
+        String before = DocumentsContract.getTreeDocumentId(old);
+        String after = DocumentsContract.getTreeDocumentId(actual);
+        if (!old.getAuthority().equals(actual.getAuthority())) {
+            before = old.getAuthority() + " / " + before;
+            after = actual.getAuthority() + " / " + after;
+        }
+        batchDialog().setTitle("Relink " + entry.getString("name") + "?")
+                .setMessage("Current folder\n" + before + "\n\nNew folder\n" + after
+                        + "\n\nOnly this preset will change. Saves and settings stay in their original folders.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Relink", (d, which) -> {
+                    try { applyPresetFolder(owner, actual, flags); }
+                    catch (Exception error) { launchError(error.getMessage()); }
+                }).show();
+    }
+
+    private void applyPresetFolder(Bundle owner, Uri actual, int flags) throws Exception {
+        // Re-read after confirmation. Never merge by title, shared URI or game alone.
+        org.json.JSONObject entries = customPresets();
+        org.json.JSONObject entry = relinkTarget(owner, entries);
+        String game = entry.getString("game");
+        boolean active = owner.getString("target").equals(owner.getString("active"));
+        if (active && (!game.equals(preset.id) || !entry.getString("saf_uri").equals(owner.getString("tree"))
+                || !entry.optString("batch").equals(owner.getString("batch"))))
+            throw new java.io.IOException("Select this preset again before relinking.");
+        if ((flags & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) throw new java.io.IOException("Read access required");
+        getContentResolver().takePersistableUriPermission(actual,
+                flags & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+        if (!hasScopedGrant(actual.toString())) throw new java.io.IOException("Cannot retain folder access");
+        String batch = entry.optString("batch");
+        if (!batch.isEmpty()) {
+            if (!batch.equals(new File(batch).getName())) throw new java.io.IOException("Invalid saved BAT name");
+            try {
+                new SafReadTree(this, actual).resourceTree().readText(batch, 65536);
+            } catch (Exception missing) {
+                throw new java.io.IOException("Preset unchanged. Select a folder containing a readable " + batch + " (up to 64 KiB).", missing);
+            }
+        }
+        entry.put("saf_uri", actual.toString());
+        android.content.SharedPreferences.Editor edit = getSharedPreferences("launcher_settings", MODE_PRIVATE).edit()
+                .putString("custom_presets", entries.toString());
+        if (active) edit.putString(game + "_saf_tree", actual.toString());
+        edit.apply();
+        showLauncher();
+    }
+
+    private void finishSafPick(int code, int result, Intent data) {
+        Bundle owner = pendingSafPick;
+        if (owner == null || owner.getInt("code") != code) return;
+        android.app.Dialog chooser = pendingSafDialog;
+        pendingSafPick = null;
+        pendingSafDialog = null;
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        try {
+            if (!currentSafOwner(owner)) throw new java.io.IOException("Preset changed. Select a game again.");
+            Uri actual = data.getData();
+            if (code == PICK_SAF_RELINK) {
+                confirmPresetFolder(owner, actual, data.getFlags());
+                return;
+            }
+            String id = owner.getString("target");
+            org.json.JSONObject entry = null;
+            if (code == PICK_SAF_CUSTOM) {
+                entry = customPresets().getJSONObject(id);
+                String expected = entry.getString("saf_uri");
+                if (!expected.equals(owner.getString("expected")) || !SafReadTree.covers(actual, Uri.parse(expected)))
+                    throw new java.io.IOException("Select the saved preset folder");
+            }
+            int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            getContentResolver().takePersistableUriPermission(actual, flags);
+            if (!hasScopedGrant(actual.toString())) throw new java.io.IOException("Cannot retain folder access");
+            if (code == PICK_SAF_CUSTOM) {
+                // The original chooser still shows the checkmark from before the permission prompt.
+                if (selectCustomPreset(id, entry) && chooser != null) chooser.dismiss();
+                return;
+            }
+            if (code != PICK_SAF_FOLDER) return;
+            String previous = owner.getString("tree");
+            if (previous.isEmpty() || !SafReadTree.covers(actual, Uri.parse(previous))) {
+                // Editing a custom selection must not change the built-in folder or its BAT.
+                android.content.SharedPreferences prefs = getSharedPreferences("launcher_settings", MODE_PRIVATE);
+                boolean builtin = owner.getString("active").isEmpty()
+                        && previous.equals(prefs.getString(preset.id+"_builtin_saf_tree", previous));
+                android.content.SharedPreferences.Editor edit = prefs.edit()
+                        .putString(preset.id+"_saf_tree", actual.toString())
+                        .putString("active_custom_preset", "").remove(preset.id+"_batch");
+                if (builtin) edit.putString(preset.id+"_builtin_saf_tree", actual.toString())
+                        .putString(preset.id+"_builtin_batch", "");
+                edit.apply();
+            }
+            showLauncher();
+        } catch (Exception error) { launchError(error.getMessage()); }
+    }
+
     private SafReadTree safTree(String key){
         String value=safPref(key);
         return !hasScopedGrant(value)?null:new SafReadTree(this,Uri.parse(value));
@@ -2049,34 +2226,8 @@ public class LauncherActivity extends Activity {
                 }
                 return;
             }
-            if(requestCode==PICK_SAF_CUSTOM) {
-                String id=pendingScopedCustom;pendingScopedCustom=null;
-                if(resultCode==RESULT_OK&&data!=null&&data.getData()!=null&&id!=null)try {
-                    org.json.JSONObject entry=customPresets().getJSONObject(id);
-                    Uri expected=Uri.parse(entry.getString("saf_uri")), actual=data.getData();
-                    if(!SafReadTree.covers(actual,expected))
-                        throw new java.io.IOException("Select the saved preset folder");
-                    getContentResolver().takePersistableUriPermission(actual,data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
-                    selectCustomPreset(id,entry);
-                }catch(Exception e){launchError(e.getMessage());}
-                return;
-            }
-            if((requestCode==PICK_SAF_FOLDER||requestCode==PICK_SAF_MOD) && resultCode==RESULT_OK && data!=null && data.getData()!=null) {
-                try {
-                    getContentResolver().takePersistableUriPermission(data.getData(),data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
-                    GamePreset selected=pendingDirectPreset==null?preset:pendingDirectPreset;
-                    pendingDirectPreset=null;
-                    if(requestCode!=PICK_SAF_FOLDER)return;
-                    String uri=data.getData().toString();
-                    String previous=safPrefFor(selected);
-                    if(!previous.isEmpty()&&SafReadTree.covers(Uri.parse(uri),Uri.parse(previous))) {showLauncher();return;}
-                    getSharedPreferences("launcher_settings",MODE_PRIVATE).edit()
-                        .putString(selected.id+"_saf_tree",uri).putString(selected.id+"_builtin_saf_tree",uri)
-                        .putString("active_custom_preset","").putString(selected.id+"_builtin_batch","")
-                        .remove(selected.id+"_batch").apply();
-                    showLauncher();
-                }catch(Exception error){launchError(error.getMessage());}
-            }
+            if (requestCode==PICK_SAF_CUSTOM || requestCode==PICK_SAF_RELINK || requestCode==PICK_SAF_FOLDER || requestCode==PICK_SAF_MOD)
+                finishSafPick(requestCode, resultCode, data);
             return;
         }
         if(requestCode==DirectGameStorage.ACCESS) {

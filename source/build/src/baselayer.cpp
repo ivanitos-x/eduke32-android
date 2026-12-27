@@ -203,6 +203,12 @@ void engineLogCallback(void *user_data, const loguru::Message &message)
 
     UNREFERENCED_PARAMETER(user_data);
 
+#ifdef __ANDROID__
+    // Startup and shutdown logging can outlive the on-screen console.
+    if (!osd)
+        return;
+#endif
+
     size_t len = osd->draw.errfmtlen;
     len += Bstrlen(message.preamble);
     len += Bstrlen(message.prefix);

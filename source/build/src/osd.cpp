@@ -639,6 +639,12 @@ static int osdfunc_history(osdcmdptr_t UNUSED(parm))
 //
 void OSD_Cleanup(void)
 {
+#ifdef __ANDROID__
+    // Remove the OSD sink while the console is still alive. Loguru serializes
+    // callback removal and delivery; do this before taking the OSD mutex.
+    // Its file and stderr sinks remain available for the SAF exit diagnostic.
+    loguru::remove_callback(CB_ENGINE);
+#endif
 #ifdef USE_MIMALLOC
     mi_register_output(NULL, NULL);
 #endif
