@@ -84,7 +84,38 @@ final class SaveFolderSync {
                 }catch(Exception error){target.failWrite(write);throw error;}
             }
         }
+        importLegacyShadow(c,game,selected,profile,importRoot);
         StorageText.write(marker,"done\\n");
+    }
+    /** On a direct-storage upgrade, import old private SW progress only into
+     * the same explicitly granted game folder. Never overwrite a newer save. */
+    private static void importLegacyShadow(Context c,GamePreset game,Uri selected,File profile,boolean original)throws IOException{
+        if(game!=GamePreset.SHADOWWARRIOR||!"com.android.externalstorage.documents".equals(selected.getAuthority()))return;
+        File prior=DirectGameStorage.selected(c,game);
+        if(prior==null || !Objects.equals(LegacySafPath.documentId(prior.getPath()),DocumentsContract.getTreeDocumentId(selected)))return;
+        File old=new File(c.getFilesDir(),".config/eduke32/presets/shadowwarrior");
+        if(!original){
+            String addon=profile.getName();
+            if(!("wanton".equals(addon)||"dragon".equals(addon))||!"addons".equals(profile.getParentFile().getName()))return;
+            old=new File(old,"addons/"+addon);
+        }
+        if(!old.isDirectory())return;
+        List<File> files=new ArrayList<>();collect(old,old,game.id,files);
+        long total=0;
+        for(File source:files){
+            String name=source.getName().toLowerCase(Locale.ROOT);
+            File dest=new File(profile,name);
+            if(dest.exists())continue;
+            long size=source.length();
+            if(size<0||size>LIMIT||(total+=size)>LIMIT)throw new IOException("Legacy SW progress exceeds backup limit");
+            android.util.AtomicFile f=new android.util.AtomicFile(dest);FileOutputStream out=f.startWrite();
+            try(InputStream in=new FileInputStream(source)){
+                byte[] b=new byte[65536];long copied=0;int n;
+                while((n=in.read(b))!=-1){copied+=n;if(copied>size)throw new IOException("Legacy progress changed during import");out.write(b,0,n);}
+                if(copied!=size)throw new IOException("Legacy progress changed during import");
+                f.finishWrite(out);
+            }catch(IOException | RuntimeException e){f.failWrite(out);throw e;}
+        }
     }
     static synchronized void flush(Context c,String preset)throws Exception{
         for(FileObserver item:observers)item.stopWatching();observers.clear();

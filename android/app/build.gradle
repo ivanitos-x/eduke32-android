@@ -2,9 +2,9 @@ plugins { id "com.android.application" }
 
 def diagnosticsOverride = providers.gradleProperty("DIAGNOSTICS").orNull
 if (diagnosticsOverride != null && !(diagnosticsOverride in ["true", "false"])) throw new GradleException("DIAGNOSTICS must be true or false")
-def safExperiment = providers.gradleProperty("SAF_EXPERIMENT").orNull == "true"
+def safExperiment = providers.gradleProperty("SAF_EXPERIMENT").orElse("true").get() == "true"
 if (safExperiment && providers.gradleProperty("debugDukeBaseline").isPresent()) throw new GradleException("SAF shared GL4ES requires source-built Duke")
-if (safExperiment && gradle.startParameter.taskNames.any { it.toLowerCase(java.util.Locale.ROOT).contains("release") }) throw new GradleException("SAF experiment is Debug only")
+if (!safExperiment && gradle.startParameter.taskNames.any { it.toLowerCase(java.util.Locale.ROOT).contains("release") }) throw new GradleException("Production Release uses SAF; full-access control is Debug only")
 def debugDiagnostics = diagnosticsOverride ?: "true"
 def swNpotTrace = providers.gradleProperty("SW_NPOT_TRACE").orNull == "true"
 if (swNpotTrace && (!safExperiment || debugDiagnostics != "true")) throw new GradleException("SW NPOT trace requires SAF Debug diagnostics")
@@ -24,7 +24,7 @@ if (debugDukeBaseline != null && ["arm64-v8a/libmain.so", "java/DemoFramePixels.
 gradle.taskGraph.whenReady { graph ->
     if (debugDukeBaseline != null && graph.allTasks.any { it.project == project && it.name.contains("Release") })
         throw new GradleException("The Duke Debug baseline is only for private Debug validation")
-    if (safExperiment && graph.allTasks.any { it.project == project && it.name == "packageDebug" } && ["libredneck.so","libexhumed.so"].any { !rootProject.file("build/saf-adapters/arm64-v8a/"+it).isFile() }) throw new GradleException("Build SAF adapters first")
+    if (safExperiment && graph.allTasks.any { it.project == project && it.name in ["packageDebug", "packageRelease", "packageDebugBundle", "packageReleaseBundle"] } && ["libredneck.so","libexhumed.so"].any { !rootProject.file("build/saf-adapters/arm64-v8a/"+it).isFile() }) throw new GradleException("Build SAF adapters first")
     if (nbloodSource == null && graph.allTasks.any {
         it.project == project && (it.name in ["packageDebug", "packageRelease", "packageDebugBundle", "packageReleaseBundle"]
                 || it.name in ["bundleDebug", "bundleRelease"])
@@ -104,7 +104,7 @@ android {
             minifyEnabled false
             debuggable false
             buildConfigField "boolean", "DIAGNOSTICS", releaseDiagnostics
-            buildConfigField "boolean", "SAF_EXPERIMENT", "false"
+            buildConfigField "boolean", "SAF_EXPERIMENT", safExperiment.toString()
             externalNativeBuild { cmake { arguments "-DDIAGNOSTICS=OFF" } }
             if (signingFile.isFile()) signingConfig signingConfigs.sharedKey
         }
@@ -125,7 +125,10 @@ android {
                 java.srcDir rootProject.file("${debugDukeBaseline}/java")
             }
         }
-        release { java.srcDirs += ['src/noDiagnostics/java'] }
+        release {
+            if (safExperiment) manifest.srcFile 'src/saf/AndroidManifest.xml'
+            java.srcDirs += ['src/noDiagnostics/java']
+        }
     }
     externalNativeBuild {
         cmake { path file("jni/CMakeLists.txt"); version "3.22.1" }

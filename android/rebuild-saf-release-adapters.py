@@ -1,0 +1,172 @@
+"""Recompile 268-proven legacy SAF adapter inputs against clean Release CMake outputs.
+
+The old RSPs are provenance, not build inputs: every object is rebuilt or mapped
+to the current release compilation database. Only current shared libraries link.
+"""
+import argparse, ctypes, hashlib, json, os, re, subprocess
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+
+def argv(s):
+    f=ctypes.windll.shell32.CommandLineToArgvW
+    f.restype=ctypes.POINTER(ctypes.c_wchar_p)
+    n=ctypes.c_int(); p=f(s,ctypes.byref(n))
+    try:return [p[i] for i in range(n.value)]
+    finally:ctypes.windll.kernel32.LocalFree(p)
+
+def norm(s):return str(s).replace("\\","/")
+def q(s):return '"'+norm(s)+'"'
+def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+def run(args,cwd,log):
+    res=subprocess.run([str(x) for x in args],cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    log.write_bytes(res.stdout)
+    if res.returncode:
+        lines=res.stdout.decode("utf-8",errors="replace").splitlines()
+        print(log.name,"failed", "\n".join([x for x in lines if "error:" in x][-8:] or lines[-10:]),flush=True)
+        raise RuntimeError(str(log))
+
+def main():
+    a=argparse.ArgumentParser()
+    a.add_argument("--commands",required=True,type=Path)
+    a.add_argument("--legacy-reference",required=True,type=Path)
+    a.add_argument("--response-directory",required=True,type=Path)
+    a.add_argument("--stage",required=True,type=Path)
+    a.add_argument("--jobs",type=int,default=2)
+    a.add_argument("--plan",action="store_true")
+    a.add_argument("--compile-only",action="store_true")
+    a.add_argument("--link-only",action="store_true")
+    opt=a.parse_args()
+    cfg=opt.commands.parent
+    cache=(cfg/"CMakeCache.txt").read_text()
+    assert re.search(r'^DIAGNOSTICS:BOOL=OFF$',cache,re.M) and re.search(r'^EDUKE_SHARED_GL4ES:BOOL=ON$',cache,re.M)
+    assert re.search(r'^CMAKE_BUILD_TYPE:STRING=(Release|RelWithDebInfo)$',cache,re.M)
+    lib=Path(re.search(r'^CMAKE_LIBRARY_OUTPUT_DIRECTORY:[^=]+=(.+)$',cache,re.M)[1].strip())
+    rows=json.loads(opt.commands.read_text())
+    mainrows=[r for r in rows if "CMakeFiles/main.dir/" in norm(r["command"])]
+    corerows=[r for r in rows if "CMakeFiles/eduke_core.dir/" in norm(r["command"])]
+    def row_for(name,group="main",suffix=None):
+        candidates=[r for r in (mainrows if group=="main" else corerows) if Path(r["file"]).name==name and (not suffix or norm(r["file"]).endswith(suffix))]
+        if len(candidates)!=1:raise ValueError((name,group,suffix,[r["file"] for r in candidates]))
+        return candidates[0]
+    def obj(r):
+        v=argv(r["command"]);return Path(r["directory"])/v[v.index("-o")+1]
+    menu=row_for("menus.cpp",suffix="/source/duke3d/src/menus.cpp")
+    compiler=Path(argv(menu["command"])[0])
+    stage=opt.stage
+    jobs={}
+    plans={}
+    def compile_job(game,source,legacy=False,row=None,include=None,palette=False,label=None):
+        source=Path(source)
+        if not source.is_file():raise FileNotFoundError(source)
+        r=row or menu
+        target=stage/"objects"/game/(label or (source.name+".o"))
+        log=stage/"logs"/(game+"-"+target.name+".log")
+        args=argv(r["command"])
+        args=[v for v in args if v!="-DEDUKE_TEST_SHADE_RESUME_60=1"]
+        if include:
+            args=[v for v in args if not (v.startswith("-I") and norm(v).endswith("/source/duke3d/src"))]
+            args[1:1]=["-iquote",str(include),"-I"+str(include)]
+        if legacy:args[1:1]=["-DEDUKE_ANDROID_LEGACY_ADAPTER=1"]
+        if palette:
+            compat=include/"android_palette_compat.h"
+            if not compat.is_file():raise FileNotFoundError(compat)
+            args[1:1]=["-include",str(compat)]
+        # Exact current source-specific diagnostics-off flag, not a Debug object.
+        args=[v for v in args if not v.startswith("-DDIAGNOSTICS=")]
+        args[1:1]=["-DDIAGNOSTICS=0"]
+        assert "-DNDEBUG" in args
+        args[args.index("-o")+1]=str(target)
+        args[args.index("-c")+1]=str(source)
+        for flag in ("-MF","-MT"):
+            if flag in args:args[args.index(flag)+1]=str(target)+(".d" if flag=="-MF" else "")
+        if target in jobs:
+            assert jobs[target][0]==args
+        jobs[target]=(args,Path(r["directory"]),log,source)
+        return target
+    special={"fixed-baselayer.cpp-main.o":"baselayer.cpp","main-engine.cpp.o":"engine.cpp",
+        "hash-main.o":"core_hash_adapter.cpp","main-core_md4_adapter.cpp.o":"core_md4_adapter.cpp","new-main.o":"mdsprite.cpp",
+        "fixed-osd.cpp-main.o":"osd.cpp","candidate-main.o":"polymer.cpp","main-sdlayer.cpp.o":"sdlayer.cpp",
+        "main-vorbis.cpp.o":"vorbis.cpp","main-xa.cpp.o":"xa.cpp","main-imgui.cpp.o":"imgui.cpp",
+        "main-imgui_draw.cpp.o":"imgui_draw.cpp","legacy-imgui_impl_opengl3.o":"imgui_impl_opengl3.cpp",
+        "main-imgui_widgets.cpp.o":"imgui_widgets.cpp"}
+    gamepath={"redneck":"rr","exhumed":"exhumed"}
+    for game,folder in gamepath.items():
+        ref=opt.legacy_reference/folder/"src"
+        response=opt.response_directory/(game+"-fixed.rsp")
+        tokens=[x.strip('"') for x in re.findall(r'"[^"]*"|[^\s]+',response.read_text())]
+        result=[]
+        for tok in tokens:
+            if tok.endswith(".so"):
+                name=Path(tok).name
+                if name=="eduke_core-combined.so":name="libeduke_core.so"
+                assert name in ("libSDL2.so","libeduke_core.so","libeduke_gl4es.so","libeduke_menu.so"),name
+                result.append(lib/name);continue
+            if not tok.endswith(".o"):
+                assert tok.startswith("-"),tok
+                result.append(tok);continue
+            old=Path(tok);name=old.name;oldnorm=norm(old)
+            if "CMakeFiles/eduke_core.dir/" in oldnorm:
+                assert name=="pcm_adapter.cpp.o"
+                result.append(obj(row_for("pcm_adapter.cpp","core")));continue
+            if "CMakeFiles/main.dir/" in oldnorm:
+                assert name.endswith(".o")
+                unit=name[:-2]
+                suffix=None
+                if "/source/" in oldnorm:
+                    suffix="/source/"+oldnorm.rsplit("/source/",1)[1][:-2]
+                try: chosen=row_for(unit,suffix=suffix)
+                except ValueError:
+                    # Preserve direct legacy copies from the proven response, but recompile
+                    # from the current Release core when main now obtains the unit there.
+                    chosen=row_for(unit,"core",suffix=suffix)
+                    print("Legacy direct core object:",game,unit,flush=True)
+                result.append(obj(chosen));continue
+            if name in ("bootstrap.o","legacy-driver_sdl.o"):
+                row=row_for("main.cpp",suffix="/android/app/jni/main.cpp") if name=="bootstrap.o" else row_for("driver_sdl.cpp",suffix="/source/audiolib/src/driver_sdl.cpp")
+                result.append(compile_job("shared",row["file"],legacy=True,row=row,label=name));continue
+            if name=="main.o":
+                unit={"runtime-243":"glbuild.cpp","runtime-242":"polymost.cpp","runtime-245":"vfs.cpp"}[old.parent.name]
+                result.append(obj(row_for(unit)));continue
+            if name in special:
+                result.append(obj(row_for(special[name])));continue
+            stem=name[:-2]
+            if old.parent.name==game+"-android-objects":
+                source=ref/(stem if stem.endswith(".cpp") else stem+".cpp")
+            elif old.parent.name in ("shared-menus","exhumed-menu","saf-adapters","menu-music","tile-inspector"):
+                source=old.parent/(stem if stem.endswith(".cpp") else stem+".cpp")
+            else:raise ValueError("Unmapped legacy object "+str(old))
+            pal=(game=="exhumed" and source.stem in ("light","view","exhumed-view"))
+            result.append(compile_job(game,source,include=ref,palette=pal,label=name))
+        assert len(result)==len(tokens)
+        plans[game]=result
+    print("Mapped all legacy RSP entries; compile jobs",len(jobs),"link objects", {g:sum(str(x).endswith('.o') for x in v) for g,v in plans.items()},flush=True)
+    if opt.plan:return
+    stage.mkdir(parents=True,exist_ok=True)
+    (stage/"logs").mkdir(exist_ok=True)
+    for target in jobs:target.parent.mkdir(parents=True,exist_ok=True)
+    manifest={str(target.relative_to(stage)):{"source":str(source),"sha256":sha(source),"flags":args} for target,(args,cwd,log,source) in jobs.items()}
+    manifest_path=stage/"compile-manifest.json"
+    if not opt.link_only:
+        def task(target):
+            args,cwd,log,source=jobs[target]
+            run(args,cwd,log)
+            assert target.is_file()
+            return target.name
+        with ThreadPoolExecutor(max_workers=max(1,min(4,opt.jobs))) as ex:
+            for i,name in enumerate(ex.map(task,jobs),1):
+                if i%10==0 or i==len(jobs):print("Compiled",i,"/",len(jobs),flush=True)
+        manifest_path.write_text(json.dumps(manifest,indent=2),encoding="utf-8")
+    else:
+        assert json.loads(manifest_path.read_text(encoding="utf-8"))==manifest
+        assert all(x.is_file() for x in jobs)
+    if opt.compile_only:return
+    outdir=stage.parent/"saf-adapters"/"arm64-v8a";outdir.mkdir(parents=True,exist_ok=True)
+    for game,plan in plans.items():
+        assert all(x.is_file() for x in plan if isinstance(x,Path)),[str(x) for x in plan if isinstance(x,Path) and not x.is_file()]
+        rsp=stage/(game+"-release.rsp");rsp.write_text("\n".join(q(x) if isinstance(x,Path) else x for x in plan),encoding="utf-8")
+        full=stage/("lib"+game+"-full.so");output=outdir/("lib"+game+".so")
+        run([compiler,"--target=aarch64-none-linux-android24","@"+str(rsp),"-Wl,-soname,lib"+game+".so","-o",full],cfg,stage/"logs"/(game+"-link.log"))
+        run([compiler.with_name("llvm-strip.exe"),"--strip-unneeded","-o",output,full],cfg,stage/"logs"/(game+"-strip.log"))
+        print(game,output.stat().st_size,sha(output),flush=True)
+
+if __name__=="__main__":main()

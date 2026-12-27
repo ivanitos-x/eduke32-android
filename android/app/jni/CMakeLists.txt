@@ -114,6 +114,10 @@ target_include_directories(main PRIVATE
     "${EDUKE_ROOT}/source/voidwrap/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../third_party/gl4es/include")
 eduke_configure_build_client(main DEBUGGINGAIDS=0 EDUKE32_ANDROID_MENU=1)
+if(EDUKE_SHARED_GL4ES)
+    # Keep the tested four-admitted-frame focus recovery, never a persistent cap.
+    target_compile_definitions(main PRIVATE EDUKE_TEST_SHADE_RESUME_60=1)
+endif()
 endif()
 
 set(NBLOOD_SOURCE_DIR "" CACHE PATH "Pinned NBlood source checkout")
@@ -137,10 +141,12 @@ target_include_directories(voidsw PRIVATE
     "${EDUKE_ROOT}/source/duke3d/src"
     "${CMAKE_CURRENT_LIST_DIR}/../../third_party/gl4es/include")
 eduke_configure_build_client(voidsw EDUKE_ANDROID_LEGACY_ADAPTER=1 EDUKE_ANDROID_VOIDSW=1)
-if(EDUKE_TEST_SW_3338_PADDED_ART)
-    if(NOT EDUKE_SHARED_GL4ES OR NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
-        message(FATAL_ERROR "SW padded ART test requires shared GL4ES SAF Debug")
+if(EDUKE_TEST_SW_3338_PADDED_ART OR (EDUKE_SHARED_GL4ES AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug"))
+    if(NOT EDUKE_SHARED_GL4ES)
+        message(FATAL_ERROR "SW padded ART compatibility requires shared GL4ES")
     endif()
+    # Preserve the scoped compatibility workaround used by the accepted SAF Debug.
+    # Optional NPOT traces remain Debug-only and disabled in Release.
     target_compile_definitions(voidsw PRIVATE EDUKE_TEST_SW_3338_PADDED_ART=1)
 endif()
 if(EDUKE_TEST_SW_NPOT_TRACE)
