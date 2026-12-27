@@ -1315,6 +1315,18 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
         "    buildgl_bindSamplerObject(0, 0);\n    buildgl_setDisabled(GL_TEXTURE_2D);\n    if (skyCull) buildgl_setEnabled(GL_CULL_FACE);\n}\n\nstatic void         polymer_drawskybox"
         polymer_contents "${polymer_contents}")
     set(polymer_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-polymer.cpp")
+    set(light_order_original [=[    std::sort(androidOrderedLights, androidOrderedLights + androidOrderedLightCount,
+        [](int16_t a, int16_t b) {
+            return prlights[a].priority != prlights[b].priority
+                ? prlights[a].priority < prlights[b].priority : a < b;
+        });]=])
+    string(FIND "@{polymer_contents}" "@{light_order_original}" light_order_position)
+    if(light_order_position LESS 0)
+        message(FATAL_ERROR "NBlood Polymer light order changed; revalidate shared sorting")
+    endif()
+    string(REPLACE "@{light_order_original}" [=[    AndroidSortLightIds(androidOrderedLights, androidOrderedLightCount, &prlights,
+                        sizeof(prlights[0]), offsetof(_prlight, priority));]=] polymer_contents "${polymer_contents}")
+    string(PREPEND polymer_contents "#include \"${EDUKE_ROOT}/source/build/include/android_light_sort.h\"\n")
     nblood_diagnostics(polymer_contents)
     file(CONFIGURE OUTPUT "${polymer_generated}" CONTENT "${polymer_contents}" @ONLY)
     target_sources(nblood PRIVATE "${polymer_generated}")

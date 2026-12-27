@@ -24,6 +24,8 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 */
 //-------------------------------------------------------------------------
 
+#define PANEL_FONT_G 3636 // Green health and ammo digits, 0 through 9.
+
 #define TEXT_INFO_TIME (3)
 #define TEXT_INFO_X (16)
 //#define TEXT_INFO_Y (20)

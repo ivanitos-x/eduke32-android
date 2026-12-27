@@ -1826,60 +1826,11 @@ bool ImGui::SplitterBehavior(const ImRect& bb, ImGuiID id, ImGuiAxis axis, float
     return held;
 }
 
-static int IMGUI_CDECL ShrinkWidthItemComparer(const void* lhs, const void* rhs)
-{
-    const ImGuiShrinkWidthItem* a = (const ImGuiShrinkWidthItem*)lhs;
-    const ImGuiShrinkWidthItem* b = (const ImGuiShrinkWidthItem*)rhs;
-    if (int d = (int)(b->Width - a->Width))
-        return d;
-    return b->Index - a->Index;
-}
+#include "imgui_cpu_layout.inl"
 
-// Shrink excess width from a set of item, by removing width from the larger items first.
-// Set items Width to -1.0f to disable shrinking this item.
 void ImGui::ShrinkWidths(ImGuiShrinkWidthItem* items, int count, float width_excess, float width_min)
 {
-    if (count == 1)
-    {
-        if (items[0].Width >= 0.0f)
-            items[0].Width = ImMax(items[0].Width - width_excess, width_min);
-        return;
-    }
-    ImQsort(items, (size_t)count, sizeof(ImGuiShrinkWidthItem), ShrinkWidthItemComparer); // Sort largest first, smallest last.
-    int count_same_width = 1;
-    while (width_excess > 0.001f && count_same_width < count)
-    {
-        while (count_same_width < count && items[0].Width <= items[count_same_width].Width)
-            count_same_width++;
-        float max_width_to_remove_per_item = (count_same_width < count && items[count_same_width].Width >= 0.0f) ? (items[0].Width - items[count_same_width].Width) : (items[0].Width - 1.0f);
-        max_width_to_remove_per_item = ImMin(items[0].Width - width_min, max_width_to_remove_per_item);
-        if (max_width_to_remove_per_item <= 0.0f)
-            break;
-        float base_width_to_remove_per_item = ImMin(width_excess / count_same_width, max_width_to_remove_per_item);
-        for (int item_n = 0; item_n < count_same_width; item_n++)
-        {
-            float width_to_remove_for_this_item = ImMin(base_width_to_remove_per_item, items[item_n].Width - width_min);
-            items[item_n].Width -= width_to_remove_for_this_item;
-            width_excess -= width_to_remove_for_this_item;
-        }
-    }
-
-    // Round width and redistribute remainder
-    // Ensure that e.g. the right-most tab of a shrunk tab-bar always reaches exactly at the same distance from the right-most edge of the tab bar separator.
-    width_excess = 0.0f;
-    for (int n = 0; n < count; n++)
-    {
-        float width_rounded = ImTrunc(items[n].Width);
-        width_excess += items[n].Width - width_rounded;
-        items[n].Width = width_rounded;
-    }
-    while (width_excess > 0.0f)
-        for (int n = 0; n < count && width_excess > 0.0f; n++)
-        {
-            float width_to_add = ImMin(items[n].InitialWidth - items[n].Width, 1.0f);
-            items[n].Width += width_to_add;
-            width_excess -= width_to_add;
-        }
+    AndroidImShrinkWidths(items, count, width_excess, width_min);
 }
 
 //-------------------------------------------------------------------------

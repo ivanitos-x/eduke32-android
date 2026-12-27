@@ -15,6 +15,7 @@
 #include "android_linked_water.h"
 #include "polymer_android_visibility.h"
 #include "polymer_android_shear.h"
+#include "android_light_sort.h"
 #include <algorithm>
 #endif
 
@@ -409,11 +410,8 @@ static void polymer_androidlightorder(void)
             if (prlights[id].priority < pr_maxlightpriority)
                 androidOrderedLights[androidOrderedLightCount++] = id;
         }
-    std::sort(androidOrderedLights, androidOrderedLights + androidOrderedLightCount,
-        [](int16_t a, int16_t b) {
-            return prlights[a].priority != prlights[b].priority
-                ? prlights[a].priority < prlights[b].priority : a < b;
-        });
+    AndroidSortLightIds(androidOrderedLights, androidOrderedLightCount, &prlights,
+                        sizeof(prlights[0]), offsetof(_prlight, priority));
     androidOrderedLightPriority = pr_maxlightpriority;
     androidLightOrderDirty = false;
 }

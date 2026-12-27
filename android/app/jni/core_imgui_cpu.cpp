@@ -19,3 +19,4 @@
 #include "../../../source/imgui/src/imgui_cpu_paths.inl"
 #include "../../../source/imgui/src/imgui_cpu_colors.inl"
 #include "../../../source/imgui/src/imgui_cpu_numeric.inl"
+#include "../../../source/imgui/src/imgui_cpu_layout.inl"

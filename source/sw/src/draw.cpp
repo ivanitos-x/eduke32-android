@@ -55,6 +55,9 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "interpso.h"
 #include "sector.h"
 #include "config.h"
+#ifdef EDUKE_ANDROID_VOIDSW
+#include "android_menu_runtime.h"
+#endif
 #if defined(__ANDROID__) && DIAGNOSTICS
 #include "android_probe.h"
 #include "android_tile_inspector.h"
@@ -1403,6 +1406,44 @@ CircleCamera(int *nx, int *ny, int *nz, short *vsect, int *nq16ang, short horiz)
     *nq16ang = fix16_from_int(ang);
 }
 
+#ifdef EDUKE_ANDROID_VOIDSW
+// Same art, palette, spacing and left-aligned virtual coordinates as DisplayMiniBarNumber.
+// The Android FPS layout defines the center of the complete number.
+static void SW_DrawHudFps(int fps)
+{
+    if (xdim <= 0 || ydim <= 0)
+        return;
+    auto const pos = AndroidGetFpsPosition(xdim, ydim);
+    char digits[12];
+    sprintf(digits, "%d", fps < 0 ? 0 : fps);
+    int width = 0, height = 0;
+    for (char const* p = digits; *p; ++p)
+    {
+        auto const size = tilesiz[PANEL_FONT_G + (*p - '0')];
+        width += size.x + (p != digits);
+        if (height < size.y)
+            height = size.y;
+    }
+
+    int const span = int(240LL * xdim / ydim);
+    int const w = width * pos.zoom, h = height * pos.zoom;
+    int x = (pos.x << 16) - w / 2;
+    int y = (pos.y << 16) - h / 2;
+    if (x + w > (span << 16)) x = (span << 16) - w;
+    if (y + h > (200 << 16)) y = (200 << 16) - h;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    for (char const* p = digits; *p; ++p)
+    {
+        int const tile = PANEL_FONT_G + (*p - '0');
+        rotatesprite(x, y, pos.zoom, 0, tile, 0, 0,
+                     ROTATE_SPRITE_SCREEN_CLIP | ROTATE_SPRITE_CORNER | RS_ALIGN_L,
+                     0, 0, xdim - 1, ydim - 1);
+        x += (tilesiz[tile].x + 1) * pos.zoom;
+    }
+}
+#endif
+
 void PrintLocationInfo(PLAYERp pp)
 {
 #define Y_STEP 7
@@ -1415,12 +1456,23 @@ void PrintLocationInfo(PLAYERp pp)
     if (LocationInfo)
     {
 
+        static int fps = 0;
         i = (int32_t) totalclock;
-        if (i != frameval[framecnt])
+        bool const sampled = i != frameval[framecnt];
+        if (sampled)
         {
-            sprintf(buffer, "FPS: %d", ((120 * AVERAGEFRAMES) / (i - frameval[framecnt])) + f_c);
-            printext256(x, y, 1, -1, buffer, 1);
+            fps = ((120 * AVERAGEFRAMES) / (i - frameval[framecnt])) + f_c;
             frameval[framecnt] = i;
+        }
+#ifdef EDUKE_ANDROID_VOIDSW
+        if (LocationInfo == 1)
+            SW_DrawHudFps(fps); // Keep the last sample visible between clock ticks.
+        else
+#endif
+        if (sampled)
+        {
+            sprintf(buffer, "FPS: %d", fps);
+            printext256(x, y, 1, -1, buffer, 1);
         }
 
         framecnt = ((framecnt + 1) & (AVERAGEFRAMES - 1));
