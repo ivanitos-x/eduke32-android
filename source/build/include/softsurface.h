@@ -11,8 +11,7 @@
 #include "compat.h"
 
 // Initialize the softsurface with the Software renderer's buffer resolution.
-// If the Software renderer's resolution and the actual resolution don't match,
-//  softsurface will still render at the full size of the screen.
+// The destination may be wider or narrower, but must be at least as tall.
 // If a surface already exists, softsurface_destroy() will be automatically called before re-initializing.
 // Returns whether or not the softsurface could be successfully initialized.
 bool softsurface_initialize(vec2_t bufferResolution,
@@ -43,5 +42,6 @@ vec2_t softsurface_getDestinationBufferResolution();
 // If the surface is not initialized, the function returns immediately.
 void softsurface_blitBuffer(uint32_t* destBuffer,
                             uint32_t destBpp);
+void softsurface_blitBuffer(void* destBuffer, uint32_t destBpp, size_t destPitchBytes);
 
 #endif /* SOFTSURFACE_H_ */

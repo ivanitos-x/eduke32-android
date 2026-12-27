@@ -2523,7 +2523,7 @@ void videoShowFrame(int32_t w)
     }
 #endif
     if (SDL_MUSTLOCK(sdl_surface)) SDL_LockSurface(sdl_surface);
-    softsurface_blitBuffer((uint32_t*) sdl_surface->pixels, sdl_surface->format->BitsPerPixel);
+    softsurface_blitBuffer(sdl_surface->pixels, sdl_surface->format->BitsPerPixel, sdl_surface->pitch);
     if (SDL_MUSTLOCK(sdl_surface)) SDL_UnlockSurface(sdl_surface);
 #if SDL_MAJOR_VERSION >= 2
 #if defined(__ANDROID__) && DIAGNOSTICS
