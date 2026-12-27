@@ -20,20 +20,9 @@ code = r'''
 package com.codex.eduke32;
 import java.util.*;
 import java.io.File;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 public class SelectionTest {
-    interface Click {void onClick(Dialog dialog,int which);}
     static class Dialog { boolean showing=true; void dismiss(){showing=false;} }
-    Click confirm;
-    class Builder {
-        Builder setTitle(String t){return this;}
-        Builder setMessage(String t){return this;}
-        Builder setNegativeButton(String t, Click c){return this;}
-        Builder setPositiveButton(String t, Click c){confirm=c;return this;}
-        void show(){}
-    }
-    Builder batchDialog(){return new Builder();}
     static class Toast {
         static final int LENGTH_LONG=1;
         static Toast makeText(Object c,String s,int t){return new Toast();}
@@ -91,8 +80,7 @@ public class SelectionTest {
     static class SafReadTree {
         SafReadTree(Object o,Uri u){}
         SafReadTree resourceTree(){return this;}
-        static boolean missing;
-        void readText(String name,int limit) throws IOException { if(missing)throw new IOException(); }
+        void readText(String name,int limit) {}
         static boolean covers(Uri u,Uri v){
             return ScopedBackupPolicy.covers(u.getAuthority(),DocumentsContract.getTreeDocumentId(u),DocumentsContract.getTreeDocumentId(v));
         }
@@ -210,44 +198,10 @@ code += r'''
         c.chooseGameFolder();
         assert c.picker.initial.id.equals("primary:Mods/SSTTC");
         c.onActivityResult(PICK_SAF_FOLDER,0,null);
-        String saved=entries.toString();
-        String twins=other.toString()+entries.get("SSTTC").toString();
-        String priorSettings=settings.toString();
-        c.pickPresetFolder("Imperium",entries.get("Imperium"));
-        c.onActivityResult(PICK_SAF_RELINK,RESULT_OK,new Intent(tree("Imperium")));
-        assert c.confirm!=null && saved.equals(entries.toString()) && priorSettings.equals(settings.toString());
-        c.confirm=null; // cancel confirmation
-        c.pickPresetFolder("Imperium",entries.get("Imperium"));
-        c.save(state);
-        c=new SelectionTest();c.restore(state);
-        c.onActivityResult(PICK_SAF_RELINK,RESULT_OK,new Intent(tree("Imperium")));
-        SafReadTree.missing=true;
-        c.confirm.onClick(null,0);
-        SafReadTree.missing=false;
-        assert c.errors==1 && saved.equals(entries.toString()) && priorSettings.equals(settings.toString());
-        c.errors=0;
-        c.pickPresetFolder("Imperium",entries.get("Imperium"));
-        c.onActivityResult(PICK_SAF_RELINK,RESULT_OK,new Intent(tree("Imperium")){int getFlags(){return 0;}});
-        c.confirm.onClick(null,0);
-        assert c.errors==1 && saved.equals(entries.toString()) && priorSettings.equals(settings.toString());
-        c.errors=0;
-        c.pickPresetFolder("Imperium",entries.get("Imperium"));
-        c.onActivityResult(PICK_SAF_RELINK,RESULT_OK,new Intent(tree("Imperium")));
-        c.confirm.onClick(null,0);
-        assert c.label.equals("primary:Mods/Imperium");
-        assert entries.get("Imperium").get("saf_uri").equals(tree("Imperium"));
-        assert settings.get("duke3d_builtin_saf_tree").equals(tree("DNF"));
-        assert settings.get("duke3d_batch").equals("Imperium.bat");
-        assert twins.equals(other.toString()+entries.get("SSTTC").toString());
-        c.pickPresetFolder("lower",other);
-        c.onActivityResult(PICK_SAF_RELINK,RESULT_OK,new Intent(tree("DNF")));
-        other.put("name","concurrent");
-        c.confirm.onClick(null,0);
-        assert c.errors==1 && other.get("saf_uri").equals(tree("SSTTC"));
-        c.pickPresetFolder("lower",other);
-        c.onActivityResult(PICK_SAF_RELINK,RESULT_OK,new Intent(tree("DNF")));
-        c.confirm.onClick(null,0);
-        assert c.label.equals("primary:Mods/Imperium") && other.get("saf_uri").equals(tree("DNF"));
+        assert entries.get("Imperium").get("saf_uri").equals(tree("SSTTC"));
+        // Separate Save As fixture with distinct source and destination folders.
+        entries.get("Imperium").put("saf_uri",tree("Imperium"));
+        c.click("Imperium");
         c.saveNamedPreset("Imperium","IMPERIUM","duke3d",true,tree("SSTTC"),null,"");
         assert entries.get("Imperium").get("saf_uri").equals(tree("Imperium"));
         String keep=entries.toString();
@@ -272,7 +226,7 @@ code += r'''
         assert entries.get(newest).get("saf_uri").equals(tree("SSTTC"));
         c.click("Imperium");c.chooseGameFolder();
         assert c.picker.initial.id.equals("primary:Mods/Imperium");
-        System.out.println("PASS relink active/inactive, cancel, stale edits, rename, save-as, picker");
+        System.out.println("PASS cancel, stale edits, rename, save-as, picker");
     }
 }
 '''
