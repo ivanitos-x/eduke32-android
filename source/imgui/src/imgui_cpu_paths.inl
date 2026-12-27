@@ -36,6 +36,11 @@ void AndroidImPathEllipticalArcTo(ImVector<ImVec2>& path, const ImDrawListShared
 void AndroidImPathBezierCubicCurveTo(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, const ImVec2& p2, const ImVec2& p3, const ImVec2& p4, int num_segments);
 void AndroidImPathBezierQuadraticCurveTo(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, const ImVec2& p2, const ImVec2& p3, int num_segments);
 void AndroidImPathRect(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, const ImVec2& a, const ImVec2& b, float rounding, ImDrawFlags flags);
+void AndroidImPathPolygon(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, const ImVec2& p1, const ImVec2& p2, const ImVec2& p3, const ImVec2* p4);
+void AndroidImPathRound(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, const ImVec2& center, float radius, int num_segments, bool clamp_segments);
+void AndroidImPathClosedEllipse(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, const ImVec2& center, const ImVec2& radius, float rot, int num_segments);
+float AndroidImPathCheckMark(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, ImVec2 pos, float sz);
+void AndroidImPathRangeH(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, const ImRect& rect, const ImVec2& p0, const ImVec2& p1, float rounding);
 }
 #else
 #ifdef EDUKE_IMGUI_CPU_IMPL
@@ -378,5 +383,114 @@ IM_CPU_FN void AndroidImPathRect(ImVector<ImVec2>& path, const ImDrawListSharedD
 {
     ImPathBuilder{path, data, grow}.PathRect(a, b, rounding, flags);
 }
+
+IM_CPU_FN void AndroidImPathPolygon(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, const ImVec2& p1, const ImVec2& p2, const ImVec2& p3, const ImVec2* p4)
+{
+    ImPathBuilder builder{path, data, grow};
+    builder.push_back(p1);
+    builder.push_back(p2);
+    builder.push_back(p3);
+    if (p4)
+        builder.push_back(*p4);
+}
+
+IM_CPU_FN void AndroidImPathRound(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, const ImVec2& center, float radius, int num_segments, bool clamp_segments)
+{
+    ImPathBuilder builder{path, data, grow};
+    if (num_segments <= 0)
+    {
+        builder._PathArcToFastEx(center, radius, 0, IM_DRAWLIST_ARCFAST_SAMPLE_MAX, 0);
+        path.Size--;
+        return;
+    }
+    // Circles clamp explicit counts. Regular polygons honor the requested count.
+    if (clamp_segments)
+        num_segments = ImClamp(num_segments, 3, IM_DRAWLIST_CIRCLE_AUTO_SEGMENT_MAX);
+    const float a_max = (IM_PI * 2.0f) * ((float)num_segments - 1.0f) / (float)num_segments;
+    builder.PathArcTo(center, radius, 0.0f, a_max, num_segments - 1);
+}
+
+IM_CPU_FN void AndroidImPathClosedEllipse(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, const ImVec2& center, const ImVec2& radius, float rot, int num_segments)
+{
+    ImPathBuilder builder{path, data, grow};
+    if (num_segments <= 0)
+        num_segments = builder._CalcCircleAutoSegmentCount(ImMax(radius.x, radius.y)); // A bit pessimistic, maybe there's a better computation to do here.
+
+    // Because we are filling a closed shape we remove 1 from the count of segments/points
+    const float a_max = IM_PI * 2.0f * ((float)num_segments - 1.0f) / (float)num_segments;
+    builder.PathEllipticalArcTo(center, radius, rot, 0.0f, a_max, num_segments - 1);
+}
+
+IM_CPU_FN float AndroidImPathCheckMark(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, ImVec2 pos, float sz)
+{
+    ImPathBuilder builder{path, data, grow};
+    float thickness = ImMax(sz / 5.0f, 1.0f);
+    sz -= thickness * 0.5f;
+    pos += ImVec2(thickness * 0.25f, thickness * 0.25f);
+
+    float third = sz / 3.0f;
+    float bx = pos.x + third;
+    float by = pos.y + sz - third * 0.5f;
+    builder.push_back(ImVec2(bx - third, by - third));
+    builder.push_back(ImVec2(bx, by));
+    builder.push_back(ImVec2(bx + third * 2.0f, by - third * 2.0f));
+    return thickness;
+}
+
+static inline float ImAcos01(float x)
+{
+    if (x <= 0.0f) return IM_PI * 0.5f;
+    if (x >= 1.0f) return 0.0f;
+    return ImAcos(x);
+    //return (-0.69813170079773212f * x * x - 0.87266462599716477f) * x + 1.5707963267948966f; // Cheap approximation, may be enough for what we do.
+}
+
+IM_CPU_FN void AndroidImPathRangeH(ImVector<ImVec2>& path, const ImDrawListSharedData* data, ImPathGrow grow, const ImRect& rect, const ImVec2& p0, const ImVec2& p1, float rounding)
+{
+    ImPathBuilder builder{path, data, grow};
+    rounding = ImClamp(ImMin((rect.Max.x - rect.Min.x) * 0.5f, (rect.Max.y - rect.Min.y) * 0.5f) - 1.0f, 0.0f, rounding);
+    const float inv_rounding = 1.0f / rounding;
+    const float arc0_b = ImAcos01(1.0f - (p0.x - rect.Min.x) * inv_rounding);
+    const float arc0_e = ImAcos01(1.0f - (p1.x - rect.Min.x) * inv_rounding);
+    const float half_pi = IM_PI * 0.5f; // We will == compare to this because we know this is the exact value ImAcos01 can return.
+    const float x0 = ImMax(p0.x, rect.Min.x + rounding);
+    if (arc0_b == arc0_e)
+    {
+        builder.push_back(ImVec2(x0, p1.y));
+        builder.push_back(ImVec2(x0, p0.y));
+    }
+    else if (arc0_b == 0.0f && arc0_e == half_pi)
+    {
+        builder.PathArcToFast(ImVec2(x0, p1.y - rounding), rounding, 3, 6); // BL
+        builder.PathArcToFast(ImVec2(x0, p0.y + rounding), rounding, 6, 9); // TR
+    }
+    else
+    {
+        builder.PathArcTo(ImVec2(x0, p1.y - rounding), rounding, IM_PI - arc0_e, IM_PI - arc0_b, 0); // BL
+        builder.PathArcTo(ImVec2(x0, p0.y + rounding), rounding, IM_PI + arc0_b, IM_PI + arc0_e, 0); // TR
+    }
+    if (p1.x > rect.Min.x + rounding)
+    {
+        const float arc1_b = ImAcos01(1.0f - (rect.Max.x - p1.x) * inv_rounding);
+        const float arc1_e = ImAcos01(1.0f - (rect.Max.x - p0.x) * inv_rounding);
+        const float x1 = ImMin(p1.x, rect.Max.x - rounding);
+        if (arc1_b == arc1_e)
+        {
+            builder.push_back(ImVec2(x1, p0.y));
+            builder.push_back(ImVec2(x1, p1.y));
+        }
+        else if (arc1_b == 0.0f && arc1_e == half_pi)
+        {
+            builder.PathArcToFast(ImVec2(x1, p0.y + rounding), rounding, 9, 12); // TR
+            builder.PathArcToFast(ImVec2(x1, p1.y - rounding), rounding, 0, 3);  // BR
+        }
+        else
+        {
+            builder.PathArcTo(ImVec2(x1, p0.y + rounding), rounding, -arc1_e, -arc1_b, 0); // TR
+            builder.PathArcTo(ImVec2(x1, p1.y - rounding), rounding, +arc1_b, +arc1_e, 0); // BR
+        }
+    }
+}
+
 #undef IM_CPU_FN
 #endif

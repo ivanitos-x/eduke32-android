@@ -1515,6 +1515,9 @@ static inline void  normalize(float *vec)
 }
 #endif
 
+#ifdef __ANDROID__
+#include "android_md3_bounds_adapter.inc"
+#else
 static void      md3postload_common(md3model_t *m)
 {
     int         framei, surfi, verti;
@@ -1616,6 +1619,7 @@ static void      md3postload_common(md3model_t *m)
         ++framei;
     }
 }
+#endif
 
 #ifdef POLYMER
 // pre-check success of conversion since it must not fail later.
