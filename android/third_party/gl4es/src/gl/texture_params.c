@@ -913,7 +913,7 @@ void realize_textures(int drawing) {
 #endif
     for (int i=0; i<glstate->bound_changed; i++) {
         // get highest priority texture unit
-        int tmp = glstate->enable.texture[glstate->texture.active];
+        int tmp = glstate->enable.texture[i];
         int tgt = ENABLED_TEX2D; // default to TEX2D
         if(IS_TEX3D(tmp))
             tgt = ENABLED_TEX3D;
@@ -985,6 +985,10 @@ void realize_textures(int drawing) {
                 if(!tex->mipmap_auto) {
                     // should check if glGenerateMipmap exist, and fall back to no mipmap if not
                     LOAD_GLES2_OR_OES(glGenerateMipmap);
+                    if(glstate->gleshard->active!=i) {
+                        glstate->gleshard->active = i;
+                        gles_glActiveTexture(GL_TEXTURE0+i);
+                    }
                     gles_glGenerateMipmap(GL_TEXTURE_2D);
                 }
                 tex->mipmap_done = 1;
