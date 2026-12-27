@@ -53,7 +53,17 @@ set_target_properties(eduke_colmatch_adapter PROPERTIES POSITION_INDEPENDENT_COD
 target_include_directories(eduke_colmatch_adapter PRIVATE "${EDUKE_ROOT}/source/build/include")
 target_compile_options(eduke_colmatch_adapter PRIVATE -funsigned-char -fno-strict-aliasing)
 
+add_library(eduke_tilepacker_adapter OBJECT tilepacker_adapter.cpp)
+set_target_properties(eduke_tilepacker_adapter PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(eduke_tilepacker_adapter PRIVATE $<TARGET_PROPERTY:eduke_core,INCLUDE_DIRECTORIES>)
+target_link_libraries(eduke_tilepacker_adapter PRIVATE SDL2)
+target_compile_definitions(eduke_tilepacker_adapter PRIVATE USE_OPENGL=1 SDL_TARGET=2 RENDERTYPESDL=1 NOASM=1 DEBUGGINGAIDS=0)
+target_compile_options(eduke_tilepacker_adapter PRIVATE -funsigned-char -fno-strict-aliasing)
+
 if(TARGET nblood)
+    if(NBLOOD_POLYMER_PROBE)
+        target_sources(nblood PRIVATE $<TARGET_OBJECTS:eduke_tilepacker_adapter>)
+    endif()
     foreach(file IN ITEMS build/src/colmatch.cpp build/include/colmatch.h)
         set(upstream "${blood_root}/${file}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${upstream}")

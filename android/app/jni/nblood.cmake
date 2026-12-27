@@ -1442,7 +1442,7 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
        OR NOT blood_tilepacker_header_hash STREQUAL "414ea71335eaf494c120b5202771fe28f1a0fd48441f0e57de08d76920756bba")
         message(FATAL_ERROR "Revalidate NBlood atlas packing before sharing the corrected implementation")
     endif()
-    target_sources(nblood PRIVATE "${glbuild_generated}" "${EDUKE_ROOT}/source/build/src/tilepacker.cpp")
+    target_sources(nblood PRIVATE "${glbuild_generated}")
     foreach(shader polymost1Frag polymost1Vert)
         file(READ "${blood_root}/build/src/${shader}.glsl" shader_source)
         set(shader_cpp "${CMAKE_CURRENT_BINARY_DIR}/nblood-${shader}.cpp")

@@ -8,33 +8,10 @@
 
 #include "compat.h"
 #include "build.h"
-#include "tilepacker.h"
-
-typedef struct TreeNode
-{
-    struct TreeNode *pParent, *pChild0, *pChild1;
-    TileRect rect;
-    uint32_t maxSide;
-    uint32_t tileUID;
-} TreeNode;
-
-// allocate all the memory we could ever need up front to avoid dynamic allocation
-#define NUM_NON_ROOT_NODES (MAXPACKEDTILES*2)
-#define NUM_NODES (NUM_NON_ROOT_NODES+MAXTILESHEETS)
-TreeNode nodes[NUM_NODES];
-uint32_t heapNodes = 0;
-uint32_t nextTreeNodeIndex = NUM_NON_ROOT_NODES-1;
-
-Tile tiles[MAXPACKEDTILES];
-
-// node rejection queue implemented using a circular buffer
-#define MAX_REJECTS (MAXPACKEDTILES-1)
-TreeNode rejectQueue[MAX_REJECTS];
-uint32_t rejectQueueHeadIndex = 0;
-uint32_t numRejected = 0;
+#include "tilepacker_context.h"
 
 #if 0
-static void maxheap_bubbleUp(uint32_t nodeIndex)
+static void maxheap_bubbleUp(TilepackerContext const *state, uint32_t nodeIndex)
 {
     while (true)
     {
@@ -44,23 +21,25 @@ static void maxheap_bubbleUp(uint32_t nodeIndex)
         }
 
         uint32_t parentIndex = (nodeIndex-1)/2;
-        if (nodes[parentIndex].maxSide >= nodes[nodeIndex].maxSide)
+        if (state->nodes[parentIndex].maxSide >= state->nodes[nodeIndex].maxSide)
         {
             return;
         }
 
         // bubble up
-        TreeNode temp = nodes[nodeIndex];
-        nodes[nodeIndex] = nodes[parentIndex];
-        nodes[parentIndex] = temp;
+        TreeNode temp = state->nodes[nodeIndex];
+        state->nodes[nodeIndex] = state->nodes[parentIndex];
+        state->nodes[parentIndex] = temp;
 
         nodeIndex = parentIndex;
     }
 }
 #endif
 
-static void maxheap_bubbleDown(uint32_t nodeIndex)
+static void maxheap_bubbleDown(TilepackerContext const *state, uint32_t nodeIndex)
 {
+    auto &heapNodes = *state->heapNodes;
+
     while (true)
     {
         uint32_t largestChildIndex = 2*nodeIndex + 1;
@@ -71,68 +50,74 @@ static void maxheap_bubbleDown(uint32_t nodeIndex)
 
         uint32_t rightChildIndex = largestChildIndex+1;
         if (rightChildIndex < heapNodes &&
-            nodes[rightChildIndex].maxSide > nodes[largestChildIndex].maxSide)
+            state->nodes[rightChildIndex].maxSide > state->nodes[largestChildIndex].maxSide)
         {
             largestChildIndex = rightChildIndex;
         }
 
-        if (nodes[largestChildIndex].maxSide <= nodes[nodeIndex].maxSide)
+        if (state->nodes[largestChildIndex].maxSide <= state->nodes[nodeIndex].maxSide)
         {
             return;
         }
 
         // bubble down
-        TreeNode temp = nodes[nodeIndex];
-        nodes[nodeIndex] = nodes[largestChildIndex];
-        nodes[largestChildIndex] = temp;
+        TreeNode temp = state->nodes[nodeIndex];
+        state->nodes[nodeIndex] = state->nodes[largestChildIndex];
+        state->nodes[largestChildIndex] = temp;
 
         nodeIndex = largestChildIndex;
     }
 }
 
-static void maxheap_buildHeap()
+static void maxheap_buildHeap(TilepackerContext const *state)
 {
+    auto &heapNodes = *state->heapNodes;
+
     if (heapNodes > 1)
     for (int i = (heapNodes-2)/2; i >= 0; --i)
     {
-        maxheap_bubbleDown(i);
+        maxheap_bubbleDown(state, i);
     }
 }
 
-static TreeNode* maxheap_pop()
+static TreeNode* maxheap_pop(TilepackerContext const *state)
 {
+    auto &heapNodes = *state->heapNodes;
+
     if (heapNodes == 0)
     {
         return NULL;
     }
 
     // swap the root and the last node
-    TreeNode temp = nodes[0];
-    nodes[0] = nodes[heapNodes-1];
-    nodes[heapNodes-1] = temp;
+    TreeNode temp = state->nodes[0];
+    state->nodes[0] = state->nodes[heapNodes-1];
+    state->nodes[heapNodes-1] = temp;
     --heapNodes;
 
-    maxheap_bubbleDown(0);
+    maxheap_bubbleDown(state, 0);
 
-    return nodes+heapNodes;
+    return state->nodes+heapNodes;
 }
 
-static TreeNode* maxheap_reserveNode(TreeNode *pParent,
+static TreeNode* maxheap_reserveNode(TilepackerContext const *state, TreeNode *pParent,
                                      TreeNode *pChild0,
                                      TreeNode *pChild1,
                                      TileRect rectangle,
                                      uint32_t tileUID)
 {
+    auto &heapNodes = *state->heapNodes;
+    auto &nextTreeNodeIndex = *state->nextTreeNodeIndex;
+
     if (heapNodes == nextTreeNodeIndex+1)
     {
         // our tree and heap are going to collide
-#ifdef DEBUGGINGAIDS
-        OSD_Printf("tilepacker: maxheap_reserveNode(): out of nodes\n");
-#endif
+        if (state->warning)
+            state->warning("tilepacker: maxheap_reserveNode(): out of nodes\n");
         return NULL;
     }
 
-    nodes[heapNodes] = {(TreeNode*) pParent,
+    state->nodes[heapNodes] = {(TreeNode*) pParent,
                         (TreeNode*) pChild0,
                         (TreeNode*) pChild1,
                         rectangle,
@@ -140,25 +125,27 @@ static TreeNode* maxheap_reserveNode(TreeNode *pParent,
                         tileUID};
     ++heapNodes;
 
-    return nodes+heapNodes-1;
+    return state->nodes+heapNodes-1;
 }
 
-static TreeNode* kdtree_reserveNode(TreeNode *pParent,
+static TreeNode* kdtree_reserveNode(TilepackerContext const *state, TreeNode *pParent,
                                     TreeNode *pChild0,
                                     TreeNode *pChild1,
                                     TileRect rectangle,
                                     uint32_t tileUID)
 {
+    auto &heapNodes = *state->heapNodes;
+    auto &nextTreeNodeIndex = *state->nextTreeNodeIndex;
+
     if (nextTreeNodeIndex == heapNodes-1)
     {
         // our tree and heap are going to collide
-#ifdef DEBUGGINGAIDS
-        OSD_Printf("tilepacker: kdtree_reserveNode(): out of nodes\n");
-#endif
+        if (state->warning)
+            state->warning("tilepacker: kdtree_reserveNode(): out of nodes\n");
         return NULL;
     }
 
-    nodes[nextTreeNodeIndex] = {(TreeNode*) pParent,
+    state->nodes[nextTreeNodeIndex] = {(TreeNode*) pParent,
                                 (TreeNode*) pChild0,
                                 (TreeNode*) pChild1,
                                 rectangle,
@@ -166,12 +153,12 @@ static TreeNode* kdtree_reserveNode(TreeNode *pParent,
                                 tileUID};
     --nextTreeNodeIndex;
 
-    return nodes+nextTreeNodeIndex+1;
+    return state->nodes+nextTreeNodeIndex+1;
 }
 
-static char kdtree_add(uint32_t treeIndex, TreeNode *pNode)
+static char kdtree_add(TilepackerContext const *state, uint32_t treeIndex, TreeNode *pNode)
 {
-    TreeNode *pCurrentNode = nodes+NUM_NODES-treeIndex-1;
+    TreeNode *pCurrentNode = state->nodes+TilepackerNodeCount-treeIndex-1;
     while (true)
     {
         // is this node large enough to contain the currentNode?
@@ -208,8 +195,8 @@ static char kdtree_add(uint32_t treeIndex, TreeNode *pNode)
 
     // assign the empty leaf node the tileUID we want to add, then create children to split the node's remaining space
     pCurrentNode->tileUID = pNode->tileUID;
-    tiles[pNode->tileUID].tilesheetID = treeIndex;
-    tiles[pNode->tileUID].rect = {pCurrentNode->rect.u,
+    state->tiles[pNode->tileUID].tilesheetID = treeIndex;
+    state->tiles[pNode->tileUID].rect = {pCurrentNode->rect.u,
                                   pCurrentNode->rect.v,
                                   pNode->rect.width,
                                   pNode->rect.height};
@@ -233,12 +220,12 @@ static char kdtree_add(uint32_t treeIndex, TreeNode *pNode)
         rect1 = {pCurrentNode->rect.u+pNode->rect.width, pCurrentNode->rect.v, rightSideWidth, pNode->rect.height};
     }
     // it's important that the larger area become child0
-    pCurrentNode->pChild0 = kdtree_reserveNode(pCurrentNode,
+    pCurrentNode->pChild0 = kdtree_reserveNode(state, pCurrentNode,
                                                NULL,
                                                NULL,
                                                rect0,
                                                -1);
-    pCurrentNode->pChild1 = kdtree_reserveNode(pCurrentNode,
+    pCurrentNode->pChild1 = kdtree_reserveNode(state, pCurrentNode,
                                                NULL,
                                                NULL,
                                                rect1,
@@ -247,25 +234,31 @@ static char kdtree_add(uint32_t treeIndex, TreeNode *pNode)
     return true;
 }
 
-static char rejectQueue_add(TreeNode *pNode)
+static char rejectQueue_add(TilepackerContext const *state, TreeNode *pNode)
 {
-    if (numRejected >= MAX_REJECTS)
+    auto &numRejected = *state->numRejected;
+    auto &rejectQueueHeadIndex = *state->rejectQueueHeadIndex;
+
+    if (numRejected >= TilepackerRejectCount)
     {
         return false;
     }
 
-    rejectQueue[(rejectQueueHeadIndex+numRejected) % MAX_REJECTS] = *pNode;
+    state->rejectQueue[(rejectQueueHeadIndex+numRejected) % TilepackerRejectCount] = *pNode;
     ++numRejected;
     return true;
 }
 
-static TreeNode* rejectQueue_remove()
+static TreeNode* rejectQueue_remove(TilepackerContext const *state)
 {
+    auto &numRejected = *state->numRejected;
+    auto &rejectQueueHeadIndex = *state->rejectQueueHeadIndex;
+
     Bassert(numRejected);
 
     --numRejected;
-    TreeNode* pNode = rejectQueue+rejectQueueHeadIndex;
-    rejectQueueHeadIndex = (rejectQueueHeadIndex+1) % MAX_REJECTS;
+    TreeNode* pNode = state->rejectQueue+rejectQueueHeadIndex;
+    rejectQueueHeadIndex = (rejectQueueHeadIndex+1) % TilepackerRejectCount;
     return pNode;
 }
 
@@ -274,11 +267,11 @@ static TreeNode* rejectQueue_remove()
     //POGOTODO: this
 }*/
 
-void tilepacker_initTilesheet(uint32_t tilesheetID, uint32_t tilesheetWidth, uint32_t tilesheetHeight)
+void EDukeTilepackerInit(TilepackerContext const *state, uint32_t tilesheetID, uint32_t tilesheetWidth, uint32_t tilesheetHeight)
 {
     //POGOTODO: delete the tree if it's already been initialized
 
-    nodes[NUM_NODES-tilesheetID-1] = {(TreeNode*) 0,
+    state->nodes[TilepackerNodeCount-tilesheetID-1] = {(TreeNode*) 0,
                                       (TreeNode*) 0,
                                       (TreeNode*) 0,
                                       {0, 0, tilesheetWidth, tilesheetHeight},
@@ -286,14 +279,16 @@ void tilepacker_initTilesheet(uint32_t tilesheetID, uint32_t tilesheetWidth, uin
                                       (uint32_t) -1}; // use the maximum uint32_t to indicate this node is empty space
 }
 
-void tilepacker_addTile(uint32_t tileUID, uint32_t tileWidth, uint32_t tileHeight)
+void EDukeTilepackerAdd(TilepackerContext const *state, uint32_t tileUID, uint32_t tileWidth, uint32_t tileHeight)
 {
+    auto &heapNodes = *state->heapNodes;
+    auto &nextTreeNodeIndex = *state->nextTreeNodeIndex;
+
     if (nextTreeNodeIndex < heapNodes)
     {
         // cannot reserve any more tiles!
-#ifdef DEBUGGINGAIDS
-        OSD_Printf("tilepacker: tilepacker_addTile(): out of nodes\n");
-#endif
+        if (state->warning)
+            state->warning("tilepacker: tilepacker_addTile(): out of nodes\n");
         return;
     }
     if (tileWidth == 0 ||
@@ -303,15 +298,17 @@ void tilepacker_addTile(uint32_t tileUID, uint32_t tileWidth, uint32_t tileHeigh
         return;
     }
 
-    maxheap_reserveNode((TreeNode*) 0,
+    maxheap_reserveNode(state, (TreeNode*) 0,
                         (TreeNode*) 0,
                         (TreeNode*) 0,
                         {0, 0, tileWidth, tileHeight},
                         tileUID);
 }
 
-char tilepacker_pack(uint32_t tilesheetID)
+char EDukeTilepackerPack(TilepackerContext const *state, uint32_t tilesheetID)
 {
+    auto &numRejected = *state->numRejected;
+
     if (tilesheetID >= MAXTILESHEETS)
     {
         return false;
@@ -319,40 +316,42 @@ char tilepacker_pack(uint32_t tilesheetID)
 
     for (int numLeft = numRejected; numLeft > 0; --numLeft)
     {
-        TreeNode *pNode = rejectQueue_remove();
-        char success = kdtree_add(tilesheetID, pNode);
+        TreeNode *pNode = rejectQueue_remove(state);
+        char success = kdtree_add(state, tilesheetID, pNode);
         if (!success)
         {
-            rejectQueue_add(pNode);
+            rejectQueue_add(state, pNode);
         }
     }
 
-    maxheap_buildHeap();
-    for (TreeNode *pNode = maxheap_pop(); pNode != NULL; pNode = maxheap_pop())
+    maxheap_buildHeap(state);
+    for (TreeNode *pNode = maxheap_pop(state); pNode != NULL; pNode = maxheap_pop(state))
     {
-        char success = kdtree_add(tilesheetID, pNode);
+        char success = kdtree_add(state, tilesheetID, pNode);
         if (!success)
         {
-            rejectQueue_add(pNode);
+            rejectQueue_add(state, pNode);
         }
     }
 
     return numRejected == 0;
 }
 
-void tilepacker_discardRejects()
+void EDukeTilepackerDiscard(TilepackerContext const *state)
 {
+    auto &numRejected = *state->numRejected;
+
     numRejected = 0;
 }
 
-char tilepacker_getTile(uint32_t tileUID, Tile *pOutput)
+char EDukeTilepackerGet(TilepackerContext const *state, uint32_t tileUID, Tile *pOutput)
 {
     if (tileUID >= MAXPACKEDTILES)
     {
         return false;
     }
 
-    Tile tile = tiles[tileUID];
+    Tile tile = state->tiles[tileUID];
     if (tile.rect.width == 0)
     {
         // that tileUID has not been packed or didn't fit
@@ -365,3 +364,5 @@ char tilepacker_getTile(uint32_t tileUID, Tile *pOutput)
     }
     return true;
 }
+
+#include "tilepacker_client.inc"

@@ -1,4 +1,5 @@
 """Exercise the actual atlas packer with bounded, synthetic rectangles."""
+from hashlib import sha256
 from pathlib import Path
 import shutil
 import subprocess
@@ -78,5 +79,25 @@ int main() {
 ''', encoding='ascii')
     exe = work / 'tilepacker-test.exe'
     subprocess.run([compiler, '/nologo', '/std:c++17', '/EHsc', '/O2', '/I' + tmp,
+                    '/I' + str(build / 'include'),
                     fixture, build / 'src/tilepacker.cpp', '/Fe:' + str(exe)], cwd=work, check=True)
     subprocess.run([exe], cwd=work, check=True, timeout=8)
+
+    if len(sys.argv) > 2:
+        original = Path(sys.argv[2]).resolve() / 'source/build/src/tilepacker.cpp'
+        assert sha256(original.read_bytes()).hexdigest() == 'b35a449c46856f88662e54b66295478ac1dd9d6ee96b9d9c182fb4a89eab440f'
+        names = dict(tilepacker_initTilesheet='Init', tilepacker_addTile='Add', tilepacker_pack='Pack',
+                     tilepacker_discardRejects='Discard', tilepacker_getTile='Get')
+        for field in ('nodes', 'heapNodes', 'nextTreeNodeIndex', 'tiles', 'rejectQueue', 'rejectQueueHeadIndex', 'numRejected'):
+            names[field] = '_' + field
+        copies = []
+        for prefix in ('legacyA', 'legacyB'):
+            file = work / f'{prefix}.cpp'
+            macros = ''.join(f'#define {name} {prefix}{suffix}\n' for name, suffix in names.items())
+            file.write_text(macros + f'#include "{original.as_posix()}"\n', encoding='ascii')
+            copies.append(file)
+        exe = work / 'tilepacker-context-test.exe'
+        subprocess.run([compiler, '/nologo', '/std:c++17', '/EHsc', '/O2', '/I' + tmp,
+                        '/I' + str(build / 'include'), test_dir / 'TilepackerContextTest.cpp',
+                        build / 'src/tilepacker.cpp', *copies, '/Fe:' + str(exe)], cwd=work, check=True)
+        subprocess.run([exe], cwd=work, check=True, timeout=8)

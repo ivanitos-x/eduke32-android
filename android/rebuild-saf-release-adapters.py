@@ -103,25 +103,28 @@ def main():
         "main-imgui_draw.cpp.o":"imgui_draw.cpp","legacy-imgui_impl_opengl3.o":"imgui_impl_opengl3.cpp",
         "main-imgui_widgets.cpp.o":"imgui_widgets.cpp"}
     gamepath={"redneck":"rr","exhumed":"exhumed"}
-    colmatch_rows=[r for r in rows if "CMakeFiles/eduke_colmatch_adapter.dir/" in norm(r["command"])
-                   and Path(r["file"]).name=="colmatch_adapter.cpp"]
-    if len(colmatch_rows)!=1:
-        raise ValueError("Build exactly one closest-color adapter")
-    colmatch_adapter=obj(colmatch_rows[0])
+    state_adapters={}
+    for unit in ("colmatch", "tilepacker"):
+        adapter_rows=[r for r in rows if f"CMakeFiles/eduke_{unit}_adapter.dir/" in norm(r["command"])
+                      and Path(r["file"]).name==f"{unit}_adapter.cpp"]
+        if len(adapter_rows)!=1:
+            raise ValueError(f"Build exactly one {unit} adapter")
+        state_adapters[unit]=obj(adapter_rows[0])
     for game,folder in gamepath.items():
         ref=opt.legacy_reference/folder/"src"
         response=opt.response_directory/(game+"-fixed.rsp")
         tokens=[x.strip('"') for x in re.findall(r'"[^"]*"|[^\s]+',response.read_text())]
         result=[]
         shared_math_skipped=set()
-        colmatch_replaced=False
+        state_replaced=set()
         for tok in tokens:
-            if Path(tok).name in ("colmatch.cpp.o", "colmatch_adapter.cpp.o"):
-                if (colmatch_replaced or "CMakeFiles/main.dir/" not in norm(tok)
-                        or not norm(tok).endswith("/source/build/src/colmatch.cpp.o")):
-                    raise ValueError((game,"Unexpected closest-color object",tok))
-                result.append(colmatch_adapter)
-                colmatch_replaced=True
+            state_unit=Path(tok).name.removesuffix(".cpp.o").removesuffix("_adapter")
+            if state_unit in state_adapters:
+                if (state_unit in state_replaced or "CMakeFiles/main.dir/" not in norm(tok)
+                        or not norm(tok).endswith(f"/source/build/src/{state_unit}.cpp.o")):
+                    raise ValueError((game,"Unexpected stateful object",tok))
+                result.append(state_adapters[state_unit])
+                state_replaced.add(state_unit)
                 continue
             shared_math=legacy_shared_math_unit(tok)
             if shared_math is not None:
@@ -174,8 +177,8 @@ def main():
             result.append(compile_job(game,source,include=ref,palette=pal,label=name))
         if shared_math_skipped!=set(LEGACY_SHARED_MATH):
             raise ValueError((game,"Missing legacy shared math objects",shared_math_skipped))
-        if not colmatch_replaced:
-            raise ValueError((game,"Missing legacy closest-color object"))
+        if state_replaced != state_adapters.keys():
+            raise ValueError((game,"Missing legacy stateful objects",state_adapters.keys()-state_replaced))
         assert len(result)+len(shared_math_skipped)==len(tokens)
         assert sum(Path(x).name=="libeduke_core.so" for x in result)==1
         plans[game]=result
