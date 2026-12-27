@@ -1060,6 +1060,8 @@ public final class GameActivity extends SDLActivity {
         private String buttonId(int i) { return i==ACTION_KICK?"kick":i==ACTION_MENU_SELECT?"6":Integer.toString(i); }
         private void loadLayout() {
             customButtons = CustomTouchButtons.load(activity);
+            CustomTouchButtons.filterForGame(customButtons,
+                    GamePreset.fromId(activity.getIntent().getStringExtra("game_preset")));
             prefs=activity.getSharedPreferences("touch_controls",Context.MODE_MULTI_PROCESS);
             nativeFpsLayout(prefs.getFloat("x_fps",ControlLayoutView.defaultX(ControlLayoutView.FPS)),
                     prefs.getFloat("y_fps",ControlLayoutView.defaultY(ControlLayoutView.FPS)), scale("fps"));

@@ -87,6 +87,14 @@ final class CustomTouchButtons {
         }
     }
 
+    // Exhumed saves campaign progress, not an arbitrary quick-save state.
+    // Filter only the runtime overlay; retain the user's global layout.
+    static void filterForGame(ArrayList<Button> buttons, GamePreset game) {
+        if (game == GamePreset.EXHUMED)
+            buttons.removeIf(button -> button.binding == null ? button.action == QUICK_SAVE
+                    : "Quick_Save".equalsIgnoreCase(button.binding));
+    }
+
     private static AtomicFile file(Context context) {
         return new AtomicFile(new File(context.getFilesDir(), "custom-touch-buttons.json"));
     }
