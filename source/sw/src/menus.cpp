@@ -450,20 +450,52 @@ MenuItem options_i[] =
 MenuGroup optiongroup = {100, 5, "^Options", options_i, pic_optionstitl, 0, m_defshade, NULL,NULL, 0};
 
 #ifdef EDUKE_ANDROID_VOIDSW
+// Five common Options rows plus terminator.
 static MenuItem swAndroidOptions[6]{};
+static MenuItem swAndroidCheats[4]{};
 static MenuItem swAndroidGameSetup[ARRAY_SIZE(options_i)]{};
 static MenuItem swAndroidTouchSetup[5]{};
 static MenuItem swSharedVideo[16]{},swSharedPolymer[8]{},swSharedSens[8]{};
 static MenuGroup swVideoGroup={100,5,"^Display Setup",swSharedVideo,pic_optionstitl,0,m_defshade,NULL,NULL,0};
 static MenuGroup swPolymerGroup={100,5,"^Polymer Setup",swSharedPolymer,pic_optionstitl,0,m_defshade,NULL,NULL,0};
 static MenuGroup swSensGroup={100,5,"^Sensitivity",swSharedSens,pic_optionstitl,0,m_defshade,NULL,NULL,0};
+static MenuGroup swCheatsGroup={100,5,"^Cheats",swAndroidCheats,pic_optionstitl,0,m_defshade,NULL,NULL,0};
+
+// Native cheat handlers: same gameplay behavior and HUD feedback as swchan,
+// swghost and swgimme. Do not route Android taps through the text parser.
+extern void GodCheat(PLAYERp, char *);
+extern void ClipCheat(PLAYERp, char *);
+extern void ItemCheat(PLAYERp, char *);
+
+static bool SW_CanCheat()
+{
+    // Preserve the original non-CF_ALL restriction (single-player, Skill < 3).
+    // Also reject menu demos, map transitions, invalid or dead players.
+    if (CommEnabled || numplayers != 1 || InMenuLevel || DemoMode || DemoPlaying ||
+        ExitLevel || Skill >= 3 || (unsigned)myconnectindex >= MAX_SW_PLAYERS ||
+        connecthead != myconnectindex || connectpoint2[myconnectindex] != -1)
+        return false;
+    auto const &p = Player[myconnectindex];
+    return !TEST(p.Flags, PF_DEAD) && (unsigned)p.PlayerSprite < MAXSPRITES &&
+           User[p.PlayerSprite] != nullptr;
+}
+
+static SWBOOL SW_InvokeCheat(void (*handler)(PLAYERp, char *))
+{
+    if (!SW_CanCheat()) return FALSE;
+    char unused[1] = {};
+    handler(Player + myconnectindex, unused);
+    return TRUE;
+}
+static SWBOOL SW_GrantItems() { return SW_InvokeCheat(ItemCheat); }
 extern "C" void AndroidOpenControlLayout();
 extern float SW_MenuSensitivity(int index,int delta);
 extern SWBOOL LocationInfo;
 static SWBOOL SW_OpenControlLayout() { AndroidOpenControlLayout(); return TRUE; }
 enum SWMenuOption { SW_OPT_RENDER=100,SW_OPT_FILTER,SW_OPT_ANISO,SW_OPT_SHEAR,SW_OPT_FPS,
     SW_OPT_LIGHTS,SW_OPT_PASSES,SW_OPT_SHADOWS,SW_OPT_SHADOWCOUNT,SW_OPT_SHADOWRES,SW_OPT_RESET,
-    SW_OPT_RUN,SW_OPT_STRAFE,SW_OPT_LOOK,SW_OPT_TURN,SW_OPT_INVERT,SW_OPT_DIAG,SW_OPT_FRAMELIMIT };
+    SW_OPT_RUN,SW_OPT_STRAFE,SW_OPT_LOOK,SW_OPT_TURN,SW_OPT_INVERT,SW_OPT_DIAG,SW_OPT_FRAMELIMIT,
+    SW_OPT_CHEAT_GOD,SW_OPT_CHEAT_CLIP };
 static MenuItem SW_Option(const char *text,int tag)
 {
     MenuItem item={DefOption(0,text),OPT_XS,OPT_LINE(0),1,m_defshade,tag,NULL,NULL,NULL};
@@ -539,6 +571,11 @@ static void SW_InitSharedOptions()
 #endif
     swAndroidGameSetup[gameCount]={};
     SW_BindSharedPages();
+    swAndroidCheats[0]=SW_Option("God Mode",SW_OPT_CHEAT_GOD);
+    swAndroidCheats[1]=SW_Option("No Clip",SW_OPT_CHEAT_CLIP);
+    swAndroidCheats[2]=SW_Option("Items, weapons, keys",0);
+    swAndroidCheats[2].custom=SW_GrantItems;
+    swAndroidCheats[3]={};
     swAndroidTouchSetup[0]=SW_Link("Sensitivity",&swSensGroup);
     swAndroidTouchSetup[1]=SW_Option("Arrange controls",0);
     swAndroidTouchSetup[1].custom=SW_OpenControlLayout;
@@ -560,6 +597,8 @@ static void SW_InitSharedOptions()
             item=options_i[2]; item.text="Sound Setup"; break;
         case AndroidMenuItem::TouchSetup:
             item=options_i[3]; item.text="Touch Setup"; item.child=&swAndroidTouchGroup; break;
+        case AndroidMenuItem::Cheats:
+            item=SW_Link(SW_CanCheat()?"Cheats":"Cheats (in game)",&swCheatsGroup); break;
         default: continue; // No SW implementation for unsupported common entries.
         }
         item.y=OPT_LINE(n);
@@ -764,17 +803,19 @@ static bool SW_UsesCommonList(const MenuGroup *group)
     return group==&swOverwriteGroup || group==&SaveGameGroup || group==&LoadGameGroup || group==&quitgroup || group==&maingroup || group==&optiongroup || group==&swAndroidGameGroup ||
         group==&swAndroidTouchGroup || group==&screengroup || group==&soundgroup ||
         group==&mousegroup || group==&inputsetupgroup || group==&mouseadvancedgroup ||
-        group==&swVideoGroup || group==&swPolymerGroup || group==&swSensGroup;
+        group==&swVideoGroup || group==&swPolymerGroup || group==&swSensGroup || group==&swCheatsGroup;
 }
 static int SW_MenuRowCount(const MenuGroup *group);
 static int SW_OptionTag(const MenuGroup *group,const MenuItem &item)
 {
-    if(group==&swVideoGroup || group==&swPolymerGroup || group==&swSensGroup || group==&swAndroidGameGroup)
+    if(group==&swVideoGroup || group==&swPolymerGroup || group==&swSensGroup || group==&swAndroidGameGroup || group==&swCheatsGroup)
         return item.type==mt_option && item.tics>=SW_OPT_RENDER ? item.tics : 0;
     return 0;
 }
 static bool SW_OptionEnabled(const MenuGroup *group,const MenuItem &item)
 {
+    if(group==&swCheatsGroup || (group==&optiongroup && item.child==&swCheatsGroup))
+        return SW_CanCheat();
     if(group==&swVideoGroup && item.child==&swPolymerGroup)
         return videoGetRenderMode()==REND_POLYMER;
     switch(SW_OptionTag(group,item))
@@ -821,6 +862,8 @@ static bool SW_CommonStep(MenuGroup *group,MenuItem &item,int delta)
         case SW_OPT_RESET: polymer_resetMenuDefaults();break;
         case SW_OPT_RUN: case SW_OPT_STRAFE: case SW_OPT_LOOK: case SW_OPT_TURN: SW_MenuSensitivity(tag-SW_OPT_RUN,delta);return true;
         case SW_OPT_INVERT: gs.MouseInvert=!gs.MouseInvert;buttonsettings[btn_mouse_invert]=gs.MouseInvert;break;
+        case SW_OPT_CHEAT_GOD: return SW_InvokeCheat(GodCheat);
+        case SW_OPT_CHEAT_CLIP: return SW_InvokeCheat(ClipCheat);
 #if DIAGNOSTICS
         case SW_OPT_DIAG: AndroidSetDiagnostics(!AndroidDiagnosticsEnabled());return true;
 #endif
@@ -4891,6 +4934,8 @@ static const char *SW_ListValue(MenuGroup *group,const MenuItem &item, char (&bu
         case SW_OPT_RUN: case SW_OPT_STRAFE: case SW_OPT_LOOK: case SW_OPT_TURN:
             Bsnprintf(buf,sizeof(buf),"%.1f",SW_MenuSensitivity(SW_OptionTag(group,item)-SW_OPT_RUN,0));return buf;
         case SW_OPT_INVERT:return gs.MouseInvert?"ON":"OFF";
+        case SW_OPT_CHEAT_GOD:return SW_CanCheat()?(GodMode?"ON":"OFF"):nullptr;
+        case SW_OPT_CHEAT_CLIP:return SW_CanCheat()?(TEST(Player[myconnectindex].Flags,PF_CLIP_CHEAT)?"ON":"OFF"):nullptr;
 #if DIAGNOSTICS
         case SW_OPT_DIAG:return AndroidDiagnosticsEnabled()?"ON":"OFF";
 #endif
