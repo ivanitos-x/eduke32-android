@@ -961,14 +961,26 @@ public final class GameActivity extends SDLActivity {
             boolean nativeMidi=route.track!=null && route.track.toLowerCase(java.util.Locale.ROOT).endsWith(".mid");
             soundtrack.configure(root,new ShadowMusic(root,nativeMidi?null:route.track));
             if(nativeMidi) args.add("-android-sw-midi="+route.track);
-            if(route.nativeArgs.length==0 && !getIntent().getBooleanExtra("emergency_start",false)){
-                try {
+            if(ShadowAttractDemo.normal(route.nativeArgs) && !getIntent().getBooleanExtra("emergency_start",false)){
+                int start=args.size();
+                if(route.nativeArgs.length==0)try {
                     MapCatalog demos=MapCatalog.loadTree(root,game,java.util.Collections.emptyList(),"-d",false);
                     for(String demo:demos.names.values()){
-                        if(args.size()>=17)break;
+                        if(args.size()-start>=14)break;
                         args.add("-attract="+demo);
                     }
                 } catch(java.io.IOException ignored){ /* The ordinary menu remains available. */ }
+                if(args.size()-start<14 && GameSession.expected(this,getIntent()))try {
+                    if(ShadowAttractDemo.compatible(root,route.nativeArgs)){
+                        java.io.File profile=new java.io.File(getIntent().getStringExtra("shadowwarrior_profile_dir"));
+                        try(java.io.InputStream demo=getAssets().open(ShadowAttractDemo.ASSET)){
+                            if(ShadowAttractDemo.prepare(getFilesDir(),profile,demo)){
+                                args.add("-attract="+ShadowAttractDemo.NAME);
+                                DiagnosticApp.stage("SW built-in attract demo ready");
+                            }
+                        }
+                    }
+                } catch(java.io.IOException | RuntimeException ignored){ /* Skip the optional demo, not the game. */ }
             }
             DiagnosticApp.phase(getIntent().getStringExtra(GameSession.REQUEST),
                     "VoidSW SDL arguments ready attract="+(args.size()-3)+" native="+route.nativeArgs.length);
