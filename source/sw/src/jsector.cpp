@@ -47,6 +47,11 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "lists.h"
 #include "pal.h"
 #include "parent.h"
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+#include "../../build/include/android_sw_camera_probe.h"
+static_assert(CAMSPRITE == 3830 && MAXMIRRORS == 8, "SW camera trace range");
+SwCameraBoard swCameraBoard;
+#endif
 
 
 // V A R I A B L E   D E C L A R A T I O N S //////////////////////////////////////////////////////
@@ -323,6 +328,9 @@ JS_InitMirrors(void)
 
     // Set all the mirror struct values to -1
     memset(mirror, 0xFF, sizeof(mirror));
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    swCameraBoard = {};
+#endif
 
     mirrorinview = FALSE;               // Initially set global mirror flag
     // to no mirrors seen
@@ -496,17 +504,73 @@ void drawroomstotile(int daposx, int daposy, int daposz,
 
     PRODUCTION_ASSERT(waloff[tilenume]);
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    auto* traceCamera = swCameraTrace(tilenume);
+    if (traceCamera)
+    {
+        auto &t = *traceCamera;
+        ++t.renders;
+        t.eye = dacursectnum;
+        t.angle = int(daq16ang);
+        t.sourceMode = videoGetRenderMode();
+        t.sampled = t.samples < 7 && (t.samples < 2 || t.samples <= t.periodic + 1) &&
+                    tilesiz[tilenume].x == 128 && tilesiz[tilenume].y == 128 && waloff[tilenume];
+        if (t.sampled)
+        {
+            ++t.samples;
+            t.sampledRender = t.renders;
+            t.previousArt = prartmaps[tilenume];
+            t.before = SwCameraTrace::hash((unsigned char const*)waloff[tilenume]);
+        }
+    }
+#endif
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+    int const mainHeight = ydim;
+#endif
     renderSetTarget(tilenume, tilesiz[tilenume].x, tilesiz[tilenume].y);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    if (traceCamera) traceCamera->targetMode = videoGetRenderMode();
+#endif
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+    // dosetaspect caches the height-dependent horizon table by aspect only.
+    // A smaller camera target fits the main-view lookup allocation.
+    bool const rekeyHorizon = ydim < mainHeight;
+    if (rekeyHorizon)
+        oxyaspect = -1;
+#endif
     renderDrawRoomsQ16(daposx, daposy, daposz, daq16ang, daq16horiz, dacursectnum);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    if (traceCamera) traceCamera->rooms = spritesortcnt;
+#endif
     analyzesprites(daposx, daposy, daposz, FALSE);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    if (traceCamera) traceCamera->analyzed = spritesortcnt;
+#endif
     renderDrawMasks();
 
     renderRestoreTarget();
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+    if (rekeyHorizon)
+        oxyaspect = -1;
+#endif
 
     squarerotatetile(tilenume);
 
     tileInvalidate(tilenume, -1, -1);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    if (traceCamera)
+    {
+        auto &t = *traceCamera;
+        ++t.invalidated;
+        if (t.sampled && waloff[tilenume])
+        {
+            t.clearedArt = prartmaps[tilenume];
+            t.after = SwCameraTrace::hash((unsigned char const*)waloff[tilenume]);
+            t.changes += t.before != t.after;
+        }
+    }
+#endif
 }
 #else
 void
@@ -662,6 +726,62 @@ extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerCameraSprite(int
 }
 
 // The screen's tile need not correspond to its slot or share the wall label byte.
+#if DIAGNOSTICS
+static void SW_ReportCameras()
+{
+    if (!AndroidProbeEnabled()) return;
+    if (!swCameraBoard.started)
+    {
+        swCameraBoard.started = true;
+        LOG_F(INFO, "SWcam board slots=%d", int(mirrorcnt));
+    }
+    for (int i = 0; i < mirrorcnt && i < MAXMIRRORS; ++i)
+    {
+        auto const &m = mirror[i];
+        if (!m.ismagic && m.campic < 0) continue;
+        bool const valid = SW_RegisteredCamera(i);
+        if (!swCameraBoard.registered[i])
+        {
+            swCameraBoard.registered[i] = true;
+            LOG_F(INFO, "SWcam slot=%d wall=%d magic=%d eye=%d enabled=%d owner=%d expected=%d actual=%d valid=%d",
+                  i, int(m.mirrorwall), int(m.ismagic), int(m.camera),
+                  int(unsigned(m.camera) < MAXSPRITES && TEST_BOOL1(&sprite[m.camera])),
+                  int(m.camsprite), int(m.campic),
+                  unsigned(m.camsprite) < MAXSPRITES ? int(sprite[m.camsprite].picnum) : -1, int(valid));
+        }
+        if (auto* t = swCameraTrace(m.campic))
+        {
+            t->slot = i;
+            t->labels += !!bitmap_test(gotpic, MIRRORLABEL + i);
+            t->pending += !!bitmap_test(gotpic, m.campic);
+        }
+    }
+    unsigned const now = timerGetTicks();
+    for (int i = 0; i < 8; ++i)
+    {
+        auto &t = swCameraBoard.tile[i];
+        if (!(t.scanned || t.entered || t.pending || t.labels || t.renders || t.wall >= 0)) continue;
+        bool const transition = (t.far && !t.reportedFar) || (t.renders && !t.reportedFrame) || (t.changes && !t.reportedChange) ||
+                                (t.planes && !t.reportedPlane) || (t.uploadFrame && !t.reportedUpload);
+        if (!transition && (t.periodic >= 5 || (t.reports && now - t.lastReport < 1000))) continue;
+        if (!transition && t.renders) ++t.periodic;
+        if (!transition && !t.renders && t.reports > 1) continue;
+        t.reportedFar |= t.far != 0;
+        t.reportedUpload |= t.uploadFrame != 0;
+        t.reportedPlane |= t.planes != 0;
+        t.reportedFrame |= t.renders != 0;
+        t.reportedChange |= t.changes != 0;
+        t.lastReport = now;
+        ++t.reports;
+        LOG_F(INFO, "SWcam tile=%d slot=%d report=%u wallRef=%d owner=%d route=%s scan/enter/plane/match/inside=%u/%u/%u/%u/%u tileBits/labelBits=%u/%u dist=%d far=%u frames=%u eyeSector=%d angle=%d mode=%d->%d sprites=%d/%d hash[%u]=%08x->%08x changes=%u invalidate=%u ART=%u->%u uploads=%u name=%u upload[%u]=%08x planeART=%u diffuse=%u",
+              CAMSPRITE+i, t.slot, t.reports, t.wall, t.owner, t.route, t.scanned, t.entered, t.planes, t.matched, t.visible,
+              t.pending, t.labels, t.distance, t.far, t.renders, t.eye, t.angle, t.sourceMode, t.targetMode, t.rooms,
+              t.analyzed, t.sampledRender, t.before, t.after, t.changes, t.invalidated, t.previousArt, t.clearedArt,
+              t.uploads, t.uploadName, t.uploadFrame, t.uploadHash, t.art, t.diffuse);
+    }
+}
+#endif
+
 static bool SW_CameraVisible(int slot)
 {
     return slot < mirrorcnt && SW_RegisteredCamera(slot) && bitmap_test(gotpic, mirror[slot].campic);
@@ -711,6 +831,9 @@ JS_DrawMirrors(PLAYERp pp, int tx, int ty, int tz, fix16_t tpq16ang, fix16_t tpq
     auto const gotmirrors = gotpicptr[0];
 
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+#if DIAGNOSTICS
+    SW_ReportCameras();
+#endif
     bool pending = gotmirrors != 0;
     for (int i = 0; !pending && i < mirrorcnt && i < MAXMIRRORS; ++i)
         pending = SW_CameraVisible(i);
@@ -919,6 +1042,13 @@ JS_DrawMirrors(PLAYERp pp, int tx, int ty, int tz, fix16_t tpq16ang, fix16_t tpq
                         // Set up the tile for drawing
                         tilesiz[mirror[cnt].campic].x = tilesiz[mirror[cnt].campic].y = 128;
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+                        if (auto* t = swCameraTrace(mirror[cnt].campic))
+                        {
+                            t->distance = dist;
+                            t->far += dist >= MAXCAMDIST;
+                        }
+#endif
                         if (dist < MAXCAMDIST)
                         {
                             PLAYERp cp = Player + camplayerview;

@@ -54,6 +54,9 @@
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
 extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerWallMirror(int wallnum);
 extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerCameraSprite(int owner, int pic);
+#if DIAGNOSTICS
+#include "../include/android_sw_camera_probe.h"
+#endif
 #endif
 
 static inline bool polymer_isordinarymirror(int wallnum)
@@ -1516,6 +1519,7 @@ void                polymer_loadboard(void)
 #ifdef EDUKE_ANDROID_VOIDSW
     mirrorProbe = {mirrorProbe.generation, 0, 0, false, false, false};
     swMirrorTrace = {};
+    swCameraBoard = {};
 #endif
     if (AndroidProbeEnabled()) androidLightTrace.newBoard();
 #endif
@@ -2075,6 +2079,10 @@ void                polymer_drawmaskwall(int32_t damaskwallcnt)
     auto sec = (usectorptr_t)&sector[wallsect[wallnum]];
     auto wal = &wall[wallnum];
     auto w   = prwalls[wallnum];
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    if (!depth && searchit != 2)
+        if (auto* t = swCameraTrace(wal->overpicnum)) t->wall = wallnum;
+#endif
 
     buildgl_setEnabled(GL_CULL_FACE);
 
@@ -2104,6 +2112,15 @@ void                polymer_drawsprite(int32_t snum)
 
     if (pr_verbosity >= 3) VLOG_F(LOG_PR, "Sprite %i", snum);
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    auto* cameraTrace = !depth ? swCameraTrace(tspr->picnum) : nullptr;
+    if (cameraTrace)
+    {
+        ++cameraTrace->entered;
+        cameraTrace->owner = tspr->owner;
+        cameraTrace->route = "early-reject";
+    }
+#endif
     if (bad_tspr(tspr))
         return;
 
@@ -2119,6 +2136,9 @@ void                polymer_drawsprite(int32_t snum)
     if ((unsigned)spritenum >= MAXSPRITES+MAXUNIQHUDID || (unsigned)tspr->sectnum >= (unsigned)numsectors) return;
 
     tileUpdatePicnum(&tspr->picnum, (unsigned)spritenum < MAXSPRITES ? spritenum+32768 : 0);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    if (cameraTrace) cameraTrace->route = unsigned(tspr->picnum) - 3830u < 8 ? "model-or-empty" : "remap";
+#endif
 
     sec = (usectorptr_t)&sector[tspr->sectnum];
     calc_and_apply_fog(fogshade(tspr->shade, tspr->pal), sec->visibility, get_floor_fogpal((usectorptr_t)&sector[tspr->sectnum]));
@@ -2279,6 +2299,16 @@ void                polymer_drawsprite(int32_t snum)
     bloodSpriteMaterial = &s->plane.material;
 #endif
     polymer_drawplane(&s->plane);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    if (cameraTrace)
+    {
+        ++cameraTrace->planes;
+        cameraTrace->route = pr_nullrender ? "null" : searchit == 2 ? "search" :
+                             s->plane.vertcount != 4 ? "nonquad" : "unmatched";
+        cameraTrace->art = s->plane.material.artmap;
+        cameraTrace->diffuse = s->plane.material.diffusemap;
+    }
+#endif
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
     // Feed the next JS_DrawMirrors call only from a submitted main-view screen.
     // Initially zero-sized screens project as a point until the first camera update.
@@ -2288,7 +2318,16 @@ void                polymer_drawsprite(int32_t snum)
         GLfloat projection[16], frustum[20];
         glGetFloatv(GL_PROJECTION_MATRIX, projection);
         polymer_extractfrustum(rootmodelviewmatrix, projection, frustum);
-        if (polymer_planeinfrustum(s->plane, frustum))
+        bool const inside = polymer_planeinfrustum(s->plane, frustum);
+#if DIAGNOSTICS
+        if (auto* t = swCameraTrace(tspr->picnum))
+        {
+            t->route = inside ? "visible" : "outside";
+            ++t->matched;
+            t->visible += inside;
+        }
+#endif
+        if (inside)
             bitmap_set(gotpic, tspr->picnum);
     }
 #endif
@@ -5217,6 +5256,13 @@ static void         polymer_drawwall(int16_t sectnum, int16_t wallnum)
         (sector[wal->nextsector].ceilingstat & 1))
         parallaxedceiling = 1;
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    if (!depth && searchit != 2)
+    {
+        if (auto* t = swCameraTrace(wal->picnum)) t->wall = wallnum;
+        if (auto* t = swCameraTrace(wal->overpicnum)) t->wall = wallnum;
+    }
+#endif
     calc_and_apply_fog(fogshade(wal->shade, wal->pal), sec->visibility, get_floor_fogpal(sec));
 
     if ((w->underover & 1) && (!parallaxedfloor || (searchit == 2)))
@@ -5469,6 +5515,10 @@ static inline void  polymer_scansprites(int16_t sectnum, tspriteptr_t localtspri
             // this function's localtsprite is either the tsprite global or
             // polymer_drawroom's locattsprite, so no aliasing
             renderMakeTSpriteFromSprite(&localtsprite[(*localspritesortcnt)++], i);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+            if (!depth)
+                if (auto* t = swCameraTrace(spr->picnum)) ++t->scanned;
+#endif
         }
     }
 }
@@ -6710,6 +6760,18 @@ static void         polymer_setupartmap(int16_t tilenum, char pal, int32_t meth)
             PR_INDEX_FORMAT,
             GL_UNSIGNED_BYTE,
             tempbuffer);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+        if (auto* t = swCameraTrace(tilenum))
+        {
+            ++t->uploads;
+            if (t->sampled && t->sampledRender == t->renders && tilesiz[tilenum].x == 128 && tilesiz[tilenum].y == 128)
+            {
+                t->uploadFrame = t->renders;
+                t->uploadName = prartmaps[tilenum];
+                t->uploadHash = SwCameraTrace::hash((unsigned char const*)tempbuffer, true);
+            }
+        }
+#endif
 
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
