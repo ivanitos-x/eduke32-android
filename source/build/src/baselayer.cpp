@@ -924,14 +924,22 @@ int engineFPSLimit(bool const throttle)
 #endif
     static uint64_t lastDelay;
 
-    if (r_maxfps == -2)
+#if defined(__ANDROID__) && defined(EDUKE_TEST_SHADE_60) && EDUKE_TEST_SHADE_60
+    // Diagnostic A/B only: clamp the effective rate, never change the user's
+    // setting or display mode. Auto at 60 Hz or lower retains its normal cap.
+    int const effectiveMaxFPS = r_maxfps == -2 || r_maxfps == 0 || r_maxfps > 60 ||
+                               (r_maxfps == -1 && int(refreshfreq + .5) > 60) ? 60 : r_maxfps;
+#else
+    int const effectiveMaxFPS = r_maxfps;
+#endif
+    if (effectiveMaxFPS == -2)
     {
         g_frameDelay = 0;
         return true;
     }
 
 #ifdef __ANDROID__
-    g_frameDelay = calcFrameDelay(r_maxfps);
+    g_frameDelay = calcFrameDelay(effectiveMaxFPS);
 #else
     g_frameDelay = calcFrameDelay(!throttle || ((unsigned)(r_maxfps-1) < (unsigned)refreshfreq) ? r_maxfps : -1);
 #endif

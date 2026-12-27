@@ -30,7 +30,8 @@ src = """
 #define _THIS SDL_VideoDevice *_this
 typedef int SDL_bool,EGLSurface,EGLContext,SDL_GLContext,ANativeWindow;
 typedef int EGLint,SDL_atomic_t,Uint32;
-typedef struct {int android_bind_error;} EGLData;
+typedef unsigned long long Uint64;
+typedef struct {int android_bind_error; void *(*eglGetProcAddress)(const char *);} EGLData;
 typedef struct {EGLData *egl_data;} SDL_VideoDevice;
 static EGLData errors;
 static SDL_VideoDevice device={&errors};
@@ -44,7 +45,8 @@ static int bindError;
 #define SDL_AtomicSet(a,v) (*(a)=(v))
 #define DECLSPEC JNIEXPORT
 #define SDLCALL
-static SDL_atomic_t android_focus_lost,android_paused;
+static SDL_atomic_t android_focus_lost,android_paused,android_focus_serial,android_swap_probe;
+#define SDL_AtomicAdd(a,v) (*(a)+=(v))
 typedef ANativeWindow *NativeWindowType;
 typedef int JNIEnv,jclass,jint,jboolean;
 typedef float jfloat;
@@ -64,7 +66,23 @@ JNIEXPORT void init(int (*cb)(int)){call=cb;}
 #define Android_JNI_GetNativeWindow() (windows+(++idx))
 #define Android_OnTouch(w,d,f,a,x,y,p) call(a)
 #define SDL_SendWindowEvent(w,e,a,b) call(e)
-#define __android_log_print(...)
+#define ANDROID_LOG_INFO 4
+#define ANDROID_LOG_VERBOSE 2
+#define ANDROID_LOG_ERROR 6
+#define EGL_TICKS 1000000
+#define SDL_EGL_DISPLAY_EXTENSION 1
+static int probeLogs,probeQueries,probeProcs,probeExtension;
+static Uint64 probeTick;
+static int logProbe(int level,const char *tag,const char *fmt,...) { if(tag[0]=='E')++probeLogs;return 0; }
+#define __android_log_print(...) logProbe(__VA_ARGS__)
+#define SDL_GetPerformanceCounter() (++probeTick)
+#define SDL_GetPerformanceFrequency() EGL_TICKS
+#define SDL_EGL_HasExtension(v,t,e) (++probeQueries,probeExtension)
+static void *probeProc(const char *s){++probeProcs;return (void *)1;}
+JNIEXPORT void setProbeExtension(int enabled){probeExtension=enabled;errors.eglGetProcAddress=probeProc;}
+JNIEXPORT int getProbeLogs(void){return probeLogs;}
+JNIEXPORT int getProbeQueries(void){return probeQueries;}
+JNIEXPORT int getProbeProcs(void){return probeProcs;}
 #define SDL_SetError(...)
 #define SDL_GetVideoDevice() (&device)
 #define SDL_EGL_DestroySurface(v,s) call(300+s)
@@ -77,8 +95,10 @@ JNIEXPORT void init(int (*cb)(int)){call=cb;}
 """
 video='video/android/SDL_android'
 src += body('core/android/SDL_android.c','DECLSPEC Uint32 SDLCALL SDL_AndroidDrawableGeneration(')
+src += body('core/android/SDL_android.c','Uint32 Android_SwapProbeSerial(')
+src += body(video+'gl.c','static int Android_ProbeSwap(')
 src += body(video+'gl.c' ,'int Android_GLES_SwapWindow(')
-for name in ('onNativeTouch','nativeFocusChanged','onNativeSurfaceDestroyed',
+for name in ('onNativeTouch','nativeFocusChanged','nativeSetSwapProbe','onNativeSurfaceDestroyed',
              'onNativeSurfaceCreated','onNativeSurfaceChanged'):
     marker='JNIEXPORT void JNICALL SDL_JAVA_INTERFACE('+name+')('
     text=(root/'SDL/src/core/android/SDL_android.c').read_text()
@@ -89,7 +109,7 @@ for marker in ('static SDL_bool android_replace_surface(', 'static void android_
     src+=body(video+'events.c', marker)
 src+="""
 JNIEXPORT void bindFailure(int error){bindError=error;}
-JNIEXPORT void swap(void){Android_GLES_SwapWindow(0,&win);}
+JNIEXPORT void swap(void){Android_GLES_SwapWindow(&device,&win);}
 JNIEXPORT void setPaused(int paused){SDL_AtomicSet(&android_paused,paused);}
 JNIEXPORT void pauseGame(void){android_egl_context_backup(&win);}
 JNIEXPORT void resumeGame(int error){fail=error;android_egl_context_restore(&win);}
@@ -261,6 +281,23 @@ extern "C" __declspec(dllexport) int gateTest(){
     lib.resumeGame(0)
     assert history[-4:]==[304,404,505,607] and generation()==4,history
     print('PASS stale surface rejected during concurrent creation; only latest native window bound')
+    # Probe is off until explicitly enabled; real helper remains in the test.
+    assert lib.getProbeLogs()==0 and lib.getProbeQueries()==0
+    lib.setProbeExtension(1)
+    lib.nativeSetSwapProbe(None,0,1)
+    for _ in range(6): lib.swap()
+    assert (lib.getProbeLogs(), lib.getProbeQueries(), lib.getProbeProcs()) == (9,1,3)
+    lib.nativeFocusChanged(None,0,1) # duplicate gain must not open another burst
+    lib.swap()
+    assert lib.getProbeLogs()==9
+    lib.nativeFocusChanged(None,0,0); lib.swap(); lib.nativeFocusChanged(None,0,1)
+    lib.setProbeExtension(0)
+    for _ in range(6): lib.swap()
+    assert (lib.getProbeLogs(), lib.getProbeQueries(), lib.getProbeProcs()) == (18,2,3)
+    lib.nativeSetSwapProbe(None,0,0)
+    lib.swap()
+    assert lib.getProbeLogs()==18
+    print('PASS bounded post-focus diagnostic probe OFF/ON, duplicate focus and unsupported extension')
     import _ctypes
     _ctypes.FreeLibrary(lib._handle)
     print('PASS stalled swap + ordered touch/focus, bounded replacement, unbind, failed restore, retry and swap')

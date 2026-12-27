@@ -26,6 +26,7 @@
 
 #include "SDL_video.h"
 #include "SDL_system.h"
+#include "SDL_timer.h"
 #include "../SDL_egl_c.h"
 #include "SDL_androidwindow.h"
 
@@ -73,6 +74,52 @@ SDL_GLContext Android_GLES_CreateContext(_THIS, SDL_Window *window)
 #endif
 }
 
+/* Diagnostics-only; executed by Android's single video thread after admission.
+   No EGL surface attributes or pacing settings are changed. */
+static int Android_ProbeSwap(_THIS, EGLSurface surface, Uint32 generation)
+{
+    static Uint32 last_serial, last_generation;
+    static unsigned frame;
+    const Uint32 serial = Android_SwapProbeSerial();
+    Uint64 start;
+    int result;
+    if (!serial) return SDL_EGL_SwapBuffers(_this, surface);
+    if (serial != last_serial || generation != last_generation) {
+        last_serial = serial;
+        last_generation = generation;
+        frame = 0;
+    }
+    if (frame >= 4) return SDL_EGL_SwapBuffers(_this, surface);
+    ++frame;
+    start = SDL_GetPerformanceCounter();
+    __android_log_print(ANDROID_LOG_INFO, "EDukeSwap",
+                        "enter focus=%u gen=%u frame=%u counter=%llu",
+                        serial, generation, frame, (unsigned long long)start);
+    start = SDL_GetPerformanceCounter();
+    result = SDL_EGL_SwapBuffers(_this, surface);
+    {
+        const Uint64 elapsed = SDL_GetPerformanceCounter() - start;
+        const Uint64 freq = SDL_GetPerformanceFrequency();
+        __android_log_print(ANDROID_LOG_INFO, "EDukeSwap",
+                            "return focus=%u gen=%u frame=%u result=%d elapsed_us=%llu",
+                            serial, generation, frame, result,
+                            (unsigned long long)(freq ? elapsed * 1000000 / freq : 0));
+    }
+    if (frame == 1 && result == 0 && SDL_AndroidDrawableGeneration() == generation) {
+        /* Capability only: EGL_TIMESTAMPS_ANDROID is not enabled here.
+           Do not request timestamp values or wait for any fence. */
+        const SDL_bool extension = SDL_EGL_HasExtension(_this, SDL_EGL_DISPLAY_EXTENSION,
+                                                     "EGL_ANDROID_get_frame_timestamps");
+        const int frame_id = extension && _this->egl_data->eglGetProcAddress && _this->egl_data->eglGetProcAddress("eglGetNextFrameIdANDROID") != NULL;
+        const int supported = extension && _this->egl_data->eglGetProcAddress && _this->egl_data->eglGetProcAddress("eglGetFrameTimestampSupportedANDROID") != NULL;
+        const int timestamps = extension && _this->egl_data->eglGetProcAddress && _this->egl_data->eglGetProcAddress("eglGetFrameTimestampsANDROID") != NULL;
+        __android_log_print(ANDROID_LOG_INFO, "EDukeSwap",
+                            "timestamps focus=%u gen=%u extension=%d id_proc=%d supported_proc=%d timestamps_proc=%d (capability only)",
+                            serial, generation, extension, frame_id, supported, timestamps);
+    }
+    return result;
+}
+
 int Android_GLES_SwapWindow(_THIS, SDL_Window *window)
 {
     SDL_WindowData *data;
@@ -94,7 +141,7 @@ int Android_GLES_SwapWindow(_THIS, SDL_Window *window)
        Never keep the UI mutex across EGL; an already in-flight fence cannot
        be canceled here. */
     if (SDL_AndroidDrawableGeneration() != generation) return 0;
-    return SDL_EGL_SwapBuffers(_this, surface);
+    return Android_ProbeSwap(_this, surface, generation);
 }
 
 int Android_GLES_LoadLibrary(_THIS, const char *path)

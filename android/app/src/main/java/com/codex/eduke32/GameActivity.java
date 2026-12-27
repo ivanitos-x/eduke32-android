@@ -265,6 +265,7 @@ public final class GameActivity extends SDLActivity {
     public void setRuntimeOptions(int flags) {
         boolean enabled = org.libsdl.app.BuildConfig.DIAGNOSTICS && (flags & 1) != 0;
         diagnosticsEnabled = enabled;
+        if (!mBrokenLibraries) nativeSetSwapProbe(enabled);
         worldOptions = flags & 28;
         runOnUiThread(() -> {
             if (touchControls != null) {
@@ -743,6 +744,7 @@ public final class GameActivity extends SDLActivity {
             finishAndRemoveTask(); return;
         }
         if(mBrokenLibraries) { DiagnosticApp.stage("SDL initialization stopped: broken native libraries");return; }
+        nativeSetSwapProbe(diagnosticsEnabled);
         DiagnosticApp.phase(attempt,"GameActivity.registering");
         session = new GameSession(this);
         if(safResources!=null)SaveFolderSync.start(this,getIntent().getStringExtra("game_preset"));

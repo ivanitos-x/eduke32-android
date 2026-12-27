@@ -148,6 +148,9 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeResume)(
 JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeFocusChanged)(
     JNIEnv *env, jclass cls, jboolean hasFocus);
 
+JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeSetSwapProbe)(
+    JNIEnv *env, jclass cls, jboolean enabled);
+
 JNIEXPORT jstring JNICALL SDL_JAVA_INTERFACE(nativeGetHint)(
     JNIEnv *env, jclass cls,
     jstring name);
@@ -197,6 +200,7 @@ static JNINativeMethod SDLActivity_tab[] = {
     { "nativePause", "()V", SDL_JAVA_INTERFACE(nativePause) },
     { "nativeResume", "()V", SDL_JAVA_INTERFACE(nativeResume) },
     { "nativeFocusChanged", "(Z)V", SDL_JAVA_INTERFACE(nativeFocusChanged) },
+    { "nativeSetSwapProbe", "(Z)V", SDL_JAVA_INTERFACE(nativeSetSwapProbe) },
     { "nativeGetHint", "(Ljava/lang/String;)Ljava/lang/String;", SDL_JAVA_INTERFACE(nativeGetHint) },
     { "nativeGetHintBoolean", "(Ljava/lang/String;Z)Z", SDL_JAVA_INTERFACE(nativeGetHintBoolean) },
     { "nativeSetenv", "(Ljava/lang/String;Ljava/lang/String;)V", SDL_JAVA_INTERFACE(nativeSetenv) },
@@ -1259,6 +1263,22 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeQuit)(
 /* Publish eligibility before queued SDL events reach the game. These flags
    only inhibit new submissions. They never change pause/resume semantics. */
 static SDL_atomic_t android_focus_lost, android_paused;
+static SDL_atomic_t android_swap_probe, android_focus_serial;
+
+/* Zero means disabled; each enable or actual focus regain begins a new series. */
+Uint32 Android_SwapProbeSerial(void)
+{
+    if (!SDL_AtomicGet(&android_swap_probe)) return 0;
+    return (Uint32)SDL_AtomicGet(&android_focus_serial) + 1u;
+}
+
+JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeSetSwapProbe)(
+    JNIEnv *env, jclass cls, jboolean enabled)
+{
+    if (enabled && !SDL_AtomicGet(&android_swap_probe))
+        SDL_AtomicAdd(&android_focus_serial, 1);
+    SDL_AtomicSet(&android_swap_probe, enabled != 0);
+}
 
 DECLSPEC Uint32 SDLCALL SDL_AndroidDrawableGeneration(void)
 {
@@ -1310,6 +1330,8 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeResume)(
 JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeFocusChanged)(
     JNIEnv *env, jclass cls, jboolean hasFocus)
 {
+    if (hasFocus && SDL_AtomicGet(&android_focus_lost))
+        SDL_AtomicAdd(&android_focus_serial, 1);
     SDL_AtomicSet(&android_focus_lost, !hasFocus);
     SDL_LockMutex(Android_ActivityMutex);
 
