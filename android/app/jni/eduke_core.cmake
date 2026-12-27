@@ -36,6 +36,10 @@ target_sources(eduke_core PRIVATE core_light_sort.cpp)
 target_sources(eduke_core PRIVATE core_softsurface_blit.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/softsurface.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_SOFTSURFACE_BLIT=1)
+target_sources(eduke_core PRIVATE core_anim_decode.cpp)
+set_property(SOURCE core_anim_decode.cpp APPEND PROPERTY COMPILE_OPTIONS "-I${EDUKE_ROOT}/source/mact/include")
+set_property(SOURCE "${EDUKE_ROOT}/source/mact/src/animlib.cpp"
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_ANM_DECODER=1)
 target_link_libraries(eduke_core PRIVATE SDL2 m)
 
 if(TARGET nblood)

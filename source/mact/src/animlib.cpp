@@ -113,66 +113,16 @@ static inline void loadpage(uint16_t pagenumber, uint16_t **pagepointer)
 //
 //****************************************************************************
 
-static void decodeframe(uint8_t * srcP, uint8_t * dstP)
+#ifdef EDUKE_SHARED_ANM_DECODER
+extern "C" void EDukeDecodeAnmFrame(uint8_t *source, uint8_t *dest);
+
+static void decodeframe(uint8_t *source, uint8_t *dest)
 {
-    do
-    {
-        {
-            /* short op */
-            uint8_t count = *srcP++;
-
-            if (!count) /* short RLE */
-            {
-                uint8_t color = *(srcP+1);
-                count = *(uint8_t *)srcP;
-                srcP += sizeof(int16_t);
-                Bmemset(dstP, color, count);
-                dstP += count;
-                continue;
-            }
-            else if ((count & 0x80) == 0) /* short copy */
-            {
-                Bmemcpy(dstP, srcP, count);
-                dstP += count;
-                srcP += count;
-                continue;
-            }
-            else if ((count &= ~0x80) > 0) /* short skip */
-            {
-                dstP += count;
-                continue;
-            }
-        }
-
-        {
-            /* long op */
-            uint16_t count = B_LITTLE16(B_UNBUF16(srcP));
-            srcP += sizeof(int16_t);
-
-            if (!count) /* stop sign */
-                return;
-            else if ((count & 0x8000) == 0) /* long skip */
-            {
-                dstP += count;
-                continue;
-            }
-            else if ((count &= ~0x8000) & 0x4000) /* long RLE */
-            {
-                uint8_t color = *srcP++;
-                count &= ~0x4000;
-                Bmemset(dstP, color, count);
-                dstP += count;
-                continue;
-            }
-
-            /* long copy */
-            Bmemcpy(dstP, srcP, count);
-            dstP += count;
-            srcP += count;
-        }
-    }
-    while (1);
+    EDukeDecodeAnmFrame(source, dest);
 }
+#else
+#include "anim_decode.inc"
+#endif
 
 
 //****************************************************************************
