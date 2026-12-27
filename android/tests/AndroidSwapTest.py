@@ -90,6 +90,7 @@ for marker in ('static SDL_bool android_replace_surface(', 'static void android_
 src+="""
 JNIEXPORT void bindFailure(int error){bindError=error;}
 JNIEXPORT void swap(void){Android_GLES_SwapWindow(0,&win);}
+JNIEXPORT void setPaused(int paused){SDL_AtomicSet(&android_paused,paused);}
 JNIEXPORT void pauseGame(void){android_egl_context_backup(&win);}
 JNIEXPORT void resumeGame(int error){fail=error;android_egl_context_restore(&win);}
 """
@@ -148,11 +149,17 @@ extern "C" __declspec(dllexport) int gateTest(){
     lib=c.CDLL(str(tmp/'test.dll'))
     lock,entered,release,done=Lock(),Event(),Event(),Event()
     creating,replaced=Event(),Event()
+    lose_on_unlock = [0]
     history=[]
     @c.CFUNCTYPE(c.c_int,c.c_int)
     def callback(code):
         if code==100: lock.acquire()
-        elif code==101: lock.release()
+        elif code==101:
+            lock.release()
+            if lose_on_unlock[0]:
+                lose_on_unlock[0]-=1
+                if not lose_on_unlock[0]:
+                    lib.setPaused(1)
         else:
             history.append(code)
             if code==504:
@@ -204,6 +211,23 @@ extern "C" __declspec(dllexport) int gateTest(){
         lib.nativeFocusChanged(None,0,1)
         assert generation()==2
     assert history==[10,11]*1000
+    history.clear()
+    # Direct Java-published focus/pause eligibility, even before client events.
+    lib.nativeFocusChanged(None,0,0)
+    lib.swap()
+    lib.nativeFocusChanged(None,0,1)
+    lib.setPaused(1)
+    lib.swap()
+    lib.setPaused(0)
+    lib.swap()
+    assert history == [10,11,203],history
+    history.clear()
+    lose_on_unlock[0] = 2  # after the surface snapshot, before final EGL submission
+    lib.swap()
+    assert history == [] and generation()==0,history
+    lib.setPaused(0)
+    lib.swap()
+    assert history == [203],history
     history.clear()
     lib.pauseGame()
     lib.bindFailure(1)

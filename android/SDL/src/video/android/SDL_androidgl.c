@@ -25,6 +25,7 @@
 /* Android SDL video driver implementation */
 
 #include "SDL_video.h"
+#include "SDL_system.h"
 #include "../SDL_egl_c.h"
 #include "SDL_androidwindow.h"
 
@@ -76,16 +77,24 @@ int Android_GLES_SwapWindow(_THIS, SDL_Window *window)
 {
     SDL_WindowData *data;
     EGLSurface surface;
+    const Uint32 generation = SDL_AndroidDrawableGeneration();
+    /* Java may have published focus loss or pause before the corresponding
+       window event reached the client. Do not queue another frame then. */
+    if (!generation) return 0;
     SDL_LockMutex(Android_ActivityMutex);
     data = (SDL_WindowData *)window->driverdata;
-    surface = data && !data->surface_invalid && !data->backup_done ? data->egl_surface : EGL_NO_SURFACE;
+    surface = data && !data->surface_invalid && !data->backup_done &&
+              data->drawable_generation == generation ? data->egl_surface : EGL_NO_SURFACE;
     SDL_UnlockMutex(Android_ActivityMutex);
-    /* A compositor fence may wait indefinitely. The UI can still send
-       touch, focus, resize and pause while the video thread is here. */
+    if (surface == EGL_NO_SURFACE) return 0;
 #ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
-    if (surface != EGL_NO_SURFACE) private_before_submit();
+    private_before_submit();
 #endif
-    return surface == EGL_NO_SURFACE ? 0 : SDL_EGL_SwapBuffers(_this, surface);
+    /* Revalidate after capturing the surface and any private pre-submit hook.
+       Never keep the UI mutex across EGL; an already in-flight fence cannot
+       be canceled here. */
+    if (SDL_AndroidDrawableGeneration() != generation) return 0;
+    return SDL_EGL_SwapBuffers(_this, surface);
 }
 
 int Android_GLES_LoadLibrary(_THIS, const char *path)
