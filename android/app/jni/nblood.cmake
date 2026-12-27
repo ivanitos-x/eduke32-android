@@ -30,7 +30,7 @@ string(REPLACE "# include \"android.h\"" "" blood_config_contents "${blood_confi
 string(REPLACE "#ifdef __ANDROID__\n    droidinput" "#if 0\n    droidinput" blood_config_contents "${blood_config_contents}")
 string(REPLACE "#elif defined __ANDROID__\n    MixRate" "#elif 0\n    MixRate" blood_config_contents "${blood_config_contents}")
 # Android defaults: preserve explicit cvar preferences loaded after CONFIG_SetDefaults.
-foreach(default_name IN ITEMS gAimReticle gCenterHoriz)
+foreach(default_name IN ITEMS gAimReticle gCenterHoriz gAutoRun)
     string(FIND "${blood_config_contents}" "    ${default_name} = 0;" default_pos)
     if(default_pos LESS 0)
         message(FATAL_ERROR "NBlood ${default_name} default changed; review Android defaults")
