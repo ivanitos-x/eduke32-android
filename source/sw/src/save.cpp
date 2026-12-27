@@ -27,6 +27,9 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define MAIN
 #define QUIET
 #include "build.h"
+#ifdef POLYMER
+# include "polymer.h"
+#endif
 
 #include "keys.h"
 #include "names2.h"
@@ -1226,6 +1229,13 @@ int LoadGame(short save_num)
     }
 
     calc_sector_reachability();
+
+#ifdef POLYMER
+    // Save restoration bypasses engineLoadBoard. Discard the previous map's
+    // renderer geometry before its buffers are indexed by the restored walls.
+    if (videoGetRenderMode() == REND_POLYMER)
+        polymer_loadboard();
+#endif
 
     // what is this for? don't remember
     totalclock = totalsynctics;
