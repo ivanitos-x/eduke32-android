@@ -12220,6 +12220,9 @@ void videoNextPage(void)
     MICROPROFILE_SCOPEI("Engine", EDUKE32_FUNCTION, MP_AUTO);
 
     permfifotype *per;
+#ifdef EDUKE_ANDROID_DUKE_FRAME_GATE
+    uint64_t const drawable = AndroidDrawableFrame();
+#endif
 
     //char snotbuf[32];
     //j = 0; k = 0;
@@ -12234,7 +12237,11 @@ void videoNextPage(void)
     //sprintf(snotbuf,"Total: %d",k);
     //printext256((j>>5)*40+32,(j&31)*6,31,-1,snotbuf,1);
 
-    if (in3dmode())
+    if (in3dmode()
+#ifdef EDUKE_ANDROID_DUKE_FRAME_GATE
+        && drawable
+#endif
+        )
     {
         videoBeginDrawing(); //{{{
         for (bssize_t i=permtail; i!=permhead; i=((i+1)&(MAXPERMS-1)))
@@ -12247,29 +12254,38 @@ void videoNextPage(void)
         }
         videoEndDrawing();   //}}}
 
-        if (benchmarkScreenshot)
+#ifdef EDUKE_ANDROID_DUKE_FRAME_GATE
+        if (AndroidDrawableFrame() == drawable)
+#endif
         {
-            videoCaptureScreen("reference0000.png", 0);
-            benchmarkScreenshot = 0;
+            if (benchmarkScreenshot)
+            {
+                videoCaptureScreen("reference0000.png", 0);
+                benchmarkScreenshot = 0;
+            }
+            OSD_Draw();
+            videoShowFrame(0);
         }
 
-        OSD_Draw();
-        videoShowFrame(0);
-
-        videoBeginDrawing(); //{{{
-        for (bssize_t i=permtail; i!=permhead; i=((i+1)&(MAXPERMS-1)))
+#ifdef EDUKE_ANDROID_DUKE_FRAME_GATE
+        if (AndroidDrawableFrame() == drawable)
+#endif
         {
-            per = &permfifo[i];
-            if (per->pagesleft >= 130)
-                dorotatesprite(per->sx,per->sy,per->z,per->a,per->picnum,
-                               per->dashade,per->dapalnum,per->dastat,per->daalpha,per->dablend,
-                               per->cx1,per->cy1,per->cx2,per->cy2,per->uniqid);
+            videoBeginDrawing(); //{{{
+            for (bssize_t i=permtail; i!=permhead; i=((i+1)&(MAXPERMS-1)))
+            {
+                per = &permfifo[i];
+                if (per->pagesleft >= 130)
+                    dorotatesprite(per->sx,per->sy,per->z,per->a,per->picnum,
+                                   per->dashade,per->dapalnum,per->dastat,per->daalpha,per->dablend,
+                                   per->cx1,per->cy1,per->cx2,per->cy2,per->uniqid);
 
-            if (per->pagesleft&127) per->pagesleft--;
-            if (((per->pagesleft&127) == 0) && (i == permtail))
-                permtail = ((permtail+1)&(MAXPERMS-1));
+                if (per->pagesleft&127) per->pagesleft--;
+                if (((per->pagesleft&127) == 0) && (i == permtail))
+                    permtail = ((permtail+1)&(MAXPERMS-1));
+            }
+            videoEndDrawing();   //}}}
         }
-        videoEndDrawing();   //}}}
     }
 
     faketimerhandler();

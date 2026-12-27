@@ -93,8 +93,8 @@ static int Android_ProbeSwap(_THIS, EGLSurface surface, Uint32 generation)
     ++frame;
     start = SDL_GetPerformanceCounter();
     __android_log_print(ANDROID_LOG_INFO, "EDukeSwap",
-                        "enter focus=%u gen=%u frame=%u counter=%llu",
-                        serial, generation, frame, (unsigned long long)start);
+                        "enter focus=%u gen=%u surface=%p frame=%u counter=%llu",
+                        serial, generation, (void *)surface, frame, (unsigned long long)start);
     start = SDL_GetPerformanceCounter();
     result = SDL_EGL_SwapBuffers(_this, surface);
     {
@@ -124,7 +124,9 @@ int Android_GLES_SwapWindow(_THIS, SDL_Window *window)
 {
     SDL_WindowData *data;
     EGLSurface surface;
-    const Uint32 generation = SDL_AndroidDrawableGeneration();
+    int budget;
+    const Uint64 token = SDL_AndroidDrawableToken();
+    const Uint32 generation = (Uint32)token;
     /* Java may have published focus loss or pause before the corresponding
        window event reached the client. Do not queue another frame then. */
     if (!generation) return 0;
@@ -140,8 +142,9 @@ int Android_GLES_SwapWindow(_THIS, SDL_Window *window)
     /* Revalidate after capturing the surface and any private pre-submit hook.
        Never keep the UI mutex across EGL; an already in-flight fence cannot
        be canceled here. */
-    if (SDL_AndroidDrawableGeneration() != generation) return 0;
-    Android_ResumeFrameAdmitted(Android_ResumeBudgetToken());
+    budget = Android_ResumeBudgetToken();
+    if (SDL_AndroidDrawableToken() != token) return 0;
+    Android_ResumeFrameAdmitted(budget);
     return Android_ProbeSwap(_this, surface, generation);
 }
 

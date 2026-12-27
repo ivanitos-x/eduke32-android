@@ -129,11 +129,13 @@ static void androidSurfaceEvent(Uint8 event)
     {
         case SDL_WINDOWEVENT_MINIMIZED:
         case SDL_WINDOWEVENT_FOCUS_LOST:
-            sdl_resize = {}; // discard transient background dimensions
+            sdl_resize = {};
             break;
+#ifndef EDUKE_ANDROID_DUKE_FRAME_GATE
         case SDL_WINDOWEVENT_RESTORED:
         case SDL_WINDOWEVENT_MAXIMIZED:
-#ifndef EDUKE_ANDROID_VOIDSW
+#endif
+#if !defined(EDUKE_ANDROID_VOIDSW) && !defined(EDUKE_ANDROID_DUKE_FRAME_GATE)
         case SDL_WINDOWEVENT_FOCUS_GAINED:
 #endif
         case SDL_WINDOWEVENT_SIZE_CHANGED:
@@ -156,18 +158,58 @@ bool SW_AndroidDrawable()
 }
 
 void SW_AndroidHiddenIdle() { SDL_Delay(12); }
+#elif defined(EDUKE_ANDROID_DUKE_FRAME_GATE)
+static unsigned androidDrawableGeneration;
+
+uint64_t AndroidDrawableFrame()
+{
+    if (!appactive || mobile_halted || sdl_minimized || !sdl_window ||
+        androidSurfacePending || mobile_video_reset_pending) return 0;
+    uint64_t const token = SDL_AndroidDrawableToken();
+    return (unsigned)token == androidDrawableGeneration ? token : 0;
+}
+
+#ifdef USE_OPENGL
+static void androidFinishFrame(char const *stage, uint64_t token)
+{
+#if DIAGNOSTICS
+    static uint64_t lastToken;
+    static unsigned calls;
+    if (AndroidProbeEnabled())
+    {
+        if (lastToken != token) { lastToken = token; calls = 0; }
+        if (calls < 8)
+        {
+            ++calls;
+            LOG_F(INFO, "Android finish enter: %s epoch=%u gen=%u surface=%p", stage,
+                  unsigned(token >> 32), unsigned(token), (void *)eglGetCurrentSurface(EGL_DRAW));
+            auto const start = timerGetNanoTicks();
+            glFinish();
+            LOG_F(INFO, "Android finish return: %s elapsed_us=%.0f", stage,
+                  1e6 * (timerGetNanoTicks() - start) / timerGetNanoTickRate());
+            return;
+        }
+    }
+#endif
+    glFinish();
+}
+#endif
 #endif
 
 static void androidRestoreSurface()
 {
-#ifdef EDUKE_ANDROID_VOIDSW
     if (mobile_halted || !appactive || sdl_minimized || !sdl_window) return;
+#if defined(EDUKE_ANDROID_VOIDSW) || defined(EDUKE_ANDROID_DUKE_FRAME_GATE)
     unsigned const generation = SDL_AndroidDrawableGeneration();
     if (!generation) return;
-    if (generation != swDrawableGeneration) androidSurfacePending = true;
+#ifdef EDUKE_ANDROID_VOIDSW
+    unsigned &restoredGeneration = swDrawableGeneration;
+#else
+    unsigned &restoredGeneration = androidDrawableGeneration;
 #endif
-    if (!androidSurfacePending || mobile_halted || !appactive || sdl_minimized || !sdl_window)
-        return;
+    if (generation != restoredGeneration) androidSurfacePending = true;
+#endif
+    if (!androidSurfacePending) return;
 #ifdef USE_OPENGL
     if (!nogl)
     {
@@ -180,10 +222,10 @@ static void androidRestoreSurface()
 #endif
         if (!androidDrawSize(width, height) || width < height)
             return;
-#ifdef EDUKE_ANDROID_VOIDSW
+#if defined(EDUKE_ANDROID_VOIDSW) || defined(EDUKE_ANDROID_DUKE_FRAME_GATE)
         // Same-size replacement only needs viewport repair. Keep actual
         // mode changes on the normal reset path.
-        if (swDrawableGeneration && (width != xres || height != yres))
+        if (restoredGeneration && (width != xres || height != yres))
             mobile_video_reset_pending = 1;
 #endif
         // EGL can replace a drawable without changing its dimensions.
@@ -192,12 +234,16 @@ static void androidRestoreSurface()
         gl.width = 0;
         buildgl_setViewport(0, 0, width, height);
 #if DIAGNOSTICS
+#ifdef EDUKE_ANDROID_DUKE_FRAME_GATE
+        if (AndroidDiagnosticsEnabled()) LOG_F(INFO, "Android surface restored: serial=%u gen=%u surface=%p SDL=%dx%d EGL=%dx%d mode=%dx%d depth=%d modeReset=%d", androidRestoreSerial, generation, (void *)eglGetCurrentSurface(EGL_DRAW), sdlWidth, sdlHeight, width, height, xres, yres, bpp, mobile_video_reset_pending);
+#else
         if (AndroidDiagnosticsEnabled()) LOG_F(INFO, "Android surface restored: serial=%u SDL=%dx%d EGL=%dx%d mode=%dx%d depth=%d", androidRestoreSerial, sdlWidth, sdlHeight, width, height, xres, yres, bpp);
+#endif
 #endif
     }
 #endif
-#ifdef EDUKE_ANDROID_VOIDSW
-    swDrawableGeneration = generation;
+#if defined(EDUKE_ANDROID_VOIDSW) || defined(EDUKE_ANDROID_DUKE_FRAME_GATE)
+    restoredGeneration = generation;
 #endif
     androidSurfacePending = false;
 }

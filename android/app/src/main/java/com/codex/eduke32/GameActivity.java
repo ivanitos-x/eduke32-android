@@ -644,6 +644,7 @@ public final class GameActivity extends SDLActivity {
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
         if (!hasFocus && diagnostics != null) diagnostics.clearTileInspector();
         if(!hasFocus && !mBrokenLibraries) {
             releaseFireSources();releaseTapActions();volumeKeyCaptured=false;blankTapActive=false;
@@ -651,7 +652,6 @@ public final class GameActivity extends SDLActivity {
             nativeReset();
         }
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) DiagnosticApp.stage("Window focus="+hasFocus+" orientation="+getRequestedOrientation());
-        super.onWindowFocusChanged(hasFocus);
         if (!hasFocus || mBrokenLibraries) return;
         if (getRequestedOrientation() != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);

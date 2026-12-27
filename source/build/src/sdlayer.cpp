@@ -436,16 +436,8 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
             if (AndroidProbeEnabled()) LOG_F(INFO, "Android app entering background; game paused.");
             return 0;
         case SDL_APP_DIDENTERBACKGROUND:
-            // A detached drawable doesn't discard the context's texture objects.
-            // VoidSW handles low memory and actual context loss separately.
-#if defined(USE_OPENGL) && !defined(EDUKE_ANDROID_VOIDSW)
-# ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
-            AndroidDeferGL4ESInvalidation();
-# else
-            gltexinvalidatetype(INVALIDATE_ALL);
-# endif
-#endif
-            // tear down video?
+            // SDL can rebind the same EGL context after an Activity pause.
+            // Low memory and SDL_RENDER_DEVICE_RESET have their own paths.
             return 0;
         case SDL_APP_WILLENTERFOREGROUND:
             // restore video?
@@ -456,9 +448,11 @@ int sdlayer_mobilefilter(void *userdata, SDL_Event *event)
             AndroidPauseGame(!appactive);
 #ifdef EDUKE_ANDROID_VOIDSW
             if (nogl || bpp == 8)
+#else
+            if (nogl)
 #endif
                 mobile_video_reset_pending = 1;
-            if (AndroidProbeEnabled()) LOG_F(INFO, "Android app resumed; waiting for renderer refresh.");
+            if (AndroidProbeEnabled()) LOG_F(INFO, "Android app resumed: modeReset=%d", mobile_video_reset_pending);
             return 0;
         case SDL_RENDER_DEVICE_RESET:
 #ifdef EDUKE_ANDROID_VOIDSW
@@ -2296,22 +2290,28 @@ extern "C" void AndroidPublishTouchMode(void);
 #endif
 #ifdef __ANDROID__
 static void androidTracePresent();
+#ifndef EDUKE_ANDROID_VOIDSW
+static void androidFinishFrame(char const *stage, uint64_t token);
+#endif
 static void androidApplyPendingMode()
 {
     if (mobile_video_reset_pending)
     {
         mobile_video_reset_pending = 0;
-        // Rebuild the software renderer after Android replaces its native surface,
-        // while preserving the active FOV and aspect settings across the mode reset.
+        // Preserve the active FOV and aspect settings across the mode reset.
         int32_t const savedViewingRange = viewingrange;
         int32_t const savedYxAspect = yxaspect;
         videomodereset = 1;
         int32_t const requestedWidth = bpp == 8 ? xdim*upscalefactor : xres;
         int32_t const requestedHeight = bpp == 8 ? ydim*upscalefactor : yres;
+        if (AndroidProbeEnabled()) LOG_F(INFO, "Android mode reset enter: gen=%u %dx%d bpp=%d", SDL_AndroidDrawableGeneration(), requestedWidth, requestedHeight, bpp);
         if (videoSetGameMode(fullscreen, requestedWidth, requestedHeight, bpp, upscalefactor) < 0)
             LOG_F(ERROR, "Failed to restore Android video mode after resume.");
         else
         {
+#ifndef EDUKE_ANDROID_VOIDSW
+            sdl_resize = {};
+#endif
             renderSetAspect(savedViewingRange, savedYxAspect);
             if (AndroidProbeEnabled()) LOG_F(INFO, "Android video mode restored: %dx%d mode, %dx%d game buffer, %d-bpp; FOV preserved.", xres, yres, xdim, ydim, bpp);
         }
@@ -2328,6 +2328,9 @@ void videoShowFrame(int32_t w)
     if (mobile_halted || !appactive) return;
 #ifdef EDUKE_ANDROID_VOIDSW
     if (!SDL_AndroidDrawableGeneration() || (!nogl && !swGLCurrent())) return;
+#else
+    uint64_t const token = AndroidDrawableFrame();
+    if (!token) return;
 #endif
     if (bpp == 8
 #ifdef USE_OPENGL
@@ -2347,7 +2350,11 @@ void videoShowFrame(int32_t w)
             mobile_video_reset_pending = 1;
         sdl_surface = current;
     }
+#ifdef EDUKE_ANDROID_VOIDSW
     androidApplyPendingMode();
+#else
+    if (mobile_video_reset_pending) return;
+#endif
 #endif
 
     // if we're minimized or about to resize, just throw away the frame
@@ -2386,7 +2393,12 @@ void videoShowFrame(int32_t w)
         if ((r_glfinish == 1 && r_finishbeforeswap == 1) || vsync_renderlayer == 2)
         {
             MICROPROFILE_SCOPEI("Engine", "glFinish", MP_GREEN);
+#if defined(__ANDROID__) && !defined(EDUKE_ANDROID_VOIDSW)
+            if (AndroidDrawableFrame() != token) return;
+            androidFinishFrame("before swap", token);
+#else
             glFinish();
+#endif
         }
 
 #ifdef _WIN32
@@ -2413,6 +2425,9 @@ void videoShowFrame(int32_t w)
             MICROPROFILE_SCOPEI("Engine", "SDL_GL_SwapWindow", MP_GREEN3);
 #if SDL_MAJOR_VERSION >= 2
 #ifdef __ANDROID__
+#ifndef EDUKE_ANDROID_VOIDSW
+            if (AndroidDrawableFrame() != token) return;
+#endif
             androidTracePresent();
 #endif
 #ifdef EDUKE_ANDROID_VOIDSW
@@ -2429,10 +2444,18 @@ void videoShowFrame(int32_t w)
 #endif
         }
 
+#if defined(__ANDROID__) && !defined(EDUKE_ANDROID_VOIDSW)
+        if (AndroidDrawableFrame() != token) return;
+#endif
         if (r_glfinish == 1 && r_finishbeforeswap == 0 && vsync_renderlayer != 2)
         {
             MICROPROFILE_SCOPEI("Engine", "glFinish2", MP_GREEN4);
+#if defined(__ANDROID__) && !defined(EDUKE_ANDROID_VOIDSW)
+            androidFinishFrame("after swap", token);
+            if (AndroidDrawableFrame() != token) return;
+#else
             glFinish();
+#endif
         }
 
         MicroProfileFlip();
@@ -2835,6 +2858,27 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
 
 #ifdef __ANDROID__
 #include "android_surface.inc"
+
+#ifndef EDUKE_ANDROID_VOIDSW
+static void androidRecoverVideo()
+{
+    if (!sdl_window || mobile_halted || !appactive || sdl_minimized || !SDL_AndroidDrawableGeneration()) return;
+    // SDL may install a replacement EGL context while pumping events.
+    if (!nogl && SDL_GL_GetCurrentWindow() == sdl_window)
+    {
+        auto const context = SDL_GL_GetCurrentContext();
+        if (context && context != sdl_context)
+        {
+            sdl_context = context;
+            androidSurfacePending = true;
+            mobile_video_reset_pending = 1;
+        }
+    }
+    androidRestoreSurface();
+    if (mobile_video_reset_pending && !androidSurfacePending && !frameplace && SDL_AndroidDrawableGeneration())
+        androidApplyPendingMode();
+}
+#endif
 #endif
 int32_t handleevents_pollsdl(void);
 #if SDL_MAJOR_VERSION >= 2
@@ -3081,6 +3125,8 @@ int32_t handleevents_pollsdl(void)
                         mobile_halted = 0;
 #ifdef EDUKE_ANDROID_VOIDSW
                         if (nogl || bpp == 8)
+#else
+                        if (nogl)
 #endif
                             mobile_video_reset_pending = 1;
 #endif
@@ -3126,14 +3172,19 @@ int32_t handleevents_pollsdl(void)
 #else
                         if (AndroidProbeEnabled()) LOG_F(INFO, "Android surface resized to %dx%d (fullscreen=%d).", ev.window.data1, ev.window.data2, fullscreen);
                         if(ev.window.data1<=0 || ev.window.data2<=0 || ev.window.data1<ev.window.data2 || !appactive || mobile_halted) {
+                            if (nogl
 #ifdef EDUKE_ANDROID_VOIDSW
-                            if (nogl || bpp == 8)
+                                || bpp == 8
 #endif
-                                mobile_video_reset_pending=1;
+                                ) mobile_video_reset_pending = 1;
                             if (AndroidProbeEnabled()) LOG_F(INFO, "Deferring transient/background surface resize");
                             break;
                         }
-                        if(bpp==8)mobile_video_reset_pending=1;
+#ifdef EDUKE_ANDROID_VOIDSW
+                        if (bpp == 8) mobile_video_reset_pending = 1;
+#else
+                        if (nogl) mobile_video_reset_pending = 1;
+#endif
                         if (fullscreen) break;
 #endif
                         sdl_resize = { ev.window.data1 & ~1, ev.window.data2 & ~1 };
@@ -3243,7 +3294,11 @@ int32_t handleevents(void)
     }
 #endif
 #ifdef __ANDROID__
+#ifdef EDUKE_ANDROID_VOIDSW
     androidRestoreSurface();
+#else
+    androidRecoverVideo();
+#endif
 #endif
 #ifdef EDUKE_PRIVATE_GL4ES_EXPERIMENT
     if (AndroidTakeGL4ESInvalidation()
@@ -3259,7 +3314,11 @@ int32_t handleevents(void)
 
     communityapiRunCallbacks();
 
-    if (!frameplace && sdl_resize.x)
+    if (!frameplace && sdl_resize.x
+#if defined(__ANDROID__) && !defined(EDUKE_ANDROID_VOIDSW)
+        && AndroidDrawableFrame()
+#endif
+        )
     {
 #ifdef __ANDROID__
         if (AndroidProbeEnabled()) LOG_F(INFO, "Applying Android surface resize %dx%d.", sdl_resize.x, sdl_resize.y);

@@ -336,6 +336,7 @@ extern DECLSPEC SDL_bool SDLCALL SDL_IsAndroidTV(void);
 
 /* EDuke32 extension, video thread only. Zero while not presentable. */
 extern DECLSPEC Uint32 SDLCALL SDL_AndroidDrawableGeneration(void);
+extern DECLSPEC Uint64 SDLCALL SDL_AndroidDrawableToken(void);
 /* Four admitted EGL submissions after a real focus regain; zero otherwise. */
 extern DECLSPEC int SDLCALL SDL_AndroidResumeFramesRemaining(void);
 

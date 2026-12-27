@@ -33,6 +33,7 @@ gradle.taskGraph.whenReady { graph ->
     }
 }
 rootProject.file("version.properties").withInputStream { appVersion.load(it) }
+def debugVersionName = appVersion.getProperty("DEBUG_VERSION_NAME")
 
 def signingFile = rootProject.file("signing.properties")
 def localSigning = new Properties()
@@ -88,10 +89,9 @@ android {
             minifyEnabled false
             applicationIdSuffix (safExperiment ? ".saf" : ".debug")
             buildConfigField "boolean", "SAF_EXPERIMENT", safExperiment.toString()
-            versionNameSuffix (safExperiment ? "-saf-debug" : "-debug")
             debuggable true
             buildConfigField "boolean", "DIAGNOSTICS", debugDiagnostics
-            resValue "string", "eduke_name", (safExperiment ? "EDuke32 SAF Debug" : "EDuke32 ${appVersion.getProperty('VERSION_NAME')} Debug")
+            resValue "string", "eduke_name", (safExperiment ? "EDuke32 SAF Debug" : "EDuke32 ${debugVersionName} Debug")
             externalNativeBuild { cmake {
                 arguments "-DDIAGNOSTICS=" + (debugDiagnostics == "true" ? "ON" : "OFF")
                 arguments "-DEDUKE_TEST_SW_NPOT_TRACE=" + (swNpotTrace ? "ON" : "OFF")
@@ -138,6 +138,12 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } }
 }
 
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    variant.outputs.each { output ->
+        output.versionCode.set(appVersion.getProperty("DEBUG_VERSION_CODE").toInteger())
+        output.versionName.set(debugVersionName + (safExperiment ? "-saf-debug" : "-debug"))
+    }
+}
 
 // Keep in sync with GameActivity.getLibraries() and the native C++ runtime.
 def requiredEngineLibraries = ["SDL2", "eduke_menu", "eduke_core", "main", "redneck", "exhumed", "nblood", "voidsw", "c++_shared"]

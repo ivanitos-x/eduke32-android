@@ -113,7 +113,7 @@ target_include_directories(main PRIVATE
     "${EDUKE_ROOT}/source/glad/include"
     "${EDUKE_ROOT}/source/voidwrap/include"
     "${CMAKE_CURRENT_LIST_DIR}/../../third_party/gl4es/include")
-eduke_configure_build_client(main DEBUGGINGAIDS=0 EDUKE32_ANDROID_MENU=1)
+eduke_configure_build_client(main DEBUGGINGAIDS=0 EDUKE32_ANDROID_MENU=1 EDUKE_ANDROID_DUKE_FRAME_GATE=1)
 if(EDUKE_SHARED_GL4ES)
     # Keep the tested four-admitted-frame focus recovery, never a persistent cap.
     target_compile_definitions(main PRIVATE EDUKE_TEST_SHADE_RESUME_60=1)

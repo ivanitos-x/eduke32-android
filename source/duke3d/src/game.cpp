@@ -6629,22 +6629,42 @@ void drawframe_do(void)
 
 #ifdef __ANDROID__
     extern void AndroidProcessVideoChange();
+    if (!AndroidDrawableFrame()) return;
     if (!g_saveRequested) AndroidProcessVideoChange();
+    uint64_t const drawable = AndroidDrawableFrame();
+    if (!drawable) return;
 #if DIAGNOSTICS
     bool const measureFrame = AndroidProbeEnabled();
     uint64_t const roomsStart = measureFrame ? timerGetNanoTicks() : 0;
+    static uint64_t lastDrawable;
+    static unsigned probedFrames;
+    if (drawable != lastDrawable) { lastDrawable = drawable; probedFrames = 0; }
+    unsigned const probeFrame = measureFrame && probedFrames < 4 ? ++probedFrames : 0;
+    if (probeFrame)
+        LOG_F(INFO, "Android draw enter: epoch=%u gen=%u frame=%u renderer=%d",
+              unsigned(drawable >> 32), unsigned(drawable), probeFrame, int(videoGetRenderMode()));
 #endif
 #endif
     G_DrawRooms(screenpeek, smoothratio);
 #if defined(__ANDROID__) && DIAGNOSTICS
     uint64_t const roomsEnd = measureFrame ? timerGetNanoTicks() : 0;
     int const renderSprites = measureFrame ? spritesortcnt : 0;
+    if (probeFrame)
+        LOG_F(INFO, "Android draw return: epoch=%u gen=%u frame=%u elapsed_us=%.0f",
+              unsigned(drawable >> 32), unsigned(drawable), probeFrame, 1e6 * (roomsEnd - roomsStart) / timerGetNanoTickRate());
+#endif
+#ifdef __ANDROID__
+    if (AndroidDrawableFrame() != drawable) return;
 #endif
 
     if (videoGetRenderMode() >= REND_POLYMOST)
         G_DrawBackground();
 
     G_DisplayRest(smoothratio);
+
+#ifdef __ANDROID__
+    if (AndroidDrawableFrame() != drawable) return;
+#endif
 
     g_frameJustDrawn = true;
     g_lastFrameEndTime = timerGetNanoTicks();
@@ -7425,7 +7445,11 @@ MAIN_LOOP_RESTART:
         }
 
         // handle CON_SAVE and CON_SAVENN
-        if (g_saveRequested)
+        if (g_saveRequested
+#ifdef __ANDROID__
+            && AndroidDrawableFrame()
+#endif
+            )
         {
             KB_FlushKeyboardQueue();
 

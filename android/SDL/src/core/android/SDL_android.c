@@ -1263,6 +1263,7 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeQuit)(
 /* Publish eligibility before queued SDL events reach the game. These flags
    only inhibit new submissions. They never change pause/resume semantics. */
 static SDL_atomic_t android_focus_lost, android_paused;
+static SDL_atomic_t android_frame_epoch;
 static SDL_atomic_t android_swap_probe, android_focus_serial;
 /* Pack an epoch and a four-frame budget in one atomic, so focus loss/regain
    racing a submission cannot consume a frame from the next focus episode. */
@@ -1321,7 +1322,7 @@ DECLSPEC Uint32 SDLCALL SDL_AndroidDrawableGeneration(void)
     Uint32 generation = 0;
     if (SDL_AtomicGet(&android_focus_lost) || SDL_AtomicGet(&android_paused)) return 0;
     SDL_LockMutex(Android_ActivityMutex);
-    if (Android_Window) {
+    if (!SDL_AtomicGet(&android_focus_lost) && !SDL_AtomicGet(&android_paused) && Android_Window) {
         SDL_WindowData *data = (SDL_WindowData *)Android_Window->driverdata;
         if (data && data->native_window && !data->backup_done) {
             generation = 1;
@@ -1337,6 +1338,16 @@ DECLSPEC Uint32 SDLCALL SDL_AndroidDrawableGeneration(void)
     return generation;
 }
 
+/* The surface generation can survive a complete focus or pause episode. */
+DECLSPEC Uint64 SDLCALL SDL_AndroidDrawableToken(void)
+{
+    const Uint32 epoch = (Uint32)SDL_AtomicGet(&android_frame_epoch);
+    const Uint32 generation = SDL_AndroidDrawableGeneration();
+    if (!generation || SDL_AtomicGet(&android_focus_lost) || SDL_AtomicGet(&android_paused) ||
+        (Uint32)SDL_AtomicGet(&android_frame_epoch) != epoch) return 0;
+    return ((Uint64)epoch << 32) | generation;
+}
+
 /* Pause */
 JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativePause)(
     JNIEnv *env, jclass cls)
@@ -1346,6 +1357,7 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativePause)(
     /* Signal the pause semaphore so the event loop knows to pause and (optionally) block itself.
      * Sometimes 2 pauses can be queued (eg pause/resume/pause), so it's always increased. */
     SDL_AtomicSet(&android_paused, 1);
+    SDL_AtomicAdd(&android_frame_epoch, 1);
     Android_ClearResumeBudget();
     SDL_SemPost(Android_PauseSem);
 }
@@ -1372,7 +1384,10 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeFocusChanged)(
         Android_ArmResumeBudget();
     }
     SDL_AtomicSet(&android_focus_lost, !hasFocus);
-    if (!hasFocus) Android_ClearResumeBudget();
+    if (!hasFocus) {
+        SDL_AtomicAdd(&android_frame_epoch, 1);
+        Android_ClearResumeBudget();
+    }
     SDL_LockMutex(Android_ActivityMutex);
 
     if (Android_Window) {

@@ -9,10 +9,13 @@ from clap.logs import analyze
 
 root = Path(__file__).resolve().parents[1]
 llvm = Path(sys.argv[1])
-def body(file, marker):
-    text = (root/'SDL/src'/file).read_text()
+def file_body(path, marker):
+    text = path.read_text()
     start = text.index(marker)
     return text[start:text.index('\n}', start)+2]+'\n'
+
+def body(file, marker):
+    return file_body(root/'SDL/src'/file, marker)
 
 src = """
 #define SDL_VIDEO_OPENGL_EGL 1
@@ -45,7 +48,7 @@ static int bindError;
 #define SDL_AtomicSet(a,v) (*(a)=(v))
 #define DECLSPEC JNIEXPORT
 #define SDLCALL
-static SDL_atomic_t android_focus_lost,android_paused,android_focus_serial,android_swap_probe,android_resume_budget;
+static SDL_atomic_t android_focus_lost,android_paused,android_focus_serial,android_swap_probe,android_resume_budget,android_frame_epoch;
 static int SDL_AtomicCAS(SDL_atomic_t *a,int old,int val){if(*a!=old)return 0;*a=val;return 1;}
 #define SDL_SemPost(s) (0)
 #define SDL_AtomicAdd(a,v) (*(a)+=(v))
@@ -97,6 +100,7 @@ JNIEXPORT int getProbeProcs(void){return probeProcs;}
 """
 video='video/android/SDL_android'
 src += body('core/android/SDL_android.c','DECLSPEC Uint32 SDLCALL SDL_AndroidDrawableGeneration(')
+src += body('core/android/SDL_android.c','DECLSPEC Uint64 SDLCALL SDL_AndroidDrawableToken(')
 for marker in ('static void Android_ClearResumeBudget(', 'static void Android_ArmResumeBudget(', 'int Android_ResumeBudgetToken(', 'void Android_ResumeFrameAdmitted(', 'DECLSPEC int SDLCALL SDL_AndroidResumeFramesRemaining(', 'Uint32 Android_SwapProbeSerial('):
     src += body('core/android/SDL_android.c',marker)
 src += body(video+'gl.c','static int Android_ProbeSwap(')
@@ -166,25 +170,121 @@ extern "C" __declspec(dllexport) int gateTest(){
     return 0;
 }
 """)
-    for args in (['clang.exe','--target=x86_64-pc-windows-msvc','-std=c++17','-ffreestanding','-fno-stack-protector','-c','gate.cpp','-o','gate.obj'],['clang.exe','--target=x86_64-pc-windows-msvc','-ffreestanding','-fno-stack-protector','-c','test.c','-o','test.obj'],
-                 ['ld.lld.exe','-flavor','link','/dll','/noentry','/nodefaultlib','test.obj','gate.obj','/out:test.dll']):
+    layer = root.parent/'source/build/src/sdlayer.cpp'
+    (tmp/'duke.cpp').write_text("""
+#define __ANDROID__
+#define USE_OPENGL
+#define EDUKE_ANDROID_DUKE_FRAME_GATE
+#define LOG_F(...)
+#define UNREFERENCED_PARAMETER(value) (void)(value)
+namespace duke {
+using uint64_t = unsigned long long;
+using int32_t = int;
+using Uint32 = unsigned;
+using Uint8 = unsigned char;
+enum {SDL_WINDOWEVENT_MINIMIZED, SDL_WINDOWEVENT_FOCUS_LOST, SDL_WINDOWEVENT_FOCUS_GAINED,
+      SDL_WINDOWEVENT_SIZE_CHANGED, SDL_WINDOWEVENT_RESIZED, SDL_APP_TERMINATING, SDL_APP_LOWMEMORY,
+      SDL_APP_WILLENTERBACKGROUND, SDL_APP_DIDENTERBACKGROUND, SDL_APP_WILLENTERFOREGROUND,
+      SDL_APP_DIDENTERFOREGROUND, SDL_RENDER_DEVICE_RESET, INVALIDATE_ALL};
+struct SDL_Event { int type; };
+bool androidSurfacePending = true;
+struct { int width; } gl;
+int sdl_resize, mobile_halted, sdl_minimized, nogl, appactive=1, sdl_window=1, sdl_context=1;
+int context=1, frameplace, mobile_video_reset_pending, xres=1920, yres=1080, width=1920;
+int bpp=32, androidPresentFrame, androidRestoreSerial, viewports, invalidations, modeSets;
+int viewingrange, yxaspect, videomodereset, xdim=1920, ydim=1080, fullscreen, upscalefactor=1;
+unsigned generation=1;
+uint64_t frameToken=1;
+unsigned SDL_AndroidDrawableGeneration() { return generation; }
+uint64_t SDL_AndroidDrawableToken() { return frameToken; }
+int SDL_GL_GetCurrentContext() { return context; }
+int SDL_GL_GetCurrentWindow() { return sdl_window; }
+bool androidDrawSize(int &w, int &h) { w=width; h=yres; return true; }
+bool AndroidProbeEnabled() { return false; }
+void buildgl_setViewport(int,int,int,int) { ++viewports; }
+void glFinish() {}
+void gltexinvalidatetype(int) { ++invalidations; }
+void AndroidPauseGame(int) {}
+void AndroidUpdateMobileHalt(int *halted, Uint32 event) { *halted = event == SDL_APP_WILLENTERBACKGROUND; }
+void renderSetAspect(int,int) {}
+int videoSetGameMode(int,int,int,int,int) { ++modeSets; xres=width; return 0; }
+""" + file_body(layer,'int sdlayer_mobilefilter(') + file_body(layer,'static void androidApplyPendingMode()') +
+        gate + file_body(layer,'static void androidRecoverVideo()') + """
+static void event(int type) { SDL_Event value{type}; sdlayer_mobilefilter(nullptr, &value); }
+extern "C" __declspec(dllexport) int dukeTest() {
+    androidRecoverVideo();
+    if (!AndroidDrawableFrame() || viewports!=1 || modeSets) return 1;
+    for (int depth=32; depth>=8; depth-=24) {
+        bpp=depth;  // Hardware display path for both Polymer and Classic.
+        auto const before=AndroidDrawableFrame();
+        frameToken=0; generation=0;
+        if (AndroidDrawableFrame()) return 2;
+        event(SDL_APP_WILLENTERBACKGROUND);
+        event(SDL_APP_DIDENTERBACKGROUND);
+        event(SDL_APP_DIDENTERFOREGROUND);
+        androidRecoverVideo();
+        if (AndroidDrawableFrame() || mobile_video_reset_pending || invalidations || modeSets) return 3;
+        generation=1; frameToken=before+(1ULL<<32);
+        androidSurfaceEvent(SDL_WINDOWEVENT_FOCUS_GAINED);
+        androidRecoverVideo();
+        if (AndroidDrawableFrame()!=frameToken || frameToken==before || viewports!=1 || modeSets) return 4;
+    }
+    bpp=32;
+    frameToken=2; generation=2;
+    if (AndroidDrawableFrame()) return 5;
+    androidRecoverVideo();
+    if (AndroidDrawableFrame()!=2 || viewports!=2 || modeSets) return 6;
+    width=1600; frameToken=3; generation=3;
+    androidRecoverVideo();
+    if (AndroidDrawableFrame()!=3 || viewports!=3 || modeSets!=1) return 7;
+    generation=0; frameToken=0;
+    event(SDL_RENDER_DEVICE_RESET);
+    androidRecoverVideo();
+    if (!mobile_video_reset_pending || modeSets!=1) return 8;
+    generation=3; frameToken=3; context=2;
+    if (AndroidDrawableFrame()) return 9;
+    androidRecoverVideo();
+    androidRecoverVideo();
+    if (AndroidDrawableFrame()!=3 || sdl_context!=2 || viewports!=4 || modeSets!=2 || invalidations) return 10;
+    event(SDL_APP_LOWMEMORY);
+    if (invalidations!=1) return 11;
+    return 0;
+}
+}
+""")
+    common = ['clang.exe','--target=x86_64-pc-windows-msvc','-ffreestanding','-fno-stack-protector']
+    for args in ((*common,'-std=c++17','-c','gate.cpp','-o','gate.obj'),
+                 (*common,'-std=c++17','-c','duke.cpp','-o','duke.obj'),
+                 (*common,'-c','test.c','-o','test.obj'),
+                 ['ld.lld.exe','-flavor','link','/dll','/noentry','/nodefaultlib','test.obj','gate.obj','duke.obj','/out:test.dll']):
         result=subprocess.run([llvm/args[0],*args[1:]],cwd=tmp,capture_output=True,text=True)
         if result.returncode:
             raise RuntimeError(str(analyze(result.stderr+result.stdout))[:600])
     lib=c.CDLL(str(tmp/'test.dll'))
     lock,entered,release,done=Lock(),Event(),Event(),Event()
     creating,replaced=Event(),Event()
+    lose_on_lock = [False]
     lose_on_unlock = [0]
+    regain_on_unlock = [False]
     history=[]
     @c.CFUNCTYPE(c.c_int,c.c_int)
     def callback(code):
-        if code==100: lock.acquire()
+        if code==100:
+            lock.acquire()
+            if lose_on_lock[0]:
+                lose_on_lock[0] = False
+                lib.setPaused(1)
         elif code==101:
             lock.release()
             if lose_on_unlock[0]:
                 lose_on_unlock[0]-=1
                 if not lose_on_unlock[0]:
-                    lib.setPaused(1)
+                    if regain_on_unlock[0]:
+                        regain_on_unlock[0] = False
+                        lib.nativeFocusChanged(None,0,0)
+                        lib.nativeFocusChanged(None,0,1)
+                    else:
+                        lib.setPaused(1)
         else:
             history.append(code)
             if code==504:
@@ -196,6 +296,9 @@ extern "C" __declspec(dllexport) int gateTest(){
         return code-500 if 500<=code<600 else 0
     assert lib.gateTest()==0
     print('PASS VoidSW hidden render gate, no focus-only EGL queries, one same-size replacement viewport')
+    duke_result = lib.dukeTest()
+    assert duke_result == 0, duke_result
+    print('PASS Duke unchanged drawable pause, replacement viewport, size change, context reset before draw and low memory')
     lib.init(callback)
     assert lib.SDL_AndroidResumeFramesRemaining()==0 # cold startup: no transient cap
     def ui():
@@ -229,6 +332,8 @@ extern "C" __declspec(dllexport) int gateTest(){
     lib.swap()
     assert history[8:]==[600,301,401,503,607,203],history
     generation=lib.SDL_AndroidDrawableGeneration
+    token=lib.SDL_AndroidDrawableToken
+    token.restype=c.c_uint64
     assert generation()==2
     history.clear()
     for _ in range(1000):
@@ -237,6 +342,15 @@ extern "C" __declspec(dllexport) int gateTest(){
         lib.nativeFocusChanged(None,0,1)
         assert generation()==2
     assert history==[10,11]*1000
+    history.clear()
+    lose_on_lock[0] = True
+    assert generation() == 0
+    lib.setPaused(0)
+    before = token()
+    lose_on_unlock[0] = 2
+    regain_on_unlock[0] = True
+    lib.swap()
+    assert history == [10,11] and generation() == 2 and before != token(), history
     history.clear()
     # Direct Java-published focus/pause eligibility, even before client events.
     lib.nativeFocusChanged(None,0,0)

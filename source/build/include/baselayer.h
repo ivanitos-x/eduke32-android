@@ -86,6 +86,9 @@ void    videoGetModes(int display = -1);
 void    videoResetMode(void);
 void    videoEndDrawing(void);
 void    videoShowFrame(int32_t);
+#ifdef EDUKE_ANDROID_DUKE_FRAME_GATE
+uint64_t AndroidDrawableFrame();
+#endif
 int32_t videoUpdatePalette(int32_t start, int32_t num);
 int32_t videoSetGamma(void);
 int32_t videoSetVsync(int32_t newSync);
