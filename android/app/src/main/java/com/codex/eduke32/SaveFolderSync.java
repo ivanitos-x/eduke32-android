@@ -21,7 +21,8 @@ final class SaveFolderSync {
     private static File profile(Context c,String preset) {
         if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){
             String location=readLocation(c,preset).getProperty("profile","");
-            if(!location.isEmpty())return new File(location);
+            if(location.isEmpty())throw new IllegalStateException("No scoped save profile bound");
+            return new File(location);
         }
         File direct=DirectGameStorage.selected(c,GamePreset.fromId(preset));
         if(direct!=null)return direct;
@@ -163,7 +164,11 @@ final class SaveFolderSync {
         catch(Exception e) {DiagnosticApp.stage("Cannot read save folder mapping: "+e);}
         return values;
     }
-    static boolean configured(Context c,String preset) {return readLocation(c,preset).getProperty("tree")!=null;}
+    static boolean configured(Context c,String preset) {
+        Properties values=readLocation(c,preset);
+        return values.getProperty("tree")!=null &&
+                (!org.libsdl.app.BuildConfig.SAF_EXPERIMENT||!values.getProperty("profile","").isEmpty());
+    }
     private static Uri tree(Context c,String preset) {
         String value=readLocation(c,preset).getProperty("tree");
         return value==null?null:Uri.parse(value);
@@ -211,13 +216,13 @@ final class SaveFolderSync {
     }
     static synchronized void start(Context c,String preset) {
         for(FileObserver item:observers)item.stopWatching();observers.clear();
-        if(DirectGameStorage.selected(c,GamePreset.fromId(preset))!=null)return;
+        if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT && DirectGameStorage.selected(c,GamePreset.fromId(preset))!=null)return;
         if(!configured(c,preset))return;
         Context app=c.getApplicationContext();File dir=profile(app,preset);dir.mkdirs();
         watch(app,preset,dir,dir);
     }
     static synchronized void schedule(Context c,String preset) {
-        if(DirectGameStorage.selected(c,GamePreset.fromId(preset))!=null)return;
+        if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT && DirectGameStorage.selected(c,GamePreset.fromId(preset))!=null)return;
         if(!configured(c,preset))return;
         if(pending!=null)pending.cancel(false);
         Context app=c.getApplicationContext();
@@ -283,7 +288,7 @@ final class SaveFolderSync {
         return result;
     }
     static synchronized void restore(Context c,String preset) throws Exception {
-        if(DirectGameStorage.selected(c,GamePreset.fromId(preset))!=null)
+        if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT && DirectGameStorage.selected(c,GamePreset.fromId(preset))!=null)
             throw new IOException("Direct folder mode uses the game's own saves; archive restore is disabled");
 
         Uri tree=tree(c,preset);if(tree==null)return;
