@@ -14326,7 +14326,9 @@ void renderPrepareMirror(int32_t dax, int32_t day, int32_t daz, fix16_t daang, f
     *tposy = (y<<1) + scale(dy,i,j) - day;
     *tang  = (fix16_from_int(getangle(dx, dy) << 1) - daang) & 0x7FFFFFF;
 
-    inpreparemirror = 1;
+    // Polymer only needs the reflected transform and composes its own FBO.
+    // Never arm the Classic/Polymost mirror pass for a later render-to-tile.
+    inpreparemirror = (videoGetRenderMode() != REND_POLYMER);
 
 #ifdef USE_OPENGL
     if (videoGetRenderMode() == REND_POLYMOST)

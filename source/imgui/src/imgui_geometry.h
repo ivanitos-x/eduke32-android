@@ -58,7 +58,13 @@ static_assert(offsetof(ImDrawVert, pos) == 0 && offsetof(ImDrawVert, uv) == 8 &&
 static_assert(sizeof(ImVec2) == 8 && alignof(ImVec2) == 4 && IM_COL32_R_SHIFT == 0 && IM_COL32_A_SHIFT == 24, "ImGui packing");
 static_assert(sizeof(ImTriangulatorNode) == 32 && sizeof(ImTriangulator) == 48 && alignof(ImTriangulatorNode) == 8, "64-bit scratch ABI");
 
+static_assert(sizeof(ImVec4) == 16 && alignof(ImVec4) == 4, "ImGui line UV ABI");
 extern "C" {
+void AndroidImStroke(const ImVec2* points, int points_count, ImU32 col, bool closed, float thickness,
+                     float fringe, ImVec2 opaque_uv, const ImVec4* line_uv, ImVec2* temp_normals,
+                     ImDrawVert* vertices, ImDrawIdx* indices, unsigned base, bool thick_line);
+void AndroidImFillFringe(const ImVec2* points, int points_count, ImU32 col, float fringe, ImVec2 uv,
+                         ImVec2* temp_normals, ImDrawVert* vertices, ImDrawIdx* indices, unsigned base);
 bool AndroidImContainsPoint(const ImVec2& a, const ImVec2& b, const ImVec2& c, const ImVec2& p);
 void AndroidImTriInit(ImTriangulator* state, const ImVec2* points, int points_count, void* scratch_buffer);
 void AndroidImTriBuildNodes(ImTriangulator* state, const ImVec2* points, int points_count);

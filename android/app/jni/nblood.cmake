@@ -186,6 +186,16 @@ static void destroy_window_resources()
         set(layer_contents "#include \"${EDUKE_ROOT}/source/build/include/android_touch_input.h\"\nbool NBloodAndroidUsesTouchControls();\n${layer_contents}")
         string(REPLACE "int mobile_halted = 0;" "vec2_t g_nbloodMenuPress;\nbool g_nbloodMenuTouchPending;\nint mobile_halted = 0;" layer_contents "${layer_contents}")
     elseif(layer STREQUAL "engine")
+        # The pinned NBlood Polymer path uses the reflected transform only.
+        # Its DrawMirrors returns early for Polymer and its native pass never consumes this flag.
+        # Keep Classic/Polymost behavior and reject any unexpected upstream change.
+        set(mirror_arm "    inpreparemirror = 1;\n")
+        string(FIND "${layer_contents}" "${mirror_arm}" mirror_arm_first)
+        string(FIND "${layer_contents}" "${mirror_arm}" mirror_arm_last REVERSE)
+        if(mirror_arm_first LESS 0 OR NOT mirror_arm_first EQUAL mirror_arm_last)
+            message(FATAL_ERROR "NBlood mirror prepare flag changed; review Polymer path")
+        endif()
+        string(REPLACE "${mirror_arm}" "    inpreparemirror = (videoGetRenderMode() != REND_POLYMER);\n" layer_contents "${layer_contents}")
         string(REPLACE "void engineUnInit(void)\n{" [=[
 void engineUnInit(void)
 {

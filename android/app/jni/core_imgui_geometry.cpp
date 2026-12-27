@@ -4,6 +4,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "../../../source/imgui/src/imgui_geometry.h"
+#include "../../../source/imgui/src/imgui_stroke.inl"
 
 // Keep even the legacy single-step entry points off the hot loop's PLT path.
 namespace {
