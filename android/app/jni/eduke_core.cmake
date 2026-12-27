@@ -33,6 +33,9 @@ target_compile_options(eduke_core PRIVATE -funsigned-char -fno-strict-aliasing -
 target_sources(eduke_core PRIVATE core_md3_bounds.cpp)
 target_sources(eduke_core PRIVATE core_hash.cpp)
 target_sources(eduke_core PRIVATE core_light_sort.cpp)
+target_sources(eduke_core PRIVATE core_softsurface_blit.cpp)
+set_property(SOURCE "${EDUKE_ROOT}/source/build/src/softsurface.cpp"
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_SOFTSURFACE_BLIT=1)
 target_link_libraries(eduke_core PRIVATE SDL2 m)
 
 if(TARGET nblood)

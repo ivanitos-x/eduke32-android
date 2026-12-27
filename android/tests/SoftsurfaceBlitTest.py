@@ -28,7 +28,11 @@ inline void *Xmalloc(size_t bytes) { return std::malloc(bytes); }
     (work / 'pragmas.h').write_text('', encoding='ascii')
     (work / 'build.h').write_text('', encoding='ascii')
     exe = work / 'softsurface-test.exe'
-    subprocess.run([compiler, '/nologo', '/std:c++17', '/EHsc', '/O2', '/I' + tmp,
-                    test_dir / 'SoftsurfaceBlitTest.cpp', build / 'src/softsurface.cpp',
-                    '/Fe:' + str(exe)], cwd=work, check=True)
+    args = [compiler, '/nologo', '/std:c++17', '/EHsc', '/O2', '/I' + tmp,
+            '/I' + str(build / 'include'), test_dir / 'SoftsurfaceBlitTest.cpp',
+            build / 'src/softsurface.cpp', '/Fe:' + str(exe)]
+    subprocess.run(args, cwd=work, check=True)
+    subprocess.run([exe], cwd=work, check=True)
+    subprocess.run(args + ['/DEDUKE_SHARED_SOFTSURFACE_BLIT=1',
+                           test_dir.parent / 'app/jni/core_softsurface_blit.cpp'], cwd=work, check=True)
     subprocess.run([exe], cwd=work, check=True)

@@ -9,6 +9,11 @@
 
 #include "pragmas.h"
 #include "build.h"
+#include "../include/softsurface_blit.h"
+
+#ifndef EDUKE_SHARED_SOFTSURFACE_BLIT
+#include "../include/softsurface_blit.inc"
+#endif
 
 static uint8_t* buffer;
 static vec2_t bufferRes;
@@ -128,79 +133,20 @@ vec2_t softsurface_getDestinationBufferResolution()
     return destBufferRes;
 }
 
-template <typename Pixel>
-static Pixel softsurfacePalettePixel(uint8_t index)
-{
-    Pixel pixel;
-    memcpy(&pixel, pPal + index, sizeof(pixel));
-    return pixel;
-}
-
-#define BLIT(x) pDst[x] = softsurfacePalettePixel<Pixel>(pSrc[pScanPos[x]])
-#define BLIT2(x) BLIT(x); BLIT(x+1)
-#define BLIT4(x) BLIT2(x); BLIT2(x+2)
-#define BLIT8(x) BLIT4(x); BLIT4(x+4)
-#define BLIT16(x) BLIT8(x); BLIT8(x+8)
-#define BLIT32(x) BLIT16(x); BLIT16(x+16)
-#define BLIT64(x) BLIT32(x); BLIT32(x+32)
-
-template <typename Pixel>
-static void softsurface_blitBufferInternal(void* destBuffer, size_t pitch)
-{
-    uint64_t const rowBytes = uint64_t(destBufferRes.x) * sizeof(Pixel);
-    if (rowBytes > SIZE_MAX)
-        return;
-    if (!pitch)
-        pitch = size_t(rowBytes);
-    if (pitch < rowBytes || pitch % alignof(Pixel) || pitch > SIZE_MAX / size_t(destBufferRes.y))
-        return;
-
-    auto row = static_cast<uint8_t *>(destBuffer);
-    auto pSrc = static_cast<uint8_t const *>(buffer);
-    uint32_t remainder = 0;
-    for (int32_t y = 0; y < bufferRes.y; ++y, pSrc += bufferRes.x)
-    {
-        auto pDst = reinterpret_cast<Pixel *>(row);
-        auto pScanPos = static_cast<uint16_t const *>(scanPosLookupTable);
-        auto const pScanEnd = pDst + destBufferRes.x;
-        while (pScanEnd - pDst >= 64)
-        {
-            BLIT64(0);
-            pDst += 64;
-            pScanPos += 64;
-        }
-        while (pDst < pScanEnd)
-        {
-            BLIT(0);
-            ++pDst;
-            ++pScanPos;
-        }
-
-        uint64_t const scaled = uint64_t(yScale16) + remainder;
-        remainder = uint32_t(scaled & 0xffff);
-        auto const firstRow = row;
-        row += pitch;
-        for (uint32_t copies = uint32_t(scaled >> 16) - 1; copies; --copies, row += pitch)
-            memcpy(row, firstRow, size_t(rowBytes));
-    }
-}
-
 void softsurface_blitBuffer(void* destBuffer, uint32_t destBpp, size_t destPitchBytes)
 {
-    if (!buffer || !destBuffer)
+    if (!buffer)
         return;
 
-    switch (destBpp)
-    {
-    case 15:
-    case 16:
-        softsurface_blitBufferInternal<uint16_t>(destBuffer, destPitchBytes);
-        break;
-    case 24:
-    case 32:
-        softsurface_blitBufferInternal<uint32_t>(destBuffer, destPitchBytes);
-        break;
-    }
+    SoftsurfaceBlitContext const context{
+        buffer, scanPosLookupTable, pPal, size_t(bufferRes.x), uint32_t(bufferRes.y),
+        uint32_t(destBufferRes.x), uint32_t(destBufferRes.y), yScale16
+    };
+#ifdef EDUKE_SHARED_SOFTSURFACE_BLIT
+    EDukeSoftsurfaceBlit(&context, destBuffer, destBpp, destPitchBytes);
+#else
+    softsurfaceBlit(context, destBuffer, destBpp, destPitchBytes);
+#endif
 }
 
 void softsurface_blitBuffer(uint32_t* destBuffer, uint32_t destBpp)

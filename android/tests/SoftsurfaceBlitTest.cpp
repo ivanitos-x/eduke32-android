@@ -1,4 +1,7 @@
 #include "softsurface.h"
+#ifdef EDUKE_SHARED_SOFTSURFACE_BLIT
+#include "softsurface_blit.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -16,6 +19,33 @@ void require(bool condition)
 {
     if (!condition) std::abort();
 }
+
+#ifdef EDUKE_SHARED_SOFTSURFACE_BLIT
+void checkIndependentContexts()
+{
+    std::array<uint32_t, 256> paletteA{};
+    std::array<uint32_t, 256> paletteB{};
+    for (unsigned i = 0; i < paletteA.size(); ++i)
+    {
+        paletteA[i] = i * 0x100;
+        paletteB[i] = i * 0x10000;
+    }
+    uint8_t const pixelsA[] = { 1, 2, 3, 90, 91, 4, 5, 6, 92, 93 };
+    uint8_t const pixelsB[] = { 21, 22, 23, 81, 24, 25, 26, 82 };
+    uint16_t const columns[] = { 0, 1, 2 };
+    SoftsurfaceBlitContext const a{ pixelsA, columns, paletteA.data(), 5, 2, 3, 2, 65536 };
+    SoftsurfaceBlitContext const b{ pixelsB, columns, paletteB.data(), 4, 2, 3, 2, 65536 };
+    std::array<uint32_t, 8> outA{};
+    std::array<uint32_t, 8> outB{};
+    EDukeSoftsurfaceBlit(nullptr, outB.data(), 32, 16);
+    EDukeSoftsurfaceBlit(&a, outA.data(), 32, 16);
+    EDukeSoftsurfaceBlit(&b, outB.data(), 24, 16);
+    EDukeSoftsurfaceBlit(&a, outA.data(), 32, 16);
+    require(outA == std::array<uint32_t, 8>{ 0x100, 0x200, 0x300, 0, 0x400, 0x500, 0x600, 0 });
+    require(outB == std::array<uint32_t, 8>{ 0x150000, 0x160000, 0x170000, 0, 0x180000, 0x190000, 0x1a0000, 0 });
+    std::puts("PASS shared blitter: interleaved caller-owned palettes, source pitches and padded output");
+}
+#endif
 
 template <typename Pixel>
 void checkBlit(vec2_t source, vec2_t dest, unsigned padding, unsigned bpp, std::mt19937 &random)
@@ -93,4 +123,7 @@ int main()
         else checkBlit<uint32_t>(source, dest, padding, 32, random);
     }
     std::puts("PASS software blit: zero sizes, identity, scaled and padded rows, 512 scalar parity cases");
+#ifdef EDUKE_SHARED_SOFTSURFACE_BLIT
+    checkIndependentContexts();
+#endif
 }
