@@ -141,6 +141,7 @@ int Android_GLES_SwapWindow(_THIS, SDL_Window *window)
        Never keep the UI mutex across EGL; an already in-flight fence cannot
        be canceled here. */
     if (SDL_AndroidDrawableGeneration() != generation) return 0;
+    Android_ResumeFrameAdmitted(Android_ResumeBudgetToken());
     return Android_ProbeSwap(_this, surface, generation);
 }
 

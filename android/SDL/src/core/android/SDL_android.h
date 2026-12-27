@@ -95,6 +95,8 @@ void Android_JNI_HapticStop(int device_id);
 
 /* Video */
 Uint32 Android_SwapProbeSerial(void);
+int Android_ResumeBudgetToken(void);
+void Android_ResumeFrameAdmitted(int token);
 void Android_JNI_SuspendScreenSaver(SDL_bool suspend);
 
 /* Touch support */

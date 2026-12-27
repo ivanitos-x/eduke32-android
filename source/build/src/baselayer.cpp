@@ -913,6 +913,10 @@ void maybe_redirect_outputs(void)
 
 #ifdef __ANDROID__
 extern "C" double AndroidGetDisplayRefreshRate(void);
+#if defined(EDUKE_TEST_SHADE_RESUME_60) && EDUKE_TEST_SHADE_RESUME_60
+#include "SDL_system.h"
+#include "android_probe.h"
+#endif
 #endif
 int engineFPSLimit(bool const throttle)
 {
@@ -924,11 +928,20 @@ int engineFPSLimit(bool const throttle)
 #endif
     static uint64_t lastDelay;
 
-#if defined(__ANDROID__) && defined(EDUKE_TEST_SHADE_60) && EDUKE_TEST_SHADE_60
-    // Diagnostic A/B only: clamp the effective rate, never change the user's
-    // setting or display mode. Auto at 60 Hz or lower retains its normal cap.
-    int const effectiveMaxFPS = r_maxfps == -2 || r_maxfps == 0 || r_maxfps > 60 ||
-                               (r_maxfps == -1 && int(refreshfreq + .5) > 60) ? 60 : r_maxfps;
+#if defined(__ANDROID__) && defined(EDUKE_TEST_SHADE_RESUME_60) && EDUKE_TEST_SHADE_RESUME_60
+    // Controlled A/B: four actual admitted swaps only, never save a new
+    // preference or change the display. Lower configured rates stay intact.
+    int const remaining = SDL_AndroidResumeFramesRemaining();
+    bool const recover = remaining > 0 && (r_maxfps == -2 || r_maxfps == 0 || r_maxfps > 60 ||
+                                         (r_maxfps == -1 && int(refreshfreq + .5) > 60));
+    static bool recovering;
+    if (recovering != recover) {
+        recovering = recover;
+        if (AndroidProbeEnabled())
+            LOG_F(INFO, "Shade recovery %s remaining=%d requested=%d refresh=%.1f", recover ? "begin" : "release",
+                  remaining, r_maxfps, refreshfreq);
+    }
+    int const effectiveMaxFPS = recover ? 60 : r_maxfps;
 #else
     int const effectiveMaxFPS = r_maxfps;
 #endif

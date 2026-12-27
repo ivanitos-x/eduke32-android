@@ -45,7 +45,9 @@ static int bindError;
 #define SDL_AtomicSet(a,v) (*(a)=(v))
 #define DECLSPEC JNIEXPORT
 #define SDLCALL
-static SDL_atomic_t android_focus_lost,android_paused,android_focus_serial,android_swap_probe;
+static SDL_atomic_t android_focus_lost,android_paused,android_focus_serial,android_swap_probe,android_resume_budget;
+static int SDL_AtomicCAS(SDL_atomic_t *a,int old,int val){if(*a!=old)return 0;*a=val;return 1;}
+#define SDL_SemPost(s) (0)
 #define SDL_AtomicAdd(a,v) (*(a)+=(v))
 typedef ANativeWindow *NativeWindowType;
 typedef int JNIEnv,jclass,jint,jboolean;
@@ -95,10 +97,11 @@ JNIEXPORT int getProbeProcs(void){return probeProcs;}
 """
 video='video/android/SDL_android'
 src += body('core/android/SDL_android.c','DECLSPEC Uint32 SDLCALL SDL_AndroidDrawableGeneration(')
-src += body('core/android/SDL_android.c','Uint32 Android_SwapProbeSerial(')
+for marker in ('static void Android_ClearResumeBudget(', 'static void Android_ArmResumeBudget(', 'int Android_ResumeBudgetToken(', 'void Android_ResumeFrameAdmitted(', 'DECLSPEC int SDLCALL SDL_AndroidResumeFramesRemaining(', 'Uint32 Android_SwapProbeSerial('):
+    src += body('core/android/SDL_android.c',marker)
 src += body(video+'gl.c','static int Android_ProbeSwap(')
 src += body(video+'gl.c' ,'int Android_GLES_SwapWindow(')
-for name in ('onNativeTouch','nativeFocusChanged','nativeSetSwapProbe','onNativeSurfaceDestroyed',
+for name in ('onNativeTouch','nativeFocusChanged','nativeSetSwapProbe','nativePause','nativeResume','onNativeSurfaceDestroyed',
              'onNativeSurfaceCreated','onNativeSurfaceChanged'):
     marker='JNIEXPORT void JNICALL SDL_JAVA_INTERFACE('+name+')('
     text=(root/'SDL/src/core/android/SDL_android.c').read_text()
@@ -110,7 +113,9 @@ for marker in ('static SDL_bool android_replace_surface(', 'static void android_
 src+="""
 JNIEXPORT void bindFailure(int error){bindError=error;}
 JNIEXPORT void swap(void){Android_GLES_SwapWindow(&device,&win);}
-JNIEXPORT void setPaused(int paused){SDL_AtomicSet(&android_paused,paused);}
+JNIEXPORT void setPaused(int paused){SDL_AtomicSet(&android_paused,paused);if(paused)Android_ClearResumeBudget();}
+JNIEXPORT int budgetToken(void){return Android_ResumeBudgetToken();}
+JNIEXPORT void tryAdmit(int token){Android_ResumeFrameAdmitted(token);}
 JNIEXPORT void pauseGame(void){android_egl_context_backup(&win);}
 JNIEXPORT void resumeGame(int error){fail=error;android_egl_context_restore(&win);}
 """
@@ -192,6 +197,7 @@ extern "C" __declspec(dllexport) int gateTest(){
     assert lib.gateTest()==0
     print('PASS VoidSW hidden render gate, no focus-only EGL queries, one same-size replacement viewport')
     lib.init(callback)
+    assert lib.SDL_AndroidResumeFramesRemaining()==0 # cold startup: no transient cap
     def ui():
         lib.nativeFocusChanged(None,0,0)
         for action in (0,2,2,1):
@@ -298,6 +304,31 @@ extern "C" __declspec(dllexport) int gateTest(){
     lib.swap()
     assert lib.getProbeLogs()==18
     print('PASS bounded post-focus diagnostic probe OFF/ON, duplicate focus and unsupported extension')
+    # Only real focus gain arms four actual admissions; stale token cannot
+    # spend a frame in another episode, pause and loss discard old budget.
+    budget=lib.SDL_AndroidResumeFramesRemaining
+    lib.nativeFocusChanged(None,0,0)
+    assert budget()==0
+    lib.nativeFocusChanged(None,0,1)
+    assert budget()==4
+    stale=lib.budgetToken()
+    lib.nativeFocusChanged(None,0,0)
+    lib.nativeFocusChanged(None,0,1)
+    lib.tryAdmit(stale)
+    assert budget()==4
+    for remaining in (3,2,1,0,0):
+        lib.swap()
+        assert budget()==remaining
+    lib.nativeFocusChanged(None,0,1)
+    assert budget()==0
+    lib.nativeFocusChanged(None,0,0); lib.nativeFocusChanged(None,0,1)
+    lib.swap()
+    assert budget()==3
+    lib.nativePause(None,0)
+    assert budget()==0
+    lib.nativeResume(None,0)
+    assert budget()==0 # resume alone is not a focus gain
+    print('PASS four actual resume submissions, stale token, duplicate focus, pause clears budget')
     import _ctypes
     _ctypes.FreeLibrary(lib._handle)
     print('PASS stalled swap + ordered touch/focus, bounded replacement, unbind, failed restore, retry and swap')

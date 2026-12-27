@@ -1264,6 +1264,42 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeQuit)(
    only inhibit new submissions. They never change pause/resume semantics. */
 static SDL_atomic_t android_focus_lost, android_paused;
 static SDL_atomic_t android_swap_probe, android_focus_serial;
+/* Pack an epoch and a four-frame budget in one atomic, so focus loss/regain
+   racing a submission cannot consume a frame from the next focus episode. */
+static SDL_atomic_t android_resume_budget;
+
+static void Android_ClearResumeBudget(void)
+{
+    int old;
+    do { old = SDL_AtomicGet(&android_resume_budget); }
+    while (!SDL_AtomicCAS(&android_resume_budget, old, old & ~7));
+}
+
+static void Android_ArmResumeBudget(void)
+{
+    int old, next;
+    do {
+        old = SDL_AtomicGet(&android_resume_budget);
+        next = (int)((((Uint32)old + 8u) & 0x7ffffff8u) | 4u);
+    } while (!SDL_AtomicCAS(&android_resume_budget, old, next));
+}
+
+int Android_ResumeBudgetToken(void)
+{
+    if (SDL_AtomicGet(&android_focus_lost) || SDL_AtomicGet(&android_paused)) return 0;
+    return SDL_AtomicGet(&android_resume_budget);
+}
+
+void Android_ResumeFrameAdmitted(int token)
+{
+    if ((token & 7) != 0)
+        SDL_AtomicCAS(&android_resume_budget, token, token - 1);
+}
+
+DECLSPEC int SDLCALL SDL_AndroidResumeFramesRemaining(void)
+{
+    return Android_ResumeBudgetToken() & 7;
+}
 
 /* Zero means disabled; each enable or actual focus regain begins a new series. */
 Uint32 Android_SwapProbeSerial(void)
@@ -1310,6 +1346,7 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativePause)(
     /* Signal the pause semaphore so the event loop knows to pause and (optionally) block itself.
      * Sometimes 2 pauses can be queued (eg pause/resume/pause), so it's always increased. */
     SDL_AtomicSet(&android_paused, 1);
+    Android_ClearResumeBudget();
     SDL_SemPost(Android_PauseSem);
 }
 
@@ -1330,9 +1367,12 @@ JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeResume)(
 JNIEXPORT void JNICALL SDL_JAVA_INTERFACE(nativeFocusChanged)(
     JNIEnv *env, jclass cls, jboolean hasFocus)
 {
-    if (hasFocus && SDL_AtomicGet(&android_focus_lost))
+    if (hasFocus && SDL_AtomicGet(&android_focus_lost)) {
         SDL_AtomicAdd(&android_focus_serial, 1);
+        Android_ArmResumeBudget();
+    }
     SDL_AtomicSet(&android_focus_lost, !hasFocus);
+    if (!hasFocus) Android_ClearResumeBudget();
     SDL_LockMutex(Android_ActivityMutex);
 
     if (Android_Window) {
