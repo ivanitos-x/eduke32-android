@@ -5227,6 +5227,25 @@ static void         polymer_updatewall(int16_t wallnum)
         w->mask.mapvbo_vertoffset = thismaskoffset / sizeof(_prvert);
     }
 
+#if defined(__ANDROID__) && defined(EDUKE_SW_NPOT_TRACE) && DIAGNOSTICS
+    static unsigned npotWalls;
+    if (wallnum == 2531 && (wallpicnum == 3338 || walloverpicnum == 3338) &&
+        AndroidProbeEnabled() && npotWalls < 8)
+    {
+        ++npotWalls;
+        LOG_F(INFO, "SW3338 wall=%d sector=%d pic=%d over=%d cstat=%u repeat=%u,%u pan=%u,%u alignFloor=%d",
+            int(wallnum), int(sectofwall), int(wallpicnum), int(walloverpicnum), unsigned(wal->cstat),
+            unsigned(wal->xrepeat), unsigned(wal->yrepeat), unsigned(wal->xpanning), unsigned(wal->ypanning), !!(wal->cstat&4));
+        if ((w->underover & 1) && w->wall.buffer)
+            LOG_F(INFO, "SW3338 lower UV %g,%g %g,%g %g,%g %g,%g", double(w->wall.buffer[0].u), double(w->wall.buffer[0].v),
+                double(w->wall.buffer[1].u), double(w->wall.buffer[1].v), double(w->wall.buffer[2].u), double(w->wall.buffer[2].v),
+                double(w->wall.buffer[3].u), double(w->wall.buffer[3].v));
+        if ((w->underover & 2) && w->over.buffer)
+            LOG_F(INFO, "SW3338 upper UV %g,%g %g,%g %g,%g %g,%g", double(w->over.buffer[0].u), double(w->over.buffer[0].v),
+                double(w->over.buffer[1].u), double(w->over.buffer[1].v), double(w->over.buffer[2].u), double(w->over.buffer[2].v),
+                double(w->over.buffer[3].u), double(w->over.buffer[3].v));
+    }
+#endif
     w->flags.empty = 0;
     w->flags.uptodate = 1;
     w->flags.invalidtex = 0;
@@ -6773,6 +6792,20 @@ static void         polymer_setupartmap(int16_t tilenum, char pal, int32_t meth)
         }
 #endif
 
+#if defined(__ANDROID__) && defined(EDUKE_SW_NPOT_TRACE) && DIAGNOSTICS
+        static unsigned npotUploads;
+        if (tilenum == 3338 && tilesiz[tilenum].x == 169 && tilesiz[tilenum].y == 149 &&
+            AndroidProbeEnabled() && npotUploads < 8)
+        {
+            ++npotUploads;
+            uint32_t hash = 2166136261u;
+            for (int j=0; j<169*149; ++j)
+                hash = (hash ^ (uint8_t)tempbuffer[j]) * 16777619u;
+            LOG_F(INFO, "SW3338 ART texture=%u map=%d size=169x149 picsiz=%u flags=%u meth=0x%x hash=%08x",
+                unsigned(prartmaps[tilenum]), int(g_loadedMapVersion), unsigned(picsiz[tilenum]),
+                unsigned(picanm[tilenum].tileflags), unsigned(meth), unsigned(hash));
+        }
+#endif
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -6961,6 +6994,17 @@ static _prbucket*   polymer_getbuildmaterial(_prmaterial* material, int16_t tile
     }
 
 done:
+#if defined(__ANDROID__) && defined(EDUKE_SW_NPOT_TRACE) && DIAGNOSTICS
+    static unsigned npotMaterials;
+    if (tilenum == 3338 && AndroidProbeEnabled() && npotMaterials < 12)
+    {
+        ++npotMaterials;
+        LOG_F(INFO, "SW3338 material art=%u diffuse=%u base=%u lookup=%u packed=%u shade=%d visibility=%g scale=%g,%g",
+            unsigned(material->artmap), unsigned(material->diffusemap), unsigned(material->basepalmap),
+            unsigned(material->lookupmap), unsigned(material->packedlookupmap), int(material->shadeoffset),
+            double(material->visibility), double(material->diffusescale[0]), double(material->diffusescale[1]));
+    }
+#endif
     if (bucketptr->invalidmaterial != 0)
     {
         bucketptr->material = *material;

@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 project(eduke32_android LANGUAGES C CXX)
 option(DIAGNOSTICS "Enable optional Android tracing and profiling" ON)
 option(EDUKE_SHARED_GL4ES "Use one shared GL4ES translator for scoped SAF Debug" OFF)
+option(EDUKE_TEST_SW_NPOT_TRACE "Trace SW tile 3338 physical allocation and sampler state (SAF Debug only)" OFF)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -135,6 +136,13 @@ target_include_directories(voidsw PRIVATE
     "${EDUKE_ROOT}/source/duke3d/src"
     "${CMAKE_CURRENT_LIST_DIR}/../../third_party/gl4es/include")
 eduke_configure_build_client(voidsw EDUKE_ANDROID_LEGACY_ADAPTER=1 EDUKE_ANDROID_VOIDSW=1)
+if(EDUKE_TEST_SW_NPOT_TRACE)
+    if(NOT EDUKE_SHARED_GL4ES OR NOT DIAGNOSTICS OR NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+        message(FATAL_ERROR "SW NPOT trace requires shared GL4ES SAF Debug diagnostics")
+    endif()
+    target_compile_definitions(GL PRIVATE EDUKE_SW_NPOT_TRACE=1)
+    target_compile_definitions(voidsw PRIVATE EDUKE_SW_NPOT_TRACE=1)
+endif()
 include(eduke_core.cmake)
 
 # The relink scripts inherit these options from the same compile database.

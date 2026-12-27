@@ -1,4 +1,7 @@
 #include "texture.h"
+#if defined(__ANDROID__) && defined(EDUKE_SW_NPOT_TRACE)
+#include <android/log.h>
+#endif
 
 #include "../glx/hardext.h"
 #include "../glx/streaming.h"
@@ -995,6 +998,37 @@ void realize_textures(int drawing) {
             }
         }
         realize_1texture(target, i, tex, glstate->samplers.sampler[i]);
+#if defined(__ANDROID__) && defined(EDUKE_SW_NPOT_TRACE)
+        // Dimension or pre-resize ratio match only; correlate exact tile via GL name.
+        float original_w = tex->width, original_h = tex->height;
+        if (tex->useratio && tex->ratiox > 0.0f && tex->ratioy > 0.0f) {
+            original_w /= tex->ratiox; original_h /= tex->ratioy;
+        }
+        struct trace_sample { GLuint id, native, binding; GLenum min, mag, ws, wt; int unit; };
+        static struct trace_sample reported[24];
+        static unsigned trace_realizations;
+        const int match = ((original_w > 168.5f && original_w < 169.5f && original_h > 148.5f && original_h < 149.5f) ||
+                           (original_w > 148.5f && original_w < 149.5f && original_h > 168.5f && original_h < 169.5f));
+        if (drawing && target == GL_TEXTURE_2D && match && trace_realizations < 24) {
+            const struct trace_sample sample = { tex->texture, tex->glname, glstate->actual_tex2d[i],
+                tex->actual.min_filter, tex->actual.mag_filter, tex->actual.wrap_s, tex->actual.wrap_t, i };
+            unsigned k;
+            for (k=0; k<trace_realizations; ++k) {
+                const struct trace_sample *p=&reported[k];
+                if (p->id==sample.id && p->native==sample.native && p->binding==sample.binding &&
+                    p->min==sample.min && p->mag==sample.mag && p->ws==sample.ws && p->wt==sample.wt && p->unit==sample.unit)
+                    break;
+            }
+            if (k==trace_realizations) {
+                reported[trace_realizations++]=sample;
+                __android_log_print(ANDROID_LOG_INFO, "EDukeNPOT",
+                    "realize id=%u native=%u unit=%d cachedBinding=%u stored=%dx%d alloc=%dx%d min=0x%x mag=0x%x wrap=0x%x,0x%x sampler=%u",
+                    sample.id, sample.native, i, sample.binding, tex->width, tex->height, tex->nwidth, tex->nheight,
+                    sample.min, sample.mag, sample.ws, sample.wt,
+                    glstate->samplers.sampler[i] ? glstate->samplers.sampler[i]->glname : 0u);
+            }
+        }
+#endif
     }
     glstate->bound_changed = 0;
 }

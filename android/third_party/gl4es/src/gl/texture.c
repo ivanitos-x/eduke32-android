@@ -1,4 +1,7 @@
 #include "texture.h"
+#if defined(__ANDROID__) && defined(EDUKE_SW_NPOT_TRACE)
+#include <android/log.h>
+#endif
 
 #include "../glx/hardext.h"
 #include "../glx/streaming.h"
@@ -906,6 +909,11 @@ GLenum minmag_float(GLenum filt) {
 void APIENTRY_GL4ES gl4es_glTexImage2D(GLenum target, GLint level, GLint internalformat,
                   GLsizei width, GLsizei height, GLint border,
                   GLenum format, GLenum type, const GLvoid *data) {
+#if defined(__ANDROID__) && defined(EDUKE_SW_NPOT_TRACE)
+    const int trace_npot = target == GL_TEXTURE_2D && level == 0 &&
+        ((width == 169 && height == 149) || (width == 149 && height == 169));
+    const int trace_w = width, trace_h = height;
+#endif
     DBG(printf("glTexImage2D on target=%s with unpack_row_length(%i), size(%i,%i) and skip(%i,%i), format(internal)=%s(%s), type=%s, data=%p, level=%i (mipmap_need=%i, mipmap_auto=%i, base_level=%i, max_level=%i) => texture=%u (streamed=%i), glstate->list.compiling=%d\n", PrintEnum(target), glstate->texture.unpack_row_length, width, height, glstate->texture.unpack_skip_pixels, glstate->texture.unpack_skip_rows, PrintEnum(format), (internalformat==3)?"3":(internalformat==4?"4":PrintEnum(internalformat)), PrintEnum(type), data, level, glstate->texture.bound[glstate->texture.active][what_target(target)]->mipmap_need, glstate->texture.bound[glstate->texture.active][what_target(target)]->mipmap_auto, glstate->texture.bound[glstate->texture.active][what_target(target)]->base_level, glstate->texture.bound[glstate->texture.active][what_target(target)]->max_level, glstate->texture.bound[glstate->texture.active][what_target(target)]->texture, glstate->texture.bound[glstate->texture.active][what_target(target)]->streamed, glstate->list.compiling);)
     
     if(data==NULL && (internalformat == GL_RGB16F || internalformat == GL_RGBA16F))
@@ -1418,6 +1426,18 @@ void APIENTRY_GL4ES gl4es_glTexImage2D(GLenum target, GLint level, GLint interna
                 }
             }
             
+#if defined(__ANDROID__) && defined(EDUKE_SW_NPOT_TRACE)
+            static unsigned trace_uploads;
+            if (trace_npot && trace_uploads < 24) {
+                ++trace_uploads;
+                __android_log_print(ANDROID_LOG_INFO, "EDukeNPOT",
+                    "upload id=%u native=%u request=%dx%d pixel=%dx%d alloc=%dx%d tier=%d highp=%d npot=%d adjust=%d ratios=%g,%g form=0x%x type=0x%x wraps=0x%x,0x%x",
+                    bound->texture, bound->glname, trace_w, trace_h, width, height, nwidth, nheight,
+                    hardext.npot, hardext.highp, bound->npot, bound->adjust,
+                    (double)bound->ratiox, (double)bound->ratioy, format, type,
+                    bound->sampler.wrap_s, bound->sampler.wrap_t);
+            }
+#endif
             if (height != nheight || width != nwidth) {
                 errorGL();
                 gles_glTexImage2D(rtarget, level, format, nwidth, nheight, border,

@@ -6,6 +6,8 @@ def safExperiment = providers.gradleProperty("SAF_EXPERIMENT").orNull == "true"
 if (safExperiment && providers.gradleProperty("debugDukeBaseline").isPresent()) throw new GradleException("SAF shared GL4ES requires source-built Duke")
 if (safExperiment && gradle.startParameter.taskNames.any { it.toLowerCase(java.util.Locale.ROOT).contains("release") }) throw new GradleException("SAF experiment is Debug only")
 def debugDiagnostics = diagnosticsOverride ?: "true"
+def swNpotTrace = providers.gradleProperty("SW_NPOT_TRACE").orNull == "true"
+if (swNpotTrace && (!safExperiment || debugDiagnostics != "true")) throw new GradleException("SW NPOT trace requires SAF Debug diagnostics")
 def releaseDiagnostics = "false"
 if (diagnosticsOverride == "true" && gradle.startParameter.taskNames.any { it.toLowerCase(java.util.Locale.ROOT).contains("release") }) {
     throw new GradleException("Production release diagnostics are disabled; use assembleDebug for diagnostics")
@@ -90,6 +92,7 @@ android {
             resValue "string", "eduke_name", (safExperiment ? "EDuke32 SAF Debug" : "EDuke32 ${appVersion.getProperty('VERSION_NAME')} Debug")
             externalNativeBuild { cmake {
                 arguments "-DDIAGNOSTICS=" + (debugDiagnostics == "true" ? "ON" : "OFF")
+                arguments "-DEDUKE_TEST_SW_NPOT_TRACE=" + (swNpotTrace ? "ON" : "OFF")
                 if (debugDukeBaseline != null) arguments "-DANDROID_USE_DEBUG_DUKE_BASELINE=ON"
             } }
             signingConfig signingConfigs.debug
