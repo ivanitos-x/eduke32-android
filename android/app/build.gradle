@@ -2,14 +2,12 @@ plugins { id "com.android.application" }
 
 def diagnosticsOverride = providers.gradleProperty("DIAGNOSTICS").orNull
 if (diagnosticsOverride != null && !(diagnosticsOverride in ["true", "false"])) throw new GradleException("DIAGNOSTICS must be true or false")
-def safExperiment = providers.gradleProperty("SAF_EXPERIMENT").orElse("true").get() == "true"
-if (safExperiment && providers.gradleProperty("debugDukeBaseline").isPresent()) throw new GradleException("SAF shared GL4ES requires source-built Duke")
-if (!safExperiment && gradle.startParameter.taskNames.any { it.toLowerCase(java.util.Locale.ROOT).contains("release") }) throw new GradleException("Production Release uses SAF; full-access control is Debug only")
+if (providers.gradleProperty("SAF_EXPERIMENT").orElse("true").get() != "true") throw new GradleException("Android Debug and Release both require SAF")
+if (providers.gradleProperty("debugDukeBaseline").isPresent()) throw new GradleException("SAF shared GL4ES requires source-built Duke")
 def debugDiagnostics = diagnosticsOverride ?: "true"
 def swNpotTrace = providers.gradleProperty("SW_NPOT_TRACE").orNull == "true"
-if (swNpotTrace && (!safExperiment || debugDiagnostics != "true")) throw new GradleException("SW NPOT trace requires SAF Debug diagnostics")
+if (swNpotTrace && debugDiagnostics != "true") throw new GradleException("SW NPOT trace requires Debug diagnostics")
 def swPaddedArtTest = providers.gradleProperty("SW_3338_PADDED_ART_TEST").orNull == "true"
-if (swPaddedArtTest && !safExperiment) throw new GradleException("SW padded ART test requires SAF Debug")
 def releaseDiagnostics = "false"
 if (diagnosticsOverride == "true" && gradle.startParameter.taskNames.any { it.toLowerCase(java.util.Locale.ROOT).contains("release") }) {
     throw new GradleException("Production release diagnostics are disabled; use assembleDebug for diagnostics")
@@ -17,14 +15,8 @@ if (diagnosticsOverride == "true" && gradle.startParameter.taskNames.any { it.to
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 def appVersion = new Properties()
 def nbloodSource = providers.gradleProperty("nbloodSourceDir").orNull
-def debugDukeBaseline = providers.gradleProperty("debugDukeBaseline").orNull
-if (debugDukeBaseline != null && ["arm64-v8a/libmain.so", "java/DemoFramePixels.java", "java/DemoVideoExport.java"].any {
-    !rootProject.file("${debugDukeBaseline}/${it}").isFile()
-}) throw new GradleException("Debug Duke baseline needs its native library and matching Java encoder sources")
 gradle.taskGraph.whenReady { graph ->
-    if (debugDukeBaseline != null && graph.allTasks.any { it.project == project && it.name.contains("Release") })
-        throw new GradleException("The Duke Debug baseline is only for private Debug validation")
-    if (safExperiment && graph.allTasks.any { it.project == project && it.name in ["packageDebug", "packageRelease", "packageDebugBundle", "packageReleaseBundle"] } && ["libredneck.so","libexhumed.so"].any { !rootProject.file("build/saf-adapters/arm64-v8a/"+it).isFile() }) throw new GradleException("Build SAF adapters first")
+    if (graph.allTasks.any { it.project == project && it.name in ["packageDebug", "packageRelease", "packageDebugBundle", "packageReleaseBundle"] } && ["libredneck.so","libexhumed.so"].any { !rootProject.file("build/saf-adapters/arm64-v8a/"+it).isFile() }) throw new GradleException("Build SAF adapters first")
     if (nbloodSource == null && graph.allTasks.any {
         it.project == project && (it.name in ["packageDebug", "packageRelease", "packageDebugBundle", "packageReleaseBundle"]
                 || it.name in ["bundleDebug", "bundleRelease"])
@@ -34,6 +26,7 @@ gradle.taskGraph.whenReady { graph ->
 }
 rootProject.file("version.properties").withInputStream { appVersion.load(it) }
 def debugVersionName = appVersion.getProperty("DEBUG_VERSION_NAME")
+def debugVersionSuffix = "-debug"
 
 def signingFile = rootProject.file("signing.properties")
 def localSigning = new Properties()
@@ -62,7 +55,7 @@ android {
             cmake {
                 abiFilters "arm64-v8a"
                 arguments "-DANDROID_STL=c++_shared"
-                arguments "-DEDUKE_SHARED_GL4ES=" + (safExperiment ? "ON" : "OFF")
+                arguments "-DEDUKE_SHARED_GL4ES=ON"
                 if (nbloodSource != null) arguments "-DNBLOOD_SOURCE_DIR=" + rootProject.file(nbloodSource).absolutePath.replace('\\', '/')
                 if (nbloodSource != null) arguments "-DNBLOOD_POLYMER_PROBE=ON"
             }
@@ -87,16 +80,16 @@ android {
     buildTypes {
         debug {
             minifyEnabled false
-            applicationIdSuffix (safExperiment ? ".saf" : ".debug")
-            buildConfigField "boolean", "SAF_EXPERIMENT", safExperiment.toString()
+            applicationIdSuffix ".debug"
+            versionNameSuffix debugVersionSuffix
+            buildConfigField "boolean", "SAF_EXPERIMENT", "true"
             debuggable true
             buildConfigField "boolean", "DIAGNOSTICS", debugDiagnostics
-            resValue "string", "eduke_name", (safExperiment ? "EDuke32 SAF Debug" : "EDuke32 ${debugVersionName} Debug")
+            resValue "string", "eduke_name", "EDuke32 ${debugVersionName} Debug"
             externalNativeBuild { cmake {
                 arguments "-DDIAGNOSTICS=" + (debugDiagnostics == "true" ? "ON" : "OFF")
                 arguments "-DEDUKE_TEST_SW_NPOT_TRACE=" + (swNpotTrace ? "ON" : "OFF")
                 arguments "-DEDUKE_TEST_SW_3338_PADDED_ART=" + (swPaddedArtTest ? "ON" : "OFF")
-                if (debugDukeBaseline != null) arguments "-DANDROID_USE_DEBUG_DUKE_BASELINE=ON"
             } }
             signingConfig signingConfigs.debug
         }
@@ -104,50 +97,41 @@ android {
             minifyEnabled false
             debuggable false
             buildConfigField "boolean", "DIAGNOSTICS", releaseDiagnostics
-            buildConfigField "boolean", "SAF_EXPERIMENT", safExperiment.toString()
+            buildConfigField "boolean", "SAF_EXPERIMENT", "true"
             externalNativeBuild { cmake { arguments "-DDIAGNOSTICS=OFF" } }
             if (signingFile.isFile()) signingConfig signingConfigs.sharedKey
         }
     }
     sourceSets {
         main {
-            if (safExperiment) jniLibs.srcDirs = [rootProject.file("build/saf-adapters")]
+            jniLibs.srcDirs = [rootProject.file("build/saf-adapters")]
             java.srcDirs += ["../SDL/android-project/app/src/main/java"]
             res.srcDirs += ["../SDL/android-project/app/src/main/res"]
-            if (debugDukeBaseline != null)
-                java.exclude "com/codex/eduke32/DemoFramePixels.java", "com/codex/eduke32/DemoVideoExport.java"
         }
         debug {
-            if (safExperiment) manifest.srcFile 'src/saf/AndroidManifest.xml'
+            manifest.srcFile 'src/saf/AndroidManifest.xml'
             java.srcDirs += [debugDiagnostics == 'true' ? 'src/diagnostics/java' : 'src/noDiagnostics/java']
-            if (debugDukeBaseline != null) {
-                jniLibs.srcDir rootProject.file(debugDukeBaseline)
-                java.srcDir rootProject.file("${debugDukeBaseline}/java")
-            }
         }
         release {
-            if (safExperiment) manifest.srcFile 'src/saf/AndroidManifest.xml'
+            manifest.srcFile 'src/saf/AndroidManifest.xml'
             java.srcDirs += ['src/noDiagnostics/java']
         }
     }
     externalNativeBuild {
         cmake { path file("jni/CMakeLists.txt"); version "3.22.1" }
     }
-    // SAF package may compress the bundled bank: AndroidInstallBundledSoundFont streams it through AAsset_read.
-    androidResources { if (!safExperiment) noCompress "sf2" }
     packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
     variant.outputs.each { output ->
         output.versionCode.set(appVersion.getProperty("DEBUG_VERSION_CODE").toInteger())
-        output.versionName.set(debugVersionName + (safExperiment ? "-saf-debug" : "-debug"))
+        output.versionName.set(debugVersionName + debugVersionSuffix)
     }
 }
 
 // Keep in sync with GameActivity.getLibraries() and the native C++ runtime.
-def requiredEngineLibraries = ["SDL2", "eduke_menu", "eduke_core", "main", "redneck", "exhumed", "nblood", "voidsw", "c++_shared"]
-if (safExperiment) requiredEngineLibraries.add("eduke_gl4es")
+def requiredEngineLibraries = ["SDL2", "eduke_menu", "eduke_core", "main", "redneck", "exhumed", "nblood", "voidsw", "c++_shared", "eduke_gl4es"]
 ["Debug", "Release"].each { variant ->
     def diagnostics = variant == "Debug" ? debugDiagnostics : releaseDiagnostics
     def outputDir = layout.buildDirectory.dir("outputs/apk/${variant.toLowerCase(java.util.Locale.ROOT)}")
@@ -168,17 +152,13 @@ if (safExperiment) requiredEngineLibraries.add("eduke_gl4es")
                     }
                     if (missing) throw new GradleException("${apk.name} is missing arm64 engines or dependencies: ${missing.join(', ')}")
                     // Reject stale prelinked legacy engines and mixed static/shared packaging.
-                    if (safExperiment) {
-                        ["main", "redneck", "exhumed", "nblood", "voidsw"].each { engine ->
-                            def entry = zip.getEntry("lib/arm64-v8a/lib${engine}.so")
-                            def nativeStrings = zip.getInputStream(entry).withCloseable { stream ->
-                                new String(stream.bytes, "ISO-8859-1")
-                            }
-                            if (!nativeStrings.contains("libeduke_gl4es.so") || !nativeStrings.contains("EDukeGL_Open_v2"))
-                                throw new GradleException("Rebuild ${engine} against shared SAF GL4ES before packaging")
+                    ["main", "redneck", "exhumed", "nblood", "voidsw"].each { engine ->
+                        def entry = zip.getEntry("lib/arm64-v8a/lib${engine}.so")
+                        def nativeStrings = zip.getInputStream(entry).withCloseable { stream ->
+                            new String(stream.bytes, "ISO-8859-1")
                         }
-                    } else if (zip.getEntry("lib/arm64-v8a/libeduke_gl4es.so") != null) {
-                        throw new GradleException("Full-access package must not contain SAF shared GL4ES")
+                        if (!nativeStrings.contains("libeduke_gl4es.so") || !nativeStrings.contains("EDukeGL_Open_v2"))
+                            throw new GradleException("Rebuild ${engine} against shared SAF GL4ES before packaging")
                     }
                     // Prelinked engines can otherwise retain the previous trace setting.
                     requiredEngineLibraries.intersect(["main","nblood","redneck","exhumed"]).each { engine ->
