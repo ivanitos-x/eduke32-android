@@ -26,9 +26,9 @@ function Use-SharedCoreUnits {
         throw 'Missing or duplicate PCM adapter'
     }
     # Ordinary links add one adapter each. SAF replaces all three in the ordinary response.
-    # Both ImGui units must use the current core geometry ABI.
+    # All three ImGui units must use the current core geometry ABI.
     $fontRoot = Join-Path (Split-Path $Commands) 'CMakeFiles/main.dir'
-    foreach ($unit in 'imgui_draw.cpp.o','imgui.cpp.o') {
+    foreach ($unit in 'imgui_draw.cpp.o','imgui.cpp.o','imgui_widgets.cpp.o') {
         $draw = @(Get-ChildItem -LiteralPath $fontRoot -Recurse -File -Filter $unit)
         $pattern = [regex]::Escape($unit)
         $drawPrior = [regex]::Matches($Link, ('"[^"\r\n]+[\\/]' + $pattern + '"'))

@@ -3,6 +3,35 @@
 #include "hash.h"
 #include "baselayer.h"
 
+#ifdef ANDROID_HASH_CORE
+#include "android_hash_core.h"
+#define HNAME(n) AndroidHash_##n
+#define HOPS const AndroidHashOps *ops,
+#define HFORWARD ops,
+#define HALLOC(a,s) ops->alloc(a,s)
+#define HCALLOC(a,n,s) ops->calloc(a,n,s)
+#define HSTRDUP(s) ops->strdup(s)
+#define HFREE(p) ops->free(p)
+#define HALIGNEDFREE(p) ops->alignedFree(p)
+#define HFREE_AND_NULL(p) do { ops->alignedFree(p); (p)=nullptr; } while (0)
+#define HTOOLARGE(n) ops->tooLarge(n)
+#define HFULL() ops->full()
+#define HCHECK(v) ops->check(v)
+#else
+#define HNAME(n) n
+#define HOPS
+#define HFORWARD
+#define HALLOC(a,s) Xaligned_alloc(a,s)
+#define HCALLOC(a,n,s) Xaligned_calloc(a,n,s)
+#define HSTRDUP(s) Xstrdup(s)
+#define HFREE(p) Xfree(p)
+#define HALIGNEDFREE(p) Xaligned_free(p)
+#define HFREE_AND_NULL(p) ALIGNED_FREE_AND_NULL(p)
+#define HTOOLARGE(n) LOG_F(ERROR, "hash_findprime: size %" PRIu64 "requested, consider expanding prime table!", n)
+#define HFULL() fatal_exit("inthash_add(): table full!")
+#define HCHECK(v) Bassert(v)
+#endif
+
 // vaguely inspired by https://databasearchitects.blogspot.com/2020/01/all-hash-table-sizes-you-will-ever-need.html
 // all things considered, I would have just used that implementation if MSVC had any support for __int128
 static constexpr uint64_t primes[] = {
@@ -22,11 +51,11 @@ static constexpr uint64_t primes[] = {
     827389ull, 868771ull, 912211ull, 957821ull, 1005761ull, 1056049ull,
 };
 
-static uint64_t hash_findprime(uint64_t desiredSize)
+static uint64_t hash_findprime(HOPS uint64_t desiredSize)
 {
     if (desiredSize >= primes[ARRAY_SIZE(primes)-1])
     {
-        LOG_F(ERROR, "hash_findprime: size %" PRIu64 "requested, consider expanding prime table!", desiredSize);
+        HTOOLARGE(desiredSize);
         return primes[ARRAY_SIZE(primes)-1];
     }
 
@@ -44,15 +73,15 @@ static uint64_t hash_findprime(uint64_t desiredSize)
     return primes[lower];
 }
 
-void hash_init(hashtable_t *t)
+void HNAME(hash_init)(HOPS hashtable_t *t)
 {
-    hash_free(t);
-    t->prime.v = hash_findprime(t->size);
+    HNAME(hash_free)(HFORWARD t);
+    t->prime.v = hash_findprime(HFORWARD t->size);
     t->prime.d = libdivide::libdivide_u32_gen(t->prime.v);
-    t->items = (hashitem_t **) Xaligned_calloc(16, t->prime.v, sizeof(hashitem_t));
+    t->items = (hashitem_t **) HCALLOC(16, t->prime.v, sizeof(hashitem_t));
 }
 
-void hash_loop(hashtable_t *t, void(*func)(const char *, intptr_t))
+void HNAME(hash_loop)(HOPS hashtable_t *t, void(*func)(const char *, intptr_t))
 {
     if (t->items == nullptr)
         return;
@@ -62,7 +91,7 @@ void hash_loop(hashtable_t *t, void(*func)(const char *, intptr_t))
             func(item->string, item->key);
 }
 
-void hash_free(hashtable_t *t)
+void HNAME(hash_free)(HOPS hashtable_t *t)
 {
     if (t->items == nullptr)
         return;
@@ -78,26 +107,26 @@ void hash_free(hashtable_t *t)
             auto tmp = cur;
             cur = cur->next;
 
-            Xfree(tmp->string);
-            Xaligned_free(tmp);
+            HFREE(tmp->string);
+            HALIGNEDFREE(tmp);
         }
     } while (--remaining >= 0);
 
-    ALIGNED_FREE_AND_NULL(t->items);
+    HFREE_AND_NULL(t->items);
 }
 
-void hash_add(hashtable_t *t, const char *s, intptr_t key, int32_t replace)
+void HNAME(hash_add)(HOPS hashtable_t *t, const char *s, intptr_t key, int32_t replace)
 {
-#ifdef DEBUGGINGAIDS
-    Bassert(t->items != nullptr);
+#if defined(DEBUGGINGAIDS) || defined(ANDROID_HASH_CORE)
+    HCHECK(t->items != nullptr);
 #endif
     uint32_t const code = hash_getbucket(t,s);
     auto cur = t->items[code];
 
     if (!cur)
     {
-        cur = (hashitem_t *) Xaligned_alloc(16, sizeof(hashitem_t));
-        cur->string = Xstrdup(s);
+        cur = (hashitem_t *) HALLOC(16, sizeof(hashitem_t));
+        cur->string = HSTRDUP(s);
         cur->key    = key;
         cur->next   = nullptr;
 
@@ -117,8 +146,8 @@ void hash_add(hashtable_t *t, const char *s, intptr_t key, int32_t replace)
         prev = cur;
     } while ((cur = cur->next));
 
-    cur = (hashitem_t *) Xaligned_alloc(16, sizeof(hashitem_t));
-    cur->string = Xstrdup(s);
+    cur = (hashitem_t *) HALLOC(16, sizeof(hashitem_t));
+    cur->string = HSTRDUP(s);
     cur->key    = key;
     cur->next   = nullptr;
 
@@ -126,10 +155,10 @@ void hash_add(hashtable_t *t, const char *s, intptr_t key, int32_t replace)
 }
 
 // delete at most once
-void hash_delete(hashtable_t *t, const char *s)
+void HNAME(hash_delete)(HOPS hashtable_t *t, const char *s)
 {
-#ifdef DEBUGGINGAIDS
-    Bassert(t->items != nullptr);
+#if defined(DEBUGGINGAIDS) || defined(ANDROID_HASH_CORE)
+    HCHECK(t->items != nullptr);
 #endif
     uint32_t const code = hash_getbucket(t,s);
     auto cur = t->items[code];
@@ -143,14 +172,14 @@ void hash_delete(hashtable_t *t, const char *s)
     {
         if (Bstrcmp(s, cur->string) == 0)
         {
-            Xfree(cur->string);
+            HFREE(cur->string);
 
             if (!prev)
                 t->items[code] = cur->next;
             else
                 prev->next = cur->next;
 
-            Xaligned_free(cur);
+            HALIGNEDFREE(cur);
 
             break;
         }
@@ -158,10 +187,10 @@ void hash_delete(hashtable_t *t, const char *s)
     } while ((cur = cur->next));
 }
 
-intptr_t hash_find(const hashtable_t * const t, char const * const s)
+intptr_t HNAME(hash_find)(HOPS const hashtable_t * const t, char const * const s)
 {
-#ifdef DEBUGGINGAIDS
-    Bassert(t->items != nullptr);
+#if defined(DEBUGGINGAIDS) || defined(ANDROID_HASH_CORE)
+    HCHECK(t->items != nullptr);
 #endif
     auto cur = t->items[hash_getbucket(t,s)];
 
@@ -176,10 +205,10 @@ intptr_t hash_find(const hashtable_t * const t, char const * const s)
     return -1;
 }
 
-intptr_t hash_findcase(const hashtable_t * const t, char const * const s)
+intptr_t HNAME(hash_findcase)(HOPS const hashtable_t * const t, char const * const s)
 {
-#ifdef DEBUGGINGAIDS
-    Bassert(t->items != nullptr);
+#if defined(DEBUGGINGAIDS) || defined(ANDROID_HASH_CORE)
+    HCHECK(t->items != nullptr);
 #endif
     auto cur = t->items[hash_getbucket(t,s)];
 
@@ -195,17 +224,17 @@ intptr_t hash_findcase(const hashtable_t * const t, char const * const s)
 }
 
 
-void inthash_free(inthashtable_t *t) { ALIGNED_FREE_AND_NULL(t->items); }
+void HNAME(inthash_free)(HOPS inthashtable_t *t) { HFREE_AND_NULL(t->items); }
 
-void inthash_init(inthashtable_t *t)
+void HNAME(inthash_init)(HOPS inthashtable_t *t)
 {
-    inthash_free(t);
-    t->prime.v = hash_findprime(t->count);
+    HNAME(inthash_free)(HFORWARD t);
+    t->prime.v = hash_findprime(HFORWARD t->count);
     t->prime.d = libdivide::libdivide_u32_gen(t->prime.v);
-    t->items = (inthashitem_t *) Xaligned_calloc(16, t->prime.v, sizeof(inthashitem_t));
+    t->items = (inthashitem_t *) HCALLOC(16, t->prime.v, sizeof(inthashitem_t));
 }
 
-void inthash_loop(inthashtable_t const *t, void(*func)(intptr_t, intptr_t))
+void HNAME(inthash_loop)(HOPS inthashtable_t const *t, void(*func)(intptr_t, intptr_t))
 {
     if (t->items == nullptr)
         return;
@@ -215,10 +244,10 @@ void inthash_loop(inthashtable_t const *t, void(*func)(intptr_t, intptr_t))
 }
 
 
-void inthash_add(inthashtable_t *t, intptr_t key, intptr_t value, int32_t replace)
+void HNAME(inthash_add)(HOPS inthashtable_t *t, intptr_t key, intptr_t value, int32_t replace)
 {
-#ifdef DEBUGGINGAIDS
-    Bassert(t->items != nullptr);
+#if defined(DEBUGGINGAIDS) || defined(ANDROID_HASH_CORE)
+    HCHECK(t->items != nullptr);
 #endif
     auto seeker = t->items + inthash_getbucket(t,key);
 
@@ -260,7 +289,7 @@ void inthash_add(inthashtable_t *t, intptr_t key, intptr_t value, int32_t replac
     while (tail->collision != nullptr && tail != seeker);
 
     if (EDUKE32_PREDICT_FALSE(tail == seeker))
-        fatal_exit("inthash_add(): table full!");
+        HFULL();
 
     tail->key = key;
     tail->value = value;
@@ -268,10 +297,10 @@ void inthash_add(inthashtable_t *t, intptr_t key, intptr_t value, int32_t replac
 }
 
 // delete at most once
-void inthash_delete(inthashtable_t *t, intptr_t key)
+void HNAME(inthash_delete)(HOPS inthashtable_t *t, intptr_t key)
 {
-#ifdef DEBUGGINGAIDS
-    Bassert(t->items != nullptr);
+#if defined(DEBUGGINGAIDS) || defined(ANDROID_HASH_CORE)
+    HCHECK(t->items != nullptr);
 #endif
     auto seeker = t->items + inthash_getbucket(t,key);
 
@@ -295,10 +324,10 @@ void inthash_delete(inthashtable_t *t, intptr_t key)
     }
 }
 
-intptr_t inthash_find(inthashtable_t const *t, intptr_t key)
+intptr_t HNAME(inthash_find)(HOPS inthashtable_t const *t, intptr_t key)
 {
-#ifdef DEBUGGINGAIDS
-    Bassert(t->items != nullptr);
+#if defined(DEBUGGINGAIDS) || defined(ANDROID_HASH_CORE)
+    HCHECK(t->items != nullptr);
 #endif
     auto seeker = t->items + inthash_getbucket(t,key);
 
