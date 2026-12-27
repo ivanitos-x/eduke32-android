@@ -103,13 +103,26 @@ def main():
         "main-imgui_draw.cpp.o":"imgui_draw.cpp","legacy-imgui_impl_opengl3.o":"imgui_impl_opengl3.cpp",
         "main-imgui_widgets.cpp.o":"imgui_widgets.cpp"}
     gamepath={"redneck":"rr","exhumed":"exhumed"}
+    colmatch_rows=[r for r in rows if "CMakeFiles/eduke_colmatch_adapter.dir/" in norm(r["command"])
+                   and Path(r["file"]).name=="colmatch_adapter.cpp"]
+    if len(colmatch_rows)!=1:
+        raise ValueError("Build exactly one closest-color adapter")
+    colmatch_adapter=obj(colmatch_rows[0])
     for game,folder in gamepath.items():
         ref=opt.legacy_reference/folder/"src"
         response=opt.response_directory/(game+"-fixed.rsp")
         tokens=[x.strip('"') for x in re.findall(r'"[^"]*"|[^\s]+',response.read_text())]
         result=[]
         shared_math_skipped=set()
+        colmatch_replaced=False
         for tok in tokens:
+            if Path(tok).name in ("colmatch.cpp.o", "colmatch_adapter.cpp.o"):
+                if (colmatch_replaced or "CMakeFiles/main.dir/" not in norm(tok)
+                        or not norm(tok).endswith("/source/build/src/colmatch.cpp.o")):
+                    raise ValueError((game,"Unexpected closest-color object",tok))
+                result.append(colmatch_adapter)
+                colmatch_replaced=True
+                continue
             shared_math=legacy_shared_math_unit(tok)
             if shared_math is not None:
                 if shared_math in shared_math_skipped:
@@ -161,6 +174,8 @@ def main():
             result.append(compile_job(game,source,include=ref,palette=pal,label=name))
         if shared_math_skipped!=set(LEGACY_SHARED_MATH):
             raise ValueError((game,"Missing legacy shared math objects",shared_math_skipped))
+        if not colmatch_replaced:
+            raise ValueError((game,"Missing legacy closest-color object"))
         assert len(result)+len(shared_math_skipped)==len(tokens)
         assert sum(Path(x).name=="libeduke_core.so" for x in result)==1
         plans[game]=result

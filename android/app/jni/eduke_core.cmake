@@ -48,7 +48,26 @@ set_property(SOURCE "${EDUKE_ROOT}/source/build/src/scriptfile.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_SCRIPT_PREPARSE=1)
 target_link_libraries(eduke_core PRIVATE SDL2 m)
 
+add_library(eduke_colmatch_adapter OBJECT colmatch_adapter.cpp)
+set_target_properties(eduke_colmatch_adapter PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(eduke_colmatch_adapter PRIVATE "${EDUKE_ROOT}/source/build/include")
+target_compile_options(eduke_colmatch_adapter PRIVATE -funsigned-char -fno-strict-aliasing)
+
 if(TARGET nblood)
+    foreach(file IN ITEMS build/src/colmatch.cpp build/include/colmatch.h)
+        set(upstream "${blood_root}/${file}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${upstream}")
+        file(SHA256 "${upstream}" hash)
+        if(file STREQUAL "build/src/colmatch.cpp")
+            set(expected "2326465c869821715e144bbccbce26a09488af9a349d9d78c69745620472d62c")
+        else()
+            set(expected "93059eb4d549057d0815a68330bbd828abfa69ffc623d56cc7cc3e9efc5956e2")
+        endif()
+        if(NOT hash STREQUAL expected)
+            message(FATAL_ERROR "Revalidate NBlood closest-color client: ${file}")
+        endif()
+    endforeach()
+    target_sources(nblood PRIVATE $<TARGET_OBJECTS:eduke_colmatch_adapter>)
     # Both clients use the same adapted sources. Verify the original pinned revision first.
     function(eduke_pin_imgui_source unit expected)
         set(path "${blood_root}/imgui/src/${unit}")
@@ -169,6 +188,7 @@ foreach(client IN ITEMS main voidsw nblood)
             list(APPEND client_units "${xa_adapted}")
             set(audio_dir "${blood_root}/audiolib/src")
             set(shared_units
+                "${blood_root}/build/src/colmatch.cpp"
                 "${blood_root}/build/src/crc32.cpp" "${blood_root}/build/src/fix16.cpp"
                 "${blood_root}/build/src/sjson.cpp" "${blood_root}/build/src/md4.cpp"
                 "${blood_root}/build/src/lz4.c" "${blood_root}/build/src/xxhash.c"

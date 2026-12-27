@@ -1,42 +1,35 @@
+#include "compat.h"
+#include "colmatch_context.h"
 
-#include "colmatch.h"
-
-#define FASTPALCOLDEPTH 256
-#define FASTPALRIGHTSHIFT 3
-#define FASTPALRGBDIST (FASTPALCOLDEPTH*2+1)
-static int32_t rdist[FASTPALRGBDIST], gdist[FASTPALRGBDIST], bdist[FASTPALRGBDIST];
-#define FASTPALGRIDSIZ (FASTPALCOLDEPTH>>FASTPALRIGHTSHIFT)
-static char colhere[bitmap_size((FASTPALGRIDSIZ+2)*(FASTPALGRIDSIZ+2)*(FASTPALGRIDSIZ+2))];
-static char colhead[(FASTPALGRIDSIZ+2)*(FASTPALGRIDSIZ+2)*(FASTPALGRIDSIZ+2)];
-static int32_t colnext[256];
-#define FASTPALCOLDIST (1<<FASTPALRIGHTSHIFT)
-#define FASTPALCOLDISTMASK (FASTPALCOLDIST-1)
-static uint8_t coldist[FASTPALCOLDIST];
-static int32_t colscan[27];
-
-static uint8_t colmatch_palette[768];
+static constexpr auto FASTPALCOLDEPTH = ColmatchState::ColorDepth;
+static constexpr auto FASTPALRIGHTSHIFT = ColmatchState::RightShift;
+static constexpr auto FASTPALRGBDIST = ColmatchState::RgbDistanceSize;
+static constexpr auto FASTPALGRIDSIZ = ColmatchState::GridSize;
+static constexpr auto FASTPALCOLDIST = ColmatchState::ColorDistanceSize;
+static constexpr auto FASTPALCOLDISTMASK = FASTPALCOLDIST - 1;
+static constexpr auto COLRESULTSIZ = ColmatchState::ResultCount;
 
 //
 // paletteInitClosestColor
 //
-void paletteInitClosestColorScale(int32_t rscale, int32_t gscale, int32_t bscale)
+void EDukeColmatchInitScale(ColmatchState *state, int32_t rscale, int32_t gscale, int32_t bscale)
 {
     int32_t j = 0;
     for (bssize_t i=256; i>=0; i--)
     {
         //j = (i-64)*(i-64);
-        rdist[i] = rdist[FASTPALCOLDEPTH*2-i] = j*rscale;
-        gdist[i] = gdist[FASTPALCOLDEPTH*2-i] = j*gscale;
-        bdist[i] = bdist[FASTPALCOLDEPTH*2-i] = j*bscale;
+        state->rdist[i] = state->rdist[FASTPALCOLDEPTH*2-i] = j*rscale;
+        state->gdist[i] = state->gdist[FASTPALCOLDEPTH*2-i] = j*gscale;
+        state->bdist[i] = state->bdist[FASTPALCOLDEPTH*2-i] = j*bscale;
         j += FASTPALRGBDIST-(i<<1);
     }
 }
-void paletteInitClosestColorMap(uint8_t const * const pal)
+void EDukeColmatchInitMap(ColmatchState *state, uint8_t const * const pal)
 {
-    Bmemset(colhere,0,sizeof(colhere));
-    Bmemset(colhead,0,sizeof(colhead));
+    Bmemset(state->colhere,0,sizeof(state->colhere));
+    Bmemset(state->colhead,0,sizeof(state->colhead));
 
-    Bmemcpy(colmatch_palette, pal, sizeof(colmatch_palette));
+    Bmemcpy(state->colmatch_palette, pal, sizeof(state->colmatch_palette));
 
     char const *pal1 = (char const *)&pal[768-3];
     for (bssize_t i=255; i>=0; i--,pal1-=3)
@@ -44,65 +37,58 @@ void paletteInitClosestColorMap(uint8_t const * const pal)
         int32_t const j = (pal1[0]>>FASTPALRIGHTSHIFT)*FASTPALGRIDSIZ*FASTPALGRIDSIZ
             + (pal1[1]>>FASTPALRIGHTSHIFT)*FASTPALGRIDSIZ + (pal1[2]>>FASTPALRIGHTSHIFT)
             + FASTPALGRIDSIZ*FASTPALGRIDSIZ + FASTPALGRIDSIZ + 1;
-        if (bitmap_test(colhere, j)) colnext[i] = colhead[j]; else colnext[i] = -1;
-        colhead[j] = i;
-        bitmap_set(colhere, j);
+        if (bitmap_test(state->colhere, j)) state->colnext[i] = state->colhead[j]; else state->colnext[i] = -1;
+        state->colhead[j] = i;
+        bitmap_set(state->colhere, j);
     }
 
-    paletteFlushClosestColor();
+    EDukeColmatchFlush(state);
 }
-void paletteInitClosestColorGrid(void)
+void EDukeColmatchInitGrid(ColmatchState *state)
 {
     int i = 0;
     int32_t x, y, z;
     for (x=-FASTPALGRIDSIZ*FASTPALGRIDSIZ; x<=FASTPALGRIDSIZ*FASTPALGRIDSIZ; x+=FASTPALGRIDSIZ*FASTPALGRIDSIZ)
         for (y=-FASTPALGRIDSIZ; y<=FASTPALGRIDSIZ; y+=FASTPALGRIDSIZ)
             for (z=-1; z<=1; z++)
-                colscan[i++] = x+y+z;
-    i = colscan[13]; colscan[13] = colscan[26]; colscan[26] = i;
+                state->colscan[i++] = x+y+z;
+    i = state->colscan[13]; state->colscan[13] = state->colscan[26]; state->colscan[26] = i;
 
     for (i = 0; i < FASTPALCOLDIST/2; i++)
-        coldist[i] = i;
+        state->coldist[i] = i;
     for (; i < FASTPALCOLDIST; i++)
-        coldist[i] = FASTPALCOLDIST-i;
+        state->coldist[i] = FASTPALCOLDIST-i;
 }
 
-#define COLRESULTSIZ 4096
-
-static uint32_t colmatchresults[COLRESULTSIZ];
-static int32_t numcolmatchresults;
-static int32_t cache_lastokcol = 255;
-static uint32_t cache_blacklist[8];
-
-void paletteFlushClosestColor(void)
+void EDukeColmatchFlush(ColmatchState *state)
 {
-    Bmemset(colmatchresults, 0, COLRESULTSIZ * sizeof(uint32_t));
-    numcolmatchresults = 0;
+    Bmemset(state->colmatchresults, 0, COLRESULTSIZ * sizeof(uint32_t));
+    state->numcolmatchresults = 0;
 }
 
 // Finds a color index in [0 .. lastokcol] closest to (r, g, b).
 // <lastokcol> must be in [0 .. 255].
-int32_t paletteGetClosestColorWithBlacklist(int32_t const r, int32_t const g, int32_t const b, int32_t const lastokcol, uint8_t const * const blacklist)
+int32_t EDukeColmatchFind(ColmatchState *state, int32_t *cachedLimit, int32_t const r, int32_t const g, int32_t const b, int32_t const lastokcol, uint8_t const * const blacklist)
 {
 #ifdef DEBUGGINGAIDS
     Bassert(lastokcol >= 0 && lastokcol <= 255);
 #endif
     bool flushcache = false;
 
-    if (lastokcol != cache_lastokcol)
+    if (lastokcol != *cachedLimit)
         flushcache = true;
     else
     {
         if (blacklist)
         {
-            if (memcmp(cache_blacklist, blacklist, sizeof(cache_blacklist)) != 0)
+            if (memcmp(state->cache_blacklist, blacklist, sizeof(state->cache_blacklist)) != 0)
                 flushcache = true;
         }
         else
         {
-            for (bsize_t i = 0; i < ARRAY_SIZE(cache_blacklist); i++)
+            for (bsize_t i = 0; i < ARRAY_SIZE(state->cache_blacklist); i++)
             {
-                if (cache_blacklist[i])
+                if (state->cache_blacklist[i])
                 {
                     flushcache = true;
                     break;
@@ -113,54 +99,54 @@ int32_t paletteGetClosestColorWithBlacklist(int32_t const r, int32_t const g, in
 
     if (flushcache)
     {
-        paletteFlushClosestColor();
+        EDukeColmatchFlush(state);
 
-        cache_lastokcol = lastokcol;
+        *cachedLimit = lastokcol;
         if (blacklist)
-            Bmemcpy(cache_blacklist, blacklist, sizeof(cache_blacklist));
+            Bmemcpy(state->cache_blacklist, blacklist, sizeof(state->cache_blacklist));
         else
-            Bmemset(cache_blacklist, 0, sizeof(cache_blacklist));
+            Bmemset(state->cache_blacklist, 0, sizeof(state->cache_blacklist));
     }
 
     uint32_t const col = r | (g<<8) | (b<<16);
 
     int mindist = -1;
 
-    int const k = (numcolmatchresults > COLRESULTSIZ) ? COLRESULTSIZ : numcolmatchresults;
+    int const k = (state->numcolmatchresults > COLRESULTSIZ) ? COLRESULTSIZ : state->numcolmatchresults;
 
-    if (!numcolmatchresults) goto skip;
+    if (!state->numcolmatchresults) goto skip;
 
-    if (col == (colmatchresults[(numcolmatchresults-1) & (COLRESULTSIZ-1)] & 0x00ffffff))
-        return colmatchresults[(numcolmatchresults-1) & (COLRESULTSIZ-1)]>>24;
+    if (col == (state->colmatchresults[(state->numcolmatchresults-1) & (COLRESULTSIZ-1)] & 0x00ffffff))
+        return state->colmatchresults[(state->numcolmatchresults-1) & (COLRESULTSIZ-1)]>>24;
 
     int i;
 
     for (i = 0; i <= k-4; i+=4)
     {
-        if (col == (colmatchresults[i]   & 0x00ffffff)) { mindist = i; break; }
-        if (col == (colmatchresults[i+1] & 0x00ffffff)) { mindist = i+1; break; }
-        if (col == (colmatchresults[i+2] & 0x00ffffff)) { mindist = i+2; break; }
-        if (col == (colmatchresults[i+3] & 0x00ffffff)) { mindist = i+3; break; }
+        if (col == (state->colmatchresults[i]   & 0x00ffffff)) { mindist = i; break; }
+        if (col == (state->colmatchresults[i+1] & 0x00ffffff)) { mindist = i+1; break; }
+        if (col == (state->colmatchresults[i+2] & 0x00ffffff)) { mindist = i+2; break; }
+        if (col == (state->colmatchresults[i+3] & 0x00ffffff)) { mindist = i+3; break; }
     }
 
     if (mindist == -1)
     for (; i < k; i++)
-        if (col == (colmatchresults[i] & 0x00ffffff)) { mindist = i; break; }
+        if (col == (state->colmatchresults[i] & 0x00ffffff)) { mindist = i; break; }
 
     if (mindist != -1)
     {
-        uint32_t const idx = colmatchresults[mindist]>>24;
+        uint32_t const idx = state->colmatchresults[mindist]>>24;
         if (idx <= (unsigned)lastokcol && (blacklist == nullptr || !bitmap_test(blacklist, idx)))
             return idx;
     }
 
 skip:
-    i = paletteGetClosestColorWithBlacklistNoCache(r, g, b, lastokcol, blacklist);
-    colmatchresults[numcolmatchresults++ & (COLRESULTSIZ-1)] = col | (i << 24);
+    i = EDukeColmatchFindNoCache(state, r, g, b, lastokcol, blacklist);
+    state->colmatchresults[state->numcolmatchresults++ & (COLRESULTSIZ-1)] = col | (i << 24);
     return i;
 }
 
-int32_t paletteGetClosestColorWithBlacklistNoCache(int32_t r, int32_t g, int32_t b, int32_t const lastokcol, uint8_t const * const blacklist)
+int32_t EDukeColmatchFindNoCache(ColmatchState const *state, int32_t r, int32_t g, int32_t b, int32_t const lastokcol, uint8_t const * const blacklist)
 {
 #ifdef DEBUGGINGAIDS
     Bassert(lastokcol >= 0 && lastokcol <= 255);
@@ -171,9 +157,9 @@ int32_t paletteGetClosestColorWithBlacklistNoCache(int32_t r, int32_t g, int32_t
         + FASTPALGRIDSIZ*FASTPALGRIDSIZ
         + FASTPALGRIDSIZ + 1;
 
-    int const minrdist = rdist[coldist[r&FASTPALCOLDISTMASK]+FASTPALCOLDEPTH];
-    int const mingdist = gdist[coldist[g&FASTPALCOLDISTMASK]+FASTPALCOLDEPTH];
-    int const minbdist = bdist[coldist[b&FASTPALCOLDISTMASK]+FASTPALCOLDEPTH];
+    int const minrdist = state->rdist[state->coldist[r&FASTPALCOLDISTMASK]+FASTPALCOLDEPTH];
+    int const mingdist = state->gdist[state->coldist[g&FASTPALCOLDISTMASK]+FASTPALCOLDEPTH];
+    int const minbdist = state->bdist[state->coldist[b&FASTPALCOLDISTMASK]+FASTPALCOLDEPTH];
 
     int mindist = min(minrdist, mingdist);
     mindist = min(mindist, minbdist) + 1;
@@ -184,26 +170,26 @@ int32_t paletteGetClosestColorWithBlacklistNoCache(int32_t r, int32_t g, int32_t
 
     for (bssize_t k=26; k>=0; k--)
     {
-        int i = colscan[k]+j;
+        int i = state->colscan[k]+j;
 
-        if (!bitmap_test(colhere, i))
+        if (!bitmap_test(state->colhere, i))
             continue;
 
-        i = colhead[i];
+        i = state->colhead[i];
 
         do
         {
-            char const * const pal1 = (char const *)&colmatch_palette[i*3];
-            int dist = gdist[pal1[1]+g];
+            char const * const pal1 = (char const *)&state->colmatch_palette[i*3];
+            int dist = state->gdist[pal1[1]+g];
 
             if (dist >= mindist || i > lastokcol || (blacklist != nullptr && bitmap_test(blacklist, i))) continue;
-            if ((dist += rdist[pal1[0]+r]) >= mindist) continue;
-            if ((dist += bdist[pal1[2]+b]) >= mindist) continue;
+            if ((dist += state->rdist[pal1[0]+r]) >= mindist) continue;
+            if ((dist += state->bdist[pal1[2]+b]) >= mindist) continue;
 
             mindist = dist;
             retcol = i;
         }
-        while ((i = colnext[i]) >= 0);
+        while ((i = state->colnext[i]) >= 0);
     }
 
     if (retcol >= 0)
@@ -216,12 +202,12 @@ int32_t paletteGetClosestColorWithBlacklistNoCache(int32_t r, int32_t g, int32_t
         if (blacklist != nullptr && bitmap_test(blacklist, i))
             continue;
 
-        char const * const pal1 = (char const *)&colmatch_palette[i*3];
-        int dist = gdist[pal1[1]+g];
+        char const * const pal1 = (char const *)&state->colmatch_palette[i*3];
+        int dist = state->gdist[pal1[1]+g];
 
         if (dist >= mindist) continue;
-        if ((dist += rdist[pal1[0]+r]) >= mindist) continue;
-        if ((dist += bdist[pal1[2]+b]) >= mindist) continue;
+        if ((dist += state->rdist[pal1[0]+r]) >= mindist) continue;
+        if ((dist += state->bdist[pal1[2]+b]) >= mindist) continue;
 
         mindist = dist;
         retcol = i;
@@ -229,3 +215,5 @@ int32_t paletteGetClosestColorWithBlacklistNoCache(int32_t r, int32_t g, int32_t
 
     return retcol;
 }
+
+#include "colmatch_client.inc"

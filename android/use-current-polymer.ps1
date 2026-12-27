@@ -5,6 +5,14 @@ function Use-SharedCoreUnits {
     $core = '"' + $CoreLibrary.Replace('\','/') + '"'
     $old = [regex]::Matches($Link, '"[^"\r\n]+[\\/]libeduke_core\.so"')
     if ($old.Count -ne [int]$Saf.IsPresent -or [regex]::Matches($Link, 'libeduke_core\.so').Count -ne $old.Count) { throw "Unexpected eduke_core count: $($old.Count)" }
+    $colmatch = [regex]::Matches($Link, '"[^"\r\n]+[\\/]colmatch\.cpp\.o"')
+    $colmatchAdapter = [regex]::Matches($Link, '"[^"\r\n]+[\\/]colmatch_adapter\.cpp\.o"')
+    if ($colmatch.Count -ne [int](!$Saf) -or $colmatchAdapter.Count -ne [int]$Saf.IsPresent -or
+        [regex]::Matches($Link, 'colmatch(?:_adapter)?\.cpp\.o').Count -ne 1) { throw 'Expected one closest-color implementation' }
+    $adapterPath = Join-Path (Split-Path $Commands) 'CMakeFiles/eduke_colmatch_adapter.dir/colmatch_adapter.cpp.o'
+    if (!(Test-Path -LiteralPath $adapterPath -PathType Leaf)) { throw 'Build the closest-color adapter first.' }
+    $priorColmatch = if ($Saf) { $colmatchAdapter[0].Value } else { $colmatch[0].Value }
+    $Link = $Link.Replace($priorColmatch, '"' + $adapterPath.Replace('\','/') + '"')
     foreach ($unit in 'crc32.cpp.o','fix16.cpp.o','lz4.c.o','xxhash.c.o','miniz.c.o','miniz_tdef.c.o','miniz_tinfl.c.o','sjson.cpp.o','opl3.cpp.o','pitch.cpp.o','mix.cpp.o','mixst.cpp.o','md4.cpp.o') {
         $pattern = [regex]::Escape($unit)
         $objects = [regex]::Matches($Link, '"[^"\r\n]+[\\/]' + $pattern + '"')
