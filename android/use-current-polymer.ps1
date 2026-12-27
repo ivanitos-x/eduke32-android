@@ -26,14 +26,17 @@ function Use-SharedCoreUnits {
         throw 'Missing or duplicate PCM adapter'
     }
     # Ordinary links add one adapter each. SAF replaces all three in the ordinary response.
-    # Reuse the current ImGui object that imports the common CPU font block.
+    # Both ImGui units must use the current core geometry ABI.
     $fontRoot = Join-Path (Split-Path $Commands) 'CMakeFiles/main.dir'
-    $draw = @(Get-ChildItem -LiteralPath $fontRoot -Recurse -File -Filter 'imgui_draw.cpp.o')
-    $drawPrior = [regex]::Matches($Link, '"[^"\r\n]+[\\/]imgui_draw\.cpp\.o"')
-    if ($draw.Count -ne 1 -or $drawPrior.Count -ne 1) {
-        throw 'Expected one current ImGui draw object.'
+    foreach ($unit in 'imgui_draw.cpp.o','imgui.cpp.o') {
+        $draw = @(Get-ChildItem -LiteralPath $fontRoot -Recurse -File -Filter $unit)
+        $pattern = [regex]::Escape($unit)
+        $drawPrior = [regex]::Matches($Link, ('"[^"\r\n]+[\\/]' + $pattern + '"'))
+        if ($draw.Count -ne 1 -or $drawPrior.Count -ne 1 -or [regex]::Matches($Link, $pattern).Count -ne 1) {
+            throw "Expected exactly one current ImGui object for $unit."
+        }
+        $Link = $Link.Replace($drawPrior[0].Value, '"' + $draw[0].FullName.Replace('\','/') + '"')
     }
-    $Link = $Link.Replace($drawPrior[0].Value, '"' + $draw[0].FullName.Replace('\','/') + '"')
     foreach ($adapter in 'core_miniz_adapter.c.o','core_sjson_adapter.cpp.o','core_stbtt_adapter.cpp.o') {
         $matchesFound = @(Get-ChildItem -LiteralPath (Join-Path (Split-Path $Commands) 'CMakeFiles/main.dir') -Recurse -File -Filter $adapter)
         if ($matchesFound.Count -ne 1) { throw "Build exactly one $adapter first." }

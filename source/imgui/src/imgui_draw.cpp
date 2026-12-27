@@ -1808,59 +1808,52 @@ void ImDrawList::AddImageRounded(ImTextureRef tex_ref, const ImVec2& p_min, cons
 // - AddConcavePolyFilled()
 //-----------------------------------------------------------------------------
 
-enum ImTriangulatorNodeType
-{
-    ImTriangulatorNodeType_Convex,
-    ImTriangulatorNodeType_Ear,
-    ImTriangulatorNodeType_Reflex
-};
-
-struct ImTriangulatorNode
-{
-    ImTriangulatorNodeType  Type;
-    int                     Index;
-    ImVec2                  Pos;
-    ImTriangulatorNode*     Next;
-    ImTriangulatorNode*     Prev;
-
-    void    Unlink()        { Next->Prev = Prev; Prev->Next = Next; }
-};
-
-struct ImTriangulatorNodeSpan
-{
-    ImTriangulatorNode**    Data = NULL;
-    int                     Size = 0;
-
-    void    push_back(ImTriangulatorNode* node) { Data[Size++] = node; }
-    void    find_erase_unsorted(int idx)        { for (int i = Size - 1; i >= 0; i--) if (Data[i]->Index == idx) { Data[i] = Data[Size - 1]; Size--; return; } }
-};
-
-struct ImTriangulator
-{
-    static int EstimateTriangleCount(int points_count)      { return (points_count < 3) ? 0 : points_count - 2; }
-    static int EstimateScratchBufferSize(int points_count)  { return sizeof(ImTriangulatorNode) * points_count + sizeof(ImTriangulatorNode*) * points_count * 2; }
-
-    void    Init(const ImVec2* points, int points_count, void* scratch_buffer);
-    void    GetNextTriangle(unsigned int out_triangle[3]);     // Return relative indexes for next triangle
-
-    // Internal functions
-    void    BuildNodes(const ImVec2* points, int points_count);
-    void    BuildReflexes();
-    void    BuildEars();
-    void    FlipNodeList();
-    bool    IsEar(int i0, int i1, int i2, const ImVec2& v0, const ImVec2& v1, const ImVec2& v2) const;
-    void    ReclassifyNode(ImTriangulatorNode* node);
-
-    // Internal members
-    int                     _TrianglesLeft = 0;
-    ImTriangulatorNode*     _Nodes = NULL;
-    ImTriangulatorNodeSpan  _Ears;
-    ImTriangulatorNodeSpan  _Reflexes;
-};
+#include "imgui_geometry.h"
 
 // Distribute storage for nodes, ears and reflexes.
 // FIXME-OPT: if everything is convex, we could report it to caller and let it switch to an convex renderer
 // (this would require first building reflexes to bail to convex if empty, without even building nodes)
+#if defined(EDUKE_IMGUI_GEOMETRY)
+void ImTriangulator::Init(const ImVec2* points, int points_count, void* scratch_buffer)
+{
+    AndroidImTriInit(this, points, points_count, scratch_buffer);
+}
+
+void ImTriangulator::BuildNodes(const ImVec2* points, int points_count)
+{
+    AndroidImTriBuildNodes(this, points, points_count);
+}
+
+void ImTriangulator::BuildReflexes()
+{
+    AndroidImTriBuildReflexes(this);
+}
+
+void ImTriangulator::BuildEars()
+{
+    AndroidImTriBuildEars(this);
+}
+
+void ImTriangulator::GetNextTriangle(unsigned int out_triangle[3])
+{
+    AndroidImTriGetNextTriangle(this, out_triangle);
+}
+
+void ImTriangulator::FlipNodeList()
+{
+    AndroidImTriFlipNodeList(this);
+}
+
+bool ImTriangulator::IsEar(int i0, int i1, int i2, const ImVec2& v0, const ImVec2& v1, const ImVec2& v2) const
+{
+    return AndroidImTriIsEar(this, i0, i1, i2, v0, v1, v2);
+}
+
+void ImTriangulator::ReclassifyNode(ImTriangulatorNode* n1)
+{
+    AndroidImTriReclassifyNode(this, n1);
+}
+#else
 void ImTriangulator::Init(const ImVec2* points, int points_count, void* scratch_buffer)
 {
     IM_ASSERT(scratch_buffer != NULL && points_count >= 3);
@@ -2012,6 +2005,7 @@ void ImTriangulator::ReclassifyNode(ImTriangulatorNode* n1)
         _Ears.push_back(n1);
     n1->Type = type;
 }
+#endif
 
 // Use ear-clipping algorithm to triangulate a simple polygon (no self-interaction, no holes).
 // (Reminder: we don't perform any coarse clipping/culling in ImDrawList layer!
@@ -2024,8 +2018,10 @@ void ImDrawList::AddConcavePolyFilled(const ImVec2* points, const int points_cou
         return;
 
     const ImVec2 uv = _Data->TexUvWhitePixel;
+#if !defined(EDUKE_IMGUI_GEOMETRY)
     ImTriangulator triangulator;
     unsigned int triangle[3];
+#endif
     if (Flags & ImDrawListFlags_AntiAliasedFill)
     {
         // Anti-aliased Fill
@@ -2040,6 +2036,9 @@ void ImDrawList::AddConcavePolyFilled(const ImVec2* points, const int points_cou
         unsigned int vtx_outer_idx = _VtxCurrentIdx + 1;
 
         _Data->TempBuffer.reserve_discard((ImTriangulator::EstimateScratchBufferSize(points_count) + sizeof(ImVec2)) / sizeof(ImVec2));
+#if defined(EDUKE_IMGUI_GEOMETRY)
+        _IdxWritePtr = AndroidImTriangulate(points, points_count, _Data->TempBuffer.Data, _IdxWritePtr, vtx_inner_idx, 2);
+#else
         triangulator.Init(points, points_count, _Data->TempBuffer.Data);
         while (triangulator._TrianglesLeft > 0)
         {
@@ -2047,6 +2046,7 @@ void ImDrawList::AddConcavePolyFilled(const ImVec2* points, const int points_cou
             _IdxWritePtr[0] = (ImDrawIdx)(vtx_inner_idx + (triangle[0] << 1)); _IdxWritePtr[1] = (ImDrawIdx)(vtx_inner_idx + (triangle[1] << 1)); _IdxWritePtr[2] = (ImDrawIdx)(vtx_inner_idx + (triangle[2] << 1));
             _IdxWritePtr += 3;
         }
+#endif
 
         // Compute normals
         _Data->TempBuffer.reserve_discard(points_count);
@@ -2097,6 +2097,9 @@ void ImDrawList::AddConcavePolyFilled(const ImVec2* points, const int points_cou
             _VtxWritePtr++;
         }
         _Data->TempBuffer.reserve_discard((ImTriangulator::EstimateScratchBufferSize(points_count) + sizeof(ImVec2)) / sizeof(ImVec2));
+#if defined(EDUKE_IMGUI_GEOMETRY)
+        _IdxWritePtr = AndroidImTriangulate(points, points_count, _Data->TempBuffer.Data, _IdxWritePtr, _VtxCurrentIdx, 1);
+#else
         triangulator.Init(points, points_count, _Data->TempBuffer.Data);
         while (triangulator._TrianglesLeft > 0)
         {
@@ -2104,6 +2107,7 @@ void ImDrawList::AddConcavePolyFilled(const ImVec2* points, const int points_cou
             _IdxWritePtr[0] = (ImDrawIdx)(_VtxCurrentIdx + triangle[0]); _IdxWritePtr[1] = (ImDrawIdx)(_VtxCurrentIdx + triangle[1]); _IdxWritePtr[2] = (ImDrawIdx)(_VtxCurrentIdx + triangle[2]);
             _IdxWritePtr += 3;
         }
+#endif
         _VtxCurrentIdx += (ImDrawIdx)vtx_count;
     }
 }
@@ -2356,6 +2360,11 @@ void ImDrawData::ScaleClipRects(const ImVec2& fb_scale)
 // Generic linear color gradient, write to RGB fields, leave A untouched.
 void ImGui::ShadeVertsLinearColorGradientKeepAlpha(ImDrawList* draw_list, int vert_start_idx, int vert_end_idx, ImVec2 gradient_p0, ImVec2 gradient_p1, ImU32 col0, ImU32 col1)
 {
+#if defined(EDUKE_IMGUI_GEOMETRY)
+    ImDrawVert* verts = draw_list->VtxBuffer.Data;
+    AndroidImShadeVertsLinearColorGradientKeepAlpha(verts + vert_start_idx, verts + vert_end_idx,
+        gradient_p0, gradient_p1, col0, col1);
+#else
     ImVec2 gradient_extent = gradient_p1 - gradient_p0;
     float gradient_inv_length2 = 1.0f / ImLengthSqr(gradient_extent);
     ImDrawVert* vert_start = draw_list->VtxBuffer.Data + vert_start_idx;
@@ -2375,11 +2384,17 @@ void ImGui::ShadeVertsLinearColorGradientKeepAlpha(ImDrawList* draw_list, int ve
         int b = (int)(col0_b + col_delta_b * t);
         vert->col = (r << IM_COL32_R_SHIFT) | (g << IM_COL32_G_SHIFT) | (b << IM_COL32_B_SHIFT) | (vert->col & IM_COL32_A_MASK);
     }
+#endif
 }
 
 // Distribute UV over (a, b) rectangle
 void ImGui::ShadeVertsLinearUV(ImDrawList* draw_list, int vert_start_idx, int vert_end_idx, const ImVec2& a, const ImVec2& b, const ImVec2& uv_a, const ImVec2& uv_b, bool clamp)
 {
+#if defined(EDUKE_IMGUI_GEOMETRY)
+    ImDrawVert* verts = draw_list->VtxBuffer.Data;
+    AndroidImShadeVertsLinearUV(verts + vert_start_idx, verts + vert_end_idx,
+        a, b, uv_a, uv_b, clamp);
+#else
     const ImVec2 size = b - a;
     const ImVec2 uv_size = uv_b - uv_a;
     const ImVec2 scale = ImVec2(
@@ -2400,14 +2415,21 @@ void ImGui::ShadeVertsLinearUV(ImDrawList* draw_list, int vert_start_idx, int ve
         for (ImDrawVert* vertex = vert_start; vertex < vert_end; ++vertex)
             vertex->uv = uv_a + ImMul(ImVec2(vertex->pos.x, vertex->pos.y) - a, scale);
     }
+#endif
 }
 
 void ImGui::ShadeVertsTransformPos(ImDrawList* draw_list, int vert_start_idx, int vert_end_idx, const ImVec2& pivot_in, float cos_a, float sin_a, const ImVec2& pivot_out)
 {
+#if defined(EDUKE_IMGUI_GEOMETRY)
+    ImDrawVert* verts = draw_list->VtxBuffer.Data;
+    AndroidImShadeVertsTransformPos(verts + vert_start_idx, verts + vert_end_idx,
+        pivot_in, cos_a, sin_a, pivot_out);
+#else
     ImDrawVert* vert_start = draw_list->VtxBuffer.Data + vert_start_idx;
     ImDrawVert* vert_end = draw_list->VtxBuffer.Data + vert_end_idx;
     for (ImDrawVert* vertex = vert_start; vertex < vert_end; ++vertex)
         vertex->pos = ImRotate(vertex->pos- pivot_in, cos_a, sin_a) + pivot_out;
+#endif
 }
 
 //-----------------------------------------------------------------------------

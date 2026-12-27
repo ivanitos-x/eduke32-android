@@ -21,7 +21,7 @@ set(codec_units
 set_property(SOURCE ${miniz_units} APPEND PROPERTY COMPILE_OPTIONS
     "-include${CMAKE_CURRENT_LIST_DIR}/core_miniz_prefix.h")
 add_library(eduke_core SHARED ${core_units} ${codec_units} core_music.cpp core_mp3.cpp core_input.cpp
-    core_stbtt.cpp core_miniz_allocator.c core_sjson.cpp core_kplib_simple.cpp core_kplib_jpeg.cpp
+    core_stbtt.cpp core_imgui_geometry.cpp core_miniz_allocator.c core_sjson.cpp core_kplib_simple.cpp core_kplib_jpeg.cpp
     core_sprite_layout.cpp core_map_clip.cpp core_tess.cpp core_unproject.cpp core_art_expand.cpp core_texture_mip.cpp core_ogg_crc.cpp core_tsf.cpp core_voxel_cache.cpp core_pcm.cpp core_pcm_ring.cpp core_midi.cpp pcm_adapter.cpp)
 target_include_directories(eduke_core PRIVATE
     "${EDUKE_ROOT}/source/build/include" "${EDUKE_ROOT}/source/audiolib/include"
@@ -33,6 +33,18 @@ target_compile_options(eduke_core PRIVATE -funsigned-char -fno-strict-aliasing -
 target_link_libraries(eduke_core PRIVATE SDL2 m)
 
 if(TARGET nblood)
+    # Both clients use the same adapted sources. Verify the original pinned revision first.
+    function(eduke_pin_imgui_source unit expected)
+        set(path "${blood_root}/imgui/src/${unit}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+        file(READ "${path}" revision)
+        string(SHA256 actual "${revision}")
+        if(NOT actual STREQUAL expected)
+            message(FATAL_ERROR "NBlood ${unit} changed; review geometry ABI")
+        endif()
+    endfunction()
+    eduke_pin_imgui_source(imgui_draw.cpp 56888a362c4074687cba8a2d4b80adef8dedbc5efbcc88dfaffcb56c6eb186f6)
+    eduke_pin_imgui_source(imgui.cpp 684474dc686cd1d45e8b10332268a65dae34b93288066b8754b274d116676430)
     # The pinned client uses original declarations; the shared implementation supplies explicit allocators.
     set(tess_pinned "${blood_root}/build/include/libtess2.h")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tess_pinned}")
@@ -53,7 +65,7 @@ if(TARGET nblood)
             build/src/miniz.c build/src/miniz_tdef.c build/src/miniz_tinfl.c
             build/include/miniz.h build/include/miniz_common.h build/include/miniz_export.h
             build/include/miniz_tdef.h build/include/miniz_tinfl.h
-            imgui/src/imgui_draw.cpp imgui/include/imstb_truetype.h imgui/include/imstb_rectpack.h
+            imgui/include/imstb_truetype.h imgui/include/imstb_rectpack.h
             imgui/include/imgui.h imgui/include/imgui_internal.h imgui/include/imconfig.h
             audiolib/src/opl3.cpp audiolib/include/opl3.h audiolib/src/pitch.cpp audiolib/src/pitch.h
             audiolib/src/midi.h audiolib/src/_midi.h)
@@ -72,6 +84,14 @@ foreach(client IN ITEMS main voidsw nblood)
     if(TARGET ${client})
         get_target_property(client_units ${client} SOURCES)
         if(client STREQUAL "nblood")
+            foreach(unit IN ITEMS imgui.cpp imgui_draw.cpp)
+                list(FIND client_units "${blood_root}/imgui/src/${unit}" idx)
+                if(idx EQUAL -1)
+                    message(FATAL_ERROR "Missing NBlood ${unit}")
+                endif()
+                list(REMOVE_AT client_units ${idx})
+                list(APPEND client_units "${EDUKE_ROOT}/source/imgui/src/${unit}")
+            endforeach()
             set(audio_dir "${blood_root}/audiolib/src")
             set(shared_units
                 "${blood_root}/build/src/sjson.cpp"
@@ -105,8 +125,7 @@ foreach(unit IN ITEMS multivoc mp3)
         COMPILE_DEFINITIONS "$<$<BOOL:$<TARGET_PROPERTY:EDUKE_CORE_CLIENT>>:EDUKE_CORE_CLIENT=1>")
 endforeach()
 
-# Only the targeted ImGui draw TU drops its embedded font implementation.
+set_property(SOURCE core_imgui_geometry.cpp
+    "${EDUKE_ROOT}/source/imgui/src/imgui.cpp" "${EDUKE_ROOT}/source/imgui/src/imgui_draw.cpp"
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_IMGUI_GEOMETRY=1)
 set_property(SOURCE "${EDUKE_ROOT}/source/imgui/src/imgui_draw.cpp" APPEND PROPERTY COMPILE_DEFINITIONS IMGUI_DISABLE_STB_TRUETYPE_IMPLEMENTATION)
-if(TARGET nblood)
-    set_property(SOURCE "${blood_root}/imgui/src/imgui_draw.cpp" APPEND PROPERTY COMPILE_DEFINITIONS IMGUI_DISABLE_STB_TRUETYPE_IMPLEMENTATION)
-endif()
