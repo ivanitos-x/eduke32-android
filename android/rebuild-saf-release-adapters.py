@@ -17,6 +17,19 @@ def argv(s):
 def norm(s):return str(s).replace("\\","/")
 def q(s):return '"'+norm(s)+'"'
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+# Only omit these two known old main objects: their implementations already
+# live in libeduke_core. Keep all other legacy-local objects (including PCM).
+LEGACY_SHARED_MATH = ("crc32.cpp", "fix16.cpp")
+
+def legacy_shared_math_unit(token):
+    path=norm(token)
+    if "CMakeFiles/main.dir/" not in path:
+        return None
+    for unit in LEGACY_SHARED_MATH:
+        if path.endswith("/source/build/src/"+unit+".o"):
+            return unit
+    return None
+
 def run(args,cwd,log):
     res=subprocess.run([str(x) for x in args],cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     log.write_bytes(res.stdout)
@@ -95,7 +108,16 @@ def main():
         response=opt.response_directory/(game+"-fixed.rsp")
         tokens=[x.strip('"') for x in re.findall(r'"[^"]*"|[^\s]+',response.read_text())]
         result=[]
+        shared_math_skipped=set()
         for tok in tokens:
+            shared_math=legacy_shared_math_unit(tok)
+            if shared_math is not None:
+                if shared_math in shared_math_skipped:
+                    raise ValueError("Duplicate legacy shared math object: "+shared_math)
+                # Fail closed if the current core compile database lacks this unit.
+                row_for(shared_math,"core",suffix="/source/build/src/"+shared_math)
+                shared_math_skipped.add(shared_math)
+                continue
             if tok.endswith(".so"):
                 name=Path(tok).name
                 if name=="eduke_core-combined.so":name="libeduke_core.so"
@@ -137,7 +159,10 @@ def main():
             else:raise ValueError("Unmapped legacy object "+str(old))
             pal=(game=="exhumed" and source.stem in ("light","view","exhumed-view"))
             result.append(compile_job(game,source,include=ref,palette=pal,label=name))
-        assert len(result)==len(tokens)
+        if shared_math_skipped!=set(LEGACY_SHARED_MATH):
+            raise ValueError((game,"Missing legacy shared math objects",shared_math_skipped))
+        assert len(result)+len(shared_math_skipped)==len(tokens)
+        assert sum(Path(x).name=="libeduke_core.so" for x in result)==1
         plans[game]=result
     print("Mapped all legacy RSP entries; compile jobs",len(jobs),"link objects", {g:sum(str(x).endswith('.o') for x in v) for g,v in plans.items()},flush=True)
     if opt.plan:return

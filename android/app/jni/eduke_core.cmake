@@ -90,6 +90,30 @@ if(TARGET nblood)
     target_sources(nblood PRIVATE pcm_adapter.cpp)
     set_property(SOURCE pcm_adapter.cpp APPEND PROPERTY COMPILE_OPTIONS
         "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,nblood>:-I${blood_root}/audiolib/src>")
+    # CRC32 and fix16 use the same already-shipped core ABI. Pin both the
+    # implementations and their direct/transitive math headers before sharing.
+    function(eduke_pin_shared_math file expected)
+        foreach(root IN ITEMS "${EDUKE_ROOT}/source" "${blood_root}")
+            set(path "${root}/${file}")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+            file(READ "${path}" contents)
+            string(REPLACE "\r\n" "\n" contents "${contents}")
+            string(SHA256 actual "${contents}")
+            if(NOT actual STREQUAL expected)
+                message(FATAL_ERROR "Revalidate shared CRC32/fix16: ${path}")
+            endif()
+        endforeach()
+    endfunction()
+    eduke_pin_shared_math(build/src/crc32.cpp d93f570489a6609c7f9f4eeaf3eb1252f67fbb90a754b7b62ef6b9f1552e5d9b)
+    eduke_pin_shared_math(build/src/fix16.cpp fbe5ab3b13233fbc22d2ebb22e9cfc29b185e6a14b0260c5a8dab2a4f84db49b)
+    eduke_pin_shared_math(build/include/crc32.h 733a0d0adf0e3d39ffdaef13b8881467226c82fe0d427a9bbc97d7ef27260c85)
+    eduke_pin_shared_math(build/include/fix16.h a45b52b076b4063ab38ddb6f72d21de2639e047387064664146a46d7022d7bcd)
+    eduke_pin_shared_math(build/include/fix16_int64.h d9f9d3f3a3d4ca31951f84cc52fe07791d9f65abaee91870e03827ebacc1c55c)
+    eduke_pin_shared_math(build/include/fix16.hpp 4b9528f350cee74a87705671c94d534d0fa6f0442840a2ba9609dfca998f9cb4)
+    eduke_pin_shared_math(build/include/compat.h 019e02273b68b38d95f7e97ae33bca3ec45289e0c47e5aaf7095a7e005cec351)
+    eduke_pin_shared_math(build/include/pragmas.h 5f834c5a6c6aa3248a8dcc824a0e108ffca88a5ffabffab52cdb963692d967ec)
+    eduke_pin_shared_math(build/include/libdivide.h c8ebf63f51fc42dcd959eb2b95f4b3a41f41ff08a7eb6b56d4b960696093c9ed)
+    eduke_pin_shared_math(build/include/libdivide_config.h 67fba16d0bf6f1c7933126a32ea3d34f4fda466480c37e5b60fe2d0d3e250967)
     # NBlood keeps its own headers. A revision change must not silently change its ABI.
     foreach(file IN ITEMS
             build/src/lz4.c build/src/xxhash.c build/include/lz4.h build/include/xxhash.h build/include/xxhash_config.h
@@ -132,6 +156,7 @@ foreach(client IN ITEMS main voidsw nblood)
             list(APPEND client_units "${xa_adapted}")
             set(audio_dir "${blood_root}/audiolib/src")
             set(shared_units
+                "${blood_root}/build/src/crc32.cpp" "${blood_root}/build/src/fix16.cpp"
                 "${blood_root}/build/src/sjson.cpp" "${blood_root}/build/src/md4.cpp"
                 "${blood_root}/build/src/lz4.c" "${blood_root}/build/src/xxhash.c"
                 "${blood_root}/build/src/miniz.c" "${blood_root}/build/src/miniz_tdef.c" "${blood_root}/build/src/miniz_tinfl.c"
