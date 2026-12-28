@@ -12,7 +12,7 @@ build = root / 'source/build'
 jni = root / 'android/app/jni'
 tables = Path(sys.argv[1]).resolve(strict=True)
 compiler = sys.argv[2] if len(sys.argv) > 2 else 'cl'
-pinned = subprocess.check_output(['git', 'show', '7af5e10fa:source/audiolib/src/minivorbis.h'], cwd=root)
+pinned = subprocess.check_output(['git', 'show', 'f89c84415:source/audiolib/src/minivorbis.h'], cwd=root)
 fixture = Path(__file__).with_suffix('.cpp')
 
 with tempfile.TemporaryDirectory() as directory:
@@ -32,9 +32,10 @@ with tempfile.TemporaryDirectory() as directory:
 
     shipped = ['/DEDUKE_SHARED_VORBIS_TRANSFORMS', '/DEDUKE_SHARED_VORBIS_TABLES',
                '/DEDUKE_SHARED_OGG_CRC', str(tables), str(jni / 'core_vorbis_transforms.cpp'),
-               str(jni / 'core_ogg_crc.cpp')]
+               str(jni / 'core_ogg_crc.cpp'), '/DEDUKE_SHARED_VORBIS_CODEBOOKS',
+               str(jni / 'core_vorbis_codebooks.cpp')]
     compile_fixture(reference, shipped)
-    compile_fixture(stage, [*shipped, '/DEDUKE_SHARED_VORBIS_CODEBOOKS', str(jni / 'core_vorbis_codebooks.cpp')])
+    compile_fixture(stage, [*shipped, '/DEDUKE_SHARED_OGG_FRAMING', str(jni / 'core_ogg_framing.cpp')])
 
     streams = [str(work / name) for name in ('dense-map.ogg', 'sparse-map.ogg')]
     opts = {'cwd': work, 'check': True, 'timeout': 20}
@@ -47,9 +48,9 @@ with tempfile.TemporaryDirectory() as directory:
         trace = dest / 'decode.trace'
         subprocess.run([str(dest / 'stream.exe'), 'decode', *streams, str(trace)], **opts)
         traces.append(trace.read_bytes())
-    assert len(traces[0]) > 20000, f'fixture decoded too little PCM ({len(traces[0])} trace bytes)'
+    assert 290000 < len(traces[0]) < 400000, f'unexpected fixture trace size ({len(traces[0])} bytes)'
     if traces[0] != traces[1]:
         offset = next((i for i, pair in enumerate(zip(*traces)) if pair[0] != pair[1]), min(map(len, traces)))
         raise AssertionError(f'decoded PCM or stream status differs at trace offset {offset}')
-    print(f'PASS exact PCM, seeking, interleaving and truncation trace ({len(traces[0])} bytes, '
+    print(f'PASS exact Ogg framing, PCM, seeking, interleaving and truncation trace ({len(traces[0])} bytes, '
           f'SHA-256 {sha256(traces[0]).hexdigest()})')

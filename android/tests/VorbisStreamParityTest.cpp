@@ -14,13 +14,22 @@ static void *requireAllocation(void *memory)
     return memory;
 }
 
+static bool failFramingAllocation = false;
+
+static bool takeFramingFailure()
+{
+    bool const fail = failFramingAllocation;
+    failFramingAllocation = false;
+    return fail;
+}
+
 #undef Xmalloc
 #undef Xcalloc
 #undef Xrealloc
 #undef Xfree
-#define Xmalloc(n) requireAllocation(std::malloc(n))
+#define Xmalloc(n) (takeFramingFailure() ? nullptr : requireAllocation(std::malloc(n)))
 #define Xcalloc(n,s) requireAllocation(std::calloc(n,s))
-#define Xrealloc(p,n) requireAllocation(std::realloc(p,n))
+#define Xrealloc(p,n) (takeFramingFailure() ? nullptr : requireAllocation(std::realloc(p,n)))
 #define Xfree(p) std::free(p)
 #define OGG_IMPL
 #define VORBIS_IMPL
@@ -237,6 +246,83 @@ template<class T> void emit(std::ofstream &output, T value)
     output.write(reinterpret_cast<char const *>(&value), sizeof(value));
 }
 
+void framingScenario(std::ofstream &output)
+{
+    constexpr int serial = 2907;
+    Bytes payload(270337);
+    for (size_t i=0; i<payload.size(); ++i)
+        payload[i] = static_cast<unsigned char>(i*63u + (i>>8));
+    Bytes bytes{0,1,2,3,4,5,6};
+    ogg_stream_state encoder{};
+    require(ogg_stream_init(&encoder, serial) == 0, "framing encoder init");
+    ogg_iovec_t slices[] = {{payload.data(), 120000}, {payload.data()+120000, payload.size()-120000}};
+    require(ogg_stream_iovecin(&encoder, slices, 2, 0, 0) == 0, "segmented packet submission");
+    ogg_packet end{payload.data(), 0, 0, 1, 42, 1};
+    require(ogg_stream_packetin(&encoder, &end) == 0, "empty final packet");
+
+    int pages = 0;
+    ogg_page page{};
+    while (ogg_stream_pageout_fill(&encoder, &page, 4096) > 0)
+    {
+        bytes.insert(bytes.end(), page.header, page.header+page.header_len);
+        bytes.insert(bytes.end(), page.body, page.body+page.body_len);
+        ++pages;
+    }
+    appendPages(encoder, bytes);
+    require(pages >= 5 && bytes.size() < 300000, "bounded multi-page packet");
+    require(ogg_stream_clear(&encoder) == 0, "framing encoder clear");
+
+    ogg_sync_state sync{};
+    ogg_stream_state decoder{};
+    require(ogg_sync_init(&sync) == 0 && ogg_stream_init(&decoder, serial) == 0, "framing decoder init");
+    int separators = 0, packets = 0;
+    for (size_t pos=0; pos<bytes.size();)
+    {
+        size_t const count = (std::min)(size_t(4093), bytes.size()-pos);
+        auto *const dst = ogg_sync_buffer(&sync, long(count));
+        require(dst != nullptr, "sync input capacity");
+        std::memcpy(dst, bytes.data()+pos, count);
+        require(ogg_sync_wrote(&sync, long(count)) == 0, "sync input written");
+        pos += count;
+        for (int pageStatus; (pageStatus=ogg_sync_pageout(&sync, &page)) != 0;)
+        {
+            if (pageStatus == -1)
+            {
+                ++separators;
+                continue;
+            }
+            require(ogg_stream_pagein(&decoder, &page) == 0, "logical page input");
+            ogg_packet peek{}, packet{};
+            for (int packetStatus; (packetStatus=ogg_stream_packetpeek(&decoder, &peek)) != 0;)
+            {
+                require(packetStatus == 1 && ogg_stream_packetout(&decoder, &packet) == 1 &&
+                        packet.packetno == peek.packetno && packet.bytes == peek.bytes, "packet peek and output");
+                if (packets == 0)
+                    require(packet.bytes == long(payload.size()) &&
+                            std::memcmp(packet.packet, payload.data(), payload.size()) == 0, "continued payload bytes");
+                else
+                    require(packets == 1 && packet.bytes == 0 && packet.e_o_s && packet.granulepos == 42,
+                            "final packet values");
+                ++packets;
+            }
+        }
+    }
+    require(separators == 1 && packets == 2, "sync recovery and packet count");
+    emit(output, pages);
+    emit(output, separators);
+    emit(output, packets);
+    output.write(reinterpret_cast<char const *>(bytes.data()), bytes.size());
+    require(ogg_stream_reset_serialno(&decoder, serial+1) == 0 && decoder.serialno == serial+1 &&
+            ogg_stream_clear(&decoder) == 0 && ogg_sync_clear(&sync) == 0, "framing reset and clear");
+
+    failFramingAllocation = true;
+    require(ogg_stream_init(&encoder, serial) == -1 && !encoder.body_data && !encoder.lacing_vals &&
+            !encoder.granule_vals, "stream allocation failure cleanup");
+    require(ogg_sync_init(&sync) == 0 && ogg_sync_buffer(&sync, 5) != nullptr, "sync allocation");
+    failFramingAllocation = true;
+    require(!ogg_sync_buffer(&sync, 8192) && !sync.data && sync.storage == 0, "sync resize failure cleanup");
+}
+
 void codebookErrors(std::ofstream &output)
 {
     char lengths[][3] = {{1, 1, 1}, {3, 3, 3}};
@@ -355,6 +441,7 @@ int main(int argc, char **argv)
     }
     require(argc == 5 && std::strcmp(argv[1], "decode") == 0, "fixture mode");
     std::ofstream output(argv[4], std::ios::binary);
+    framingScenario(output);
     codebookErrors(output);
     compareScenario(readBytes(argv[2]), readBytes(argv[3]), output);
     require(bool(output), "write PCM and seek trace");
