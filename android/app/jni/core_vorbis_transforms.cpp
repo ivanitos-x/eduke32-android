@@ -1,4 +1,4 @@
-// Pure transforms from minivorbis.h; allocation and lookup initialization stay in clients.
+// Transforms and lookup generation from minivorbis.h. Allocation stays in clients.
 #include <math.h>
 #ifdef _WIN32
 # include <malloc.h>
@@ -16,6 +16,26 @@
 #else
 #define STIN static
 #endif
+
+// Match the math constants and Windows rounding used by minivorbis.h.
+#ifndef M_PI
+#define M_PI (3.1415926536f)
+#endif
+#if defined(_WIN32) && !defined(__SYMBIAN32__)
+#define rint(x) (floor((x)+0.5f))
+#endif
+#include "vorbis_lookup_kernels.inc"
+
+extern "C" void AndroidVorbis_prepareMdct(mdct_lookup *lookup, int n, DATA_TYPE *trig, int *bitrev)
+{
+    vorbisPrepareMdct(lookup, n, trig, bitrev);
+}
+
+extern "C" void AndroidVorbis_prepareDrft(int n, float *trigcache, int *splitcache)
+{
+    vorbisPrepareDrft(n, trigcache, splitcache);
+}
+
 #define mdct_forward AndroidVorbis_mdct_forward
 #define mdct_backward AndroidVorbis_mdct_backward
 #define drft_forward AndroidVorbis_drft_forward
