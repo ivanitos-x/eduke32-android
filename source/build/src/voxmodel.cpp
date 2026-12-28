@@ -313,15 +313,7 @@ static void addquad(int32_t x0, int32_t y0, int32_t z0, int32_t x1, int32_t y1, 
     gvox->qcnt++;
 }
 
-static inline int32_t isolid(int32_t x, int32_t y, int32_t z)
-{
-    if (((uint32_t)x >= (uint32_t)voxsiz.x) | ((uint32_t)y >= (uint32_t)voxsiz.y) | ((uint32_t)z >= (uint32_t)voxsiz.z))
-        return 0;
-
-    z += x*yzsiz + y*voxsiz.z;
-
-    return (vbit[z>>5] & (1<<SHIFTMOD32(z))) != 0;
-}
+#include "voxel_faces_client.inc"
 
 static FORCE_INLINE int isair(int const i)
 {
@@ -399,7 +391,7 @@ static voxmodel_t *vox2poly()
     int32_t *const bx0 = (int32_t *)Xmalloc(i<<1);
     int32_t *const by0 = (int32_t *)(((intptr_t)bx0)+i);
 
-    int32_t ov, oz=0;
+    VoxelFaceEnumeration scan{vbit, voxsiz.x, voxsiz.y, voxsiz.z, yzsiz, bx0, by0, 0};
 
     for (int cnt=0; cnt<2; cnt++)
     {
@@ -408,56 +400,7 @@ static voxmodel_t *vox2poly()
 
         gvox->qcnt = 0;
 
-        memset(by0, -1, (max(voxsiz.y, voxsiz.z)+1)<<2);
-        int32_t v = 0;
-
-        for (i=-1; i<=1; i+=2)
-            for (int y=0; y<voxsiz.y; y++)
-                for (int x=0; x<=voxsiz.x; x++)
-                    for (int z=0; z<=voxsiz.z; z++)
-                    {
-                        ov = v; v = (isolid(x, y, z) && (!isolid(x, y+i, z)));
-                        if ((by0[z] >= 0) && ((by0[z] != oz) || (v >= ov)))
-                        {
-                            daquad(bx0[z], y, by0[z], x, y, by0[z], x, y, z, i>=0);
-                            by0[z] = -1;
-                        }
-
-                        if (v > ov) oz = z;
-                        else if ((v < ov) && (by0[z] != oz)) { bx0[z] = x; by0[z] = oz; }
-                    }
-
-        for (i=-1; i<=1; i+=2)
-            for (int z=0; z<voxsiz.z; z++)
-                for (int x=0; x<=voxsiz.x; x++)
-                    for (int y=0; y<=voxsiz.y; y++)
-                    {
-                        ov = v; v = (isolid(x, y, z) && (!isolid(x, y, z-i)));
-                        if ((by0[y] >= 0) && ((by0[y] != oz) || (v >= ov)))
-                        {
-                            daquad(bx0[y], by0[y], z, x, by0[y], z, x, y, z, (i>=0)+2);
-                            by0[y] = -1;
-                        }
-
-                        if (v > ov) oz = y;
-                        else if ((v < ov) && (by0[y] != oz)) { bx0[y] = x; by0[y] = oz; }
-                    }
-
-        for (i=-1; i<=1; i+=2)
-            for (int x=0; x<voxsiz.x; x++)
-                for (int y=0; y<=voxsiz.y; y++)
-                    for (int z=0; z<=voxsiz.z; z++)
-                    {
-                        ov = v; v = (isolid(x, y, z) && (!isolid(x-i, y, z)));
-                        if ((by0[z] >= 0) && ((by0[z] != oz) || (v >= ov)))
-                        {
-                            daquad(x, bx0[z], by0[z], x, y, by0[z], x, y, z, (i>=0)+4);
-                            by0[z] = -1;
-                        }
-
-                        if (v > ov) oz = z;
-                        else if ((v < ov) && (by0[z] != oz)) { bx0[z] = y; by0[z] = oz; }
-                    }
+        enumerateVoxelFaces(scan, daquad);
 
         if (!cnt)
         {
@@ -499,7 +442,7 @@ skindidntfit:
             zbit = (int32_t *)Xmalloc(i);
             memset(zbit, 0, i);
 
-            v = gvox->mytexx*gvox->mytexy;
+            int32_t const v = gvox->mytexx*gvox->mytexy;
             constexpr vec2_u16_t vbw = { (VOXBORDWIDTH<<1), (VOXBORDWIDTH<<1) };
 
             for (int z=0; z<sc; z++)

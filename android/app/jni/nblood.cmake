@@ -1408,11 +1408,37 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
     endif()
     string(REPLACE "${voxel_bitmap}" "#include \"${EDUKE_ROOT}/source/build/include/voxel_bitmap_client.inc\"\n\n"
         voxel_contents "${voxel_contents}")
+    string(FIND "${voxel_contents}" "static inline int32_t isolid(" voxel_solid_begin)
+    string(FIND "${voxel_contents}" "static FORCE_INLINE int isair(" voxel_solid_end)
+    string(FIND "${voxel_contents}" "    int32_t ov, oz=0;" voxel_faces_begin)
+    string(FIND "${voxel_contents}" "        if (!cnt)" voxel_faces_end)
+    if(voxel_solid_begin LESS 0 OR voxel_solid_end LESS_EQUAL voxel_solid_begin
+       OR voxel_faces_begin LESS voxel_solid_end OR voxel_faces_end LESS_EQUAL voxel_faces_begin)
+        message(FATAL_ERROR "Missing NBlood voxel face enumeration")
+    endif()
+    math(EXPR voxel_solid_length "${voxel_solid_end}-${voxel_solid_begin}")
+    math(EXPR voxel_faces_length "${voxel_faces_end}-${voxel_faces_begin}")
+    string(SUBSTRING "${voxel_contents}" ${voxel_solid_begin} ${voxel_solid_length} voxel_solid)
+    string(SUBSTRING "${voxel_contents}" ${voxel_faces_begin} ${voxel_faces_length} voxel_faces)
+    string(SHA256 voxel_solid_hash "${voxel_solid}")
+    string(SHA256 voxel_faces_hash "${voxel_faces}")
+    if(NOT voxel_solid_hash STREQUAL "1ae5f910db2179469747ae9814fb52edf8a4888dff9e532398548f73a609baab"
+       OR NOT voxel_faces_hash STREQUAL "cc59d407ef720ebfc5e2776ee5639f0f1eb09f614768f650e681c27df6493e92")
+        message(FATAL_ERROR "Revalidate NBlood voxel face enumeration before sharing")
+    endif()
+    string(FIND "${voxel_faces}" "        memset(by0," voxel_faces_start)
+    string(SUBSTRING "${voxel_faces}" 0 ${voxel_faces_start} voxel_faces_prefix)
+    string(REPLACE "    int32_t ov, oz=0;" "    VoxelFaceEnumeration scan{vbit, voxsiz.x, voxsiz.y, voxsiz.z, yzsiz, bx0, by0, 0};"
+        voxel_faces_prefix "${voxel_faces_prefix}")
+    string(REPLACE "${voxel_faces}" "${voxel_faces_prefix}        enumerateVoxelFaces(scan, daquad);\n\n" voxel_contents "${voxel_contents}")
+    string(REPLACE "${voxel_solid}" "#include \"${EDUKE_ROOT}/source/build/include/voxel_faces_client.inc\"\n\n" voxel_contents "${voxel_contents}")
+    string(REPLACE "            v = gvox->mytexx*gvox->mytexy;" "            int32_t const v = gvox->mytexx*gvox->mytexy;"
+        voxel_contents "${voxel_contents}")
     string(REPLACE "int32_t polymost_voxdraw(" "#include \"${EDUKE_ROOT}/source/build/include/polymer_voxel_draw.inc\"\nint32_t polymost_voxdraw("
         voxel_contents "${voxel_contents}")
     set(voxel_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-voxmodel.cpp")
     file(CONFIGURE OUTPUT "${voxel_generated}" CONTENT "${voxel_contents}" @ONLY)
-    set_property(SOURCE "${voxel_generated}" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_VOXEL_BITMAP=1)
+    set_property(SOURCE "${voxel_generated}" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_VOXEL_BITMAP=1 EDUKE_SHARED_VOXEL_FACES=1)
     target_sources(nblood PRIVATE "${voxel_generated}")
     target_sources(nblood PRIVATE "${EDUKE_ROOT}/source/build/src/glsurface.cpp")
     nblood_profiled_mdsprite()

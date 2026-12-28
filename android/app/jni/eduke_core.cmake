@@ -47,8 +47,9 @@ target_sources(eduke_core PRIVATE core_script_preparse.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/scriptfile.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_SCRIPT_PREPARSE=1)
 target_sources(eduke_core PRIVATE core_voxel_bitmap.cpp)
+target_sources(eduke_core PRIVATE core_voxel_faces.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/voxmodel.cpp"
-    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_VOXEL_BITMAP=1)
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_VOXEL_BITMAP=1 EDUKE_SHARED_VOXEL_FACES=1)
 target_link_libraries(eduke_core PRIVATE SDL2 m)
 
 add_library(eduke_colmatch_adapter OBJECT colmatch_adapter.cpp)
