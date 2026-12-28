@@ -1,0 +1,20 @@
+// Table literals from minivorbis.h (Xiph.Org BSD license).
+#include "vorbis_shared_tables.h"
+
+namespace {
+constexpr int P_BANDS = AndroidVorbis_ToneBands;
+constexpr int EHMER_MAX = AndroidVorbis_ToneSamples;
+
+@vorbis_tone_masks@
+@vorbis_windows@
+}
+
+extern "C" const float *AndroidVorbis_Window(int index)
+{
+    return vwin[index];
+}
+
+extern "C" const AndroidVorbis_ToneBand *AndroidVorbis_ToneMasks(void)
+{
+    return tonemasks;
+}

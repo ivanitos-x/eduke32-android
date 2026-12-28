@@ -30,6 +30,7 @@ target_include_directories(eduke_core PRIVATE
 target_compile_definitions(eduke_core PRIVATE RENDERTYPESDL=1 SDL_TARGET=2 USE_OPENGL=1
     POLYMER=1 HAVE_VORBIS=1 NOASM=1 NETCODE_DISABLE)
 target_compile_options(eduke_core PRIVATE -funsigned-char -fno-strict-aliasing -fexceptions)
+include(vorbis_tables.cmake)
 target_sources(eduke_core PRIVATE core_md3_bounds.cpp)
 target_sources(eduke_core PRIVATE core_hash.cpp)
 target_sources(eduke_core PRIVATE core_light_sort.cpp)

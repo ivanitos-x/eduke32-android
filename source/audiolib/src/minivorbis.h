@@ -5526,6 +5526,9 @@ static const float ATH[]={
 /* (Vorbis 0dB, the loudest possible tone, is assumed to be ~100dB SPL
    for collection of these curves) */
 
+#ifdef EDUKE_SHARED_VORBIS_TABLES
+#include "vorbis_shared_tables.h"
+#else
 static const float tonemasks[P_BANDS][6][EHMER_MAX]={
   /* 62.5 Hz */
   {{ -60,  -60,  -60,  -60,  -60,  -60,  -60,  -60,
@@ -6259,6 +6262,7 @@ static const float tonemasks[P_BANDS][6][EHMER_MAX]={
     -999, -999, -999, -999, -999, -999, -999, -999,
     -999, -999, -999, -999, -999, -999, -999, -999}}
 };
+#endif /* EDUKE_SHARED_VORBIS_TABLES */
 
 #endif
 /********************************************************************
@@ -8015,6 +8019,7 @@ void _ve_envelope_shift(envelope_lookup *e,long shift){
 /*#include "misc.h"*/
 /*#include "window.h"*/
 
+#ifndef EDUKE_SHARED_VORBIS_TABLES
 static const float vwin64[32] = {
   0.0009460463F, 0.0085006468F, 0.0235352254F, 0.0458950567F,
   0.0753351908F, 0.1115073077F, 0.1539457973F, 0.2020557475F,
@@ -10090,8 +10095,18 @@ static const float *const vwin[8] = {
   vwin8192,
 };
 
-const float *_vorbis_window_get(int n){
+#endif
+
+static inline const float *vorbis_window_at(int n){
+#ifdef EDUKE_SHARED_VORBIS_TABLES
+  return AndroidVorbis_Window(n);
+#else
   return vwin[n];
+#endif
+}
+
+const float *_vorbis_window_get(int n){
+  return vorbis_window_at(n);
 }
 
 void _vorbis_apply_window(float *d,int *winno,long *blocksizes,
@@ -10100,8 +10115,8 @@ void _vorbis_apply_window(float *d,int *winno,long *blocksizes,
   nW=(W?nW:0);
 
   {
-    const float *windowLW=vwin[winno[lW]];
-    const float *windowNW=vwin[winno[nW]];
+    const float *windowLW=vorbis_window_at(winno[lW]);
+    const float *windowNW=vorbis_window_at(winno[nW]);
 
     long n=blocksizes[W];
     long ln=blocksizes[lW];
@@ -11077,6 +11092,10 @@ static void attenuate_curve(float *c,float att){
 
 static float ***setup_tone_curves(float curveatt_dB[P_BANDS],float binHz,int n,
                                   float center_boost, float center_decay_rate){
+#ifdef EDUKE_SHARED_VORBIS_TABLES
+  static_assert(P_BANDS == AndroidVorbis_ToneBands && EHMER_MAX == AndroidVorbis_ToneSamples);
+  const AndroidVorbis_ToneBand *const tonemasks=AndroidVorbis_ToneMasks();
+#endif
   int i,j,k,m;
   float ath[EHMER_MAX];
   float workc[P_BANDS][P_LEVELS][EHMER_MAX];
