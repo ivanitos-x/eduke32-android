@@ -1,0 +1,361 @@
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <vector>
+#include "compat.h"
+
+// Exercise real Ogg/Vorbis APIs with isolated host-test allocation.
+static void *requireAllocation(void *memory)
+{
+    if (!memory) std::abort();
+    return memory;
+}
+
+#undef Xmalloc
+#undef Xcalloc
+#undef Xrealloc
+#undef Xfree
+#define Xmalloc(n) requireAllocation(std::malloc(n))
+#define Xcalloc(n,s) requireAllocation(std::calloc(n,s))
+#define Xrealloc(p,n) requireAllocation(std::realloc(p,n))
+#define Xfree(p) std::free(p)
+#define OGG_IMPL
+#define VORBIS_IMPL
+#define OV_EXCLUDE_STATIC_CALLBACKS
+#include "minivorbis.h"
+
+#ifdef _WIN32
+#include "log.h"
+namespace loguru {
+void log_and_abort(int, char const *, char const *, unsigned, char const *, ...) { std::abort(); }
+}
+#endif
+
+namespace {
+using Bytes = std::vector<unsigned char>;
+
+void require(bool condition, char const *reason)
+{
+    if (condition) return;
+    std::fprintf(stderr, "Vorbis stream fixture: %s\n", reason);
+    std::abort();
+}
+
+void appendPages(ogg_stream_state &stream, Bytes &output)
+{
+    ogg_page page{};
+    while (ogg_stream_flush(&stream, &page))
+    {
+        output.insert(output.end(), page.header, page.header + page.header_len);
+        output.insert(output.end(), page.body, page.body + page.body_len);
+    }
+}
+
+Bytes encode(bool sparse)
+{
+    constexpr int packetCount = 36;
+    static char phraseLength[] = { 1 };
+    char lengths[] = { 1, 2, 3, 4, 5, 6, 7, 8, 8, 0 };
+    long levels[20] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 0 };
+    if (sparse)
+    {
+        lengths[9] = lengths[3];
+        lengths[3] = 0;
+        for (int i=0; i<10; ++i)
+        {
+            int const level = i==9 ? 3 : i;
+            levels[i*2] = level;
+            levels[i*2+1] = 8-level;
+        }
+    }
+    static_codebook phrase{1, 1, phraseLength};
+    static_codebook stage{sparse ? 2 : 1, sparse ? 10 : 9, lengths, sparse ? 2 : 1,
+                          _float32_pack(-.683f), _float32_pack(.213f), 4, sparse, levels, 0};
+    codebook encoder{};
+    require(vorbis_book_init_encode(&encoder, &stage) == 0, "encoder codebook");
+
+    vorbis_info_floor1 floor{};
+    floor.mult = 1;
+    floor.postlist[1] = 128;
+    vorbis_info_residue0 residue{};
+    residue.end = 128;
+    residue.grouping = 8;
+    residue.partitions = 1;
+    residue.secondstages[0] = 1;
+    residue.booklist[0] = 1;
+    vorbis_info_mapping0 mapping{};
+    mapping.submaps = 1;
+    vorbis_info_mode modes[] = {{0, 0, 0, 0}, {1, 0, 0, 0}};
+    codec_setup_info setup{};
+    setup.blocksizes[0] = 64;
+    setup.blocksizes[1] = 256;
+    setup.maps = setup.floors = setup.residues = 1;
+    setup.modes = setup.books = 2;
+    setup.mode_param[0] = &modes[0];
+    setup.mode_param[1] = &modes[1];
+    setup.map_param[0] = reinterpret_cast<vorbis_info_mapping *>(&mapping);
+    setup.floor_type[0] = 1;
+    setup.floor_param[0] = reinterpret_cast<vorbis_info_floor *>(&floor);
+    setup.residue_type[0] = 1;
+    setup.residue_param[0] = reinterpret_cast<vorbis_info_residue *>(&residue);
+    setup.book_param[0] = &phrase;
+    setup.book_param[1] = &stage;
+    vorbis_info info{};
+    info.channels = 1;
+    info.rate = sparse ? 32000 : 24000;
+    info.codec_setup = &setup;
+    vorbis_comment comment{};
+
+    ogg_stream_state stream{};
+    require(ogg_stream_init(&stream, sparse ? 2899 : 2898) == 0, "Ogg encoder state");
+    oggpack_buffer bits{};
+    oggpack_writeinit(&bits);
+    Bytes output;
+    ogg_int64_t number = 0;
+    auto submit = [&](ogg_int64_t granule, bool first, bool last) {
+        ogg_packet packet{oggpack_get_buffer(&bits), oggpack_bytes(&bits), first, last, granule, number++};
+        require(ogg_stream_packetin(&stream, &packet) == 0, "submit packet");
+        oggpack_reset(&bits);
+    };
+    require(_vorbis_pack_info(&bits, &info) == 0, "identification header");
+    submit(0, true, false);
+    appendPages(stream, output);
+    require(_vorbis_pack_comment(&bits, &comment) == 0, "comment header");
+    submit(0, false, false);
+    require(_vorbis_pack_books(&bits, &info) == 0, "setup header");
+    submit(0, false, false);
+    appendPages(stream, output);
+
+    mdct_lookup analysis[2]{};
+    mdct_init(&analysis[0], 64);
+    mdct_init(&analysis[1], 256);
+    auto longBlock = [sparse](int frame) { return (frame + int(sparse)) % 4 != 0; };
+    ogg_int64_t granule = 0;
+    unsigned seed = sparse ? 0x7323u : 0x8725u;
+    for (int frame = 0; frame < packetCount; ++frame)
+    {
+        bool const longCurrent = longBlock(frame);
+        int const count = analysis[longCurrent].n;
+        if (frame) granule += (analysis[longBlock(frame - 1)].n + count)/4;
+        float samples[256], spectrum[128];
+        for (int i = 0; i < count; ++i)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            samples[i] = (int(seed >> 16) - 32768) * (1.f / 32768.f);
+        }
+        samples[(frame*13) % count] = 1.f;
+        mdct_forward(&analysis[longCurrent], samples, spectrum);
+
+        oggpack_write(&bits, 0, 1); // Audio packet
+        oggpack_write(&bits, longCurrent, 1);
+        if (longCurrent)
+        {
+            oggpack_write(&bits, frame && longBlock(frame - 1), 1);
+            oggpack_write(&bits, frame + 1 < packetCount && longBlock(frame + 1), 1);
+        }
+        oggpack_write(&bits, 1, 1); // Floor is present
+        oggpack_write(&bits, 205 + frame%20, 8);
+        oggpack_write(&bits, 188 + frame%36, 8);
+        for (int i = 0; i < count/2; i += stage.dim)
+        {
+            if (i % 8 == 0) oggpack_write(&bits, 0, 1); // Single residue class
+            float const sample = sparse ? spectrum[i]-spectrum[i+1] : spectrum[i];
+            int entry = std::clamp(int(sample*36.f + 4.5f), 0, 8);
+            // Exercise the less frequent canonical codes as well as the usual levels.
+            if ((frame+i)%19 == 0) entry = 8;
+            if (sparse && entry == 3) entry = 9;
+            require(vorbis_book_encode(&encoder, entry, &bits) > 0, "encode residue symbol");
+        }
+        bool const last = frame + 1 == packetCount;
+        submit(granule, false, last);
+        if (last || frame%3 == 2) appendPages(stream, output);
+    }
+    mdct_clear(&analysis[0]);
+    mdct_clear(&analysis[1]);
+    vorbis_book_clear(&encoder);
+    oggpack_writeclear(&bits);
+    ogg_stream_clear(&stream);
+    require(output.size() < 16384, "bounded fixture size");
+    return output;
+}
+
+struct Cursor {
+    Bytes const &data;
+    size_t offset = 0;
+    int closes = 0;
+
+    static size_t read(void *dst, size_t size, size_t count, void *opaque)
+    {
+        auto &self = *static_cast<Cursor *>(opaque);
+        if (!size) return 0;
+        size_t const items = (std::min)(count, (self.data.size()-self.offset)/size);
+        if (items) std::memcpy(dst, self.data.data()+self.offset, size*items);
+        self.offset += size*items;
+        return items;
+    }
+
+    static int seek(void *opaque, ogg_int64_t offset, int whence)
+    {
+        auto &self = *static_cast<Cursor *>(opaque);
+        if (whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END) return -1;
+        auto const origin = ogg_int64_t(whence==SEEK_END ? self.data.size() : whence==SEEK_CUR ? self.offset : 0);
+        if (offset < -origin || offset > ogg_int64_t(self.data.size())-origin) return -1;
+        self.offset = size_t(origin+offset);
+        return 0;
+    }
+
+    static long tell(void *opaque) { return long(static_cast<Cursor *>(opaque)->offset); }
+    static int close(void *opaque) { ++static_cast<Cursor *>(opaque)->closes; return 0; }
+};
+
+struct Decoder {
+    Cursor cursor;
+    OggVorbis_File file{};
+    int status;
+
+    explicit Decoder(Bytes const &bytes) : cursor{bytes}
+    {
+        status = ov_open_callbacks(&cursor, &file, nullptr, 0,
+                                   {Cursor::read, Cursor::seek, Cursor::close, Cursor::tell});
+    }
+
+    ~Decoder()
+    {
+        if (status == 0)
+        {
+            ov_clear(&file);
+            require(cursor.closes == 1, "callback ownership");
+        }
+    }
+};
+
+template<class T> void emit(std::ofstream &output, T value)
+{
+    output.write(reinterpret_cast<char const *>(&value), sizeof(value));
+}
+
+void codebookErrors(std::ofstream &output)
+{
+    char lengths[][3] = {{1, 1, 1}, {3, 3, 3}};
+    for (auto &words : lengths)
+    {
+        static_codebook config{1, 3, words};
+        codebook decode{};
+        int const result = vorbis_book_init_decode(&decode, &config);
+        require(result == -1 && !decode.codelist && !decode.dec_firsttable, "reject incomplete or overfull code tree");
+        emit(output, result);
+    }
+}
+
+long decodeBlock(Decoder &decoder, std::ofstream &output, int cap, bool &nonzero)
+{
+    float **pcm = nullptr;
+    int section = -1;
+    auto const decoded = ov_read_float(&decoder.file, &pcm, cap, &section);
+    emit(output, decoded);
+    emit(output, section);
+    emit(output, ov_pcm_tell(&decoder.file));
+    if (decoded > 0)
+    {
+        require(decoded <= cap && pcm != nullptr, "decoded block bounds");
+        for (int i=0; i<decoded; ++i)
+            nonzero |= pcm[0][i] != 0.f;
+        output.write(reinterpret_cast<char const *>(pcm[0]), decoded*sizeof(float));
+    }
+    return decoded;
+}
+
+void compareScenario(Bytes const &a, Bytes const &b, std::ofstream &output)
+{
+    Decoder left(a), right(b);
+    require(left.status == 0 && right.status == 0, "open intact streams");
+    auto const nleft = ov_pcm_total(&left.file, -1), nright = ov_pcm_total(&right.file, -1);
+    require(nleft > 2000 && nright > 2000, "positive stream duration");
+    emit(output, nleft);
+    emit(output, nright);
+    bool moreLeft = true, moreRight = true, nonzeroLeft = false, nonzeroRight = false;
+    long countLeft = 0, countRight = 0;
+    for (int i=0; i<1024 && (moreLeft || moreRight); ++i)
+    {
+        if (moreLeft)
+        {
+            auto const result = decodeBlock(left, output, 31, nonzeroLeft);
+            require(result >= 0, "left decode status");
+            moreLeft = result > 0;
+            countLeft += result;
+        }
+        if (moreRight)
+        {
+            auto const result = decodeBlock(right, output, 47, nonzeroRight);
+            require(result >= 0, "right decode status");
+            moreRight = result > 0;
+            countRight += result;
+        }
+    }
+    require(countLeft == nleft && countRight == nright && nonzeroLeft && nonzeroRight, "complete nonzero PCM");
+    for (auto position : {ogg_int64_t(0), ogg_int64_t(71), nleft/2, nleft-19})
+    {
+        auto const code = ov_pcm_seek(&left.file, position);
+        require(code == 0 && ov_pcm_tell(&left.file) == position, "left seek position");
+        require(ov_pcm_seek(&right.file, position/2) == 0, "right seek position");
+        require(decodeBlock(left, output, 59, nonzeroLeft) > 0, "left seek PCM");
+        require(decodeBlock(right, output, 37, nonzeroRight) > 0, "right seek PCM");
+    }
+    auto const invalid = ov_pcm_seek(&left.file, nleft + 1);
+    require(invalid < 0, "out-of-range seek");
+    emit(output, invalid);
+
+    Bytes header(a.begin(), a.begin()+22);
+    Decoder truncatedHeader(header);
+    require(truncatedHeader.status < 0, "truncated header rejected");
+    emit(output, truncatedHeader.status);
+
+    Bytes tail(b.begin(), b.end()-23);
+    Decoder truncatedTail(tail);
+    emit(output, truncatedTail.status);
+    if (truncatedTail.status == 0)
+    {
+        long total = 0;
+        for (int i=0; i<1024; ++i)
+        {
+            auto const result = decodeBlock(truncatedTail, output, 47, nonzeroRight);
+            if (result <= 0) break;
+            total += result;
+        }
+        require(total < countRight, "truncated tail shortened PCM");
+        emit(output, total);
+    }
+}
+
+Bytes readBytes(char const *path)
+{
+    std::ifstream input(path, std::ios::binary);
+    require(bool(input), "read fixture");
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+void writeBytes(char const *path, Bytes const &bytes)
+{
+    std::ofstream output(path, std::ios::binary);
+    output.write(reinterpret_cast<char const *>(bytes.data()), bytes.size());
+    require(bool(output), "write fixture");
+}
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 4 && std::strcmp(argv[1], "encode") == 0)
+    {
+        writeBytes(argv[2], encode(false));
+        writeBytes(argv[3], encode(true));
+        return 0;
+    }
+    require(argc == 5 && std::strcmp(argv[1], "decode") == 0, "fixture mode");
+    std::ofstream output(argv[4], std::ios::binary);
+    codebookErrors(output);
+    compareScenario(readBytes(argv[2]), readBytes(argv[3]), output);
+    require(bool(output), "write PCM and seek trace");
+}
