@@ -12,14 +12,19 @@ build = root / 'source/build'
 jni = root / 'android/app/jni'
 tables = Path(sys.argv[1]).resolve(strict=True)
 compiler = sys.argv[2] if len(sys.argv) > 2 else 'cl'
-pinned = subprocess.check_output(['git', 'show', 'f89c84415:source/audiolib/src/minivorbis.h'], cwd=root)
+reference_commit = '103ed543b'
 fixture = Path(__file__).with_suffix('.cpp')
 
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     reference = work / 'reference'
     reference.mkdir()
-    (reference / 'minivorbis.h').write_bytes(pinned)
+    reference_files = ['source/audiolib/src/' + name for name in
+                       ('minivorbis.h', 'ogg_framing_client.inc', 'ogg_framing_api.h')]
+    reference_files.append('android/app/jni/core_ogg_framing.cpp')
+    for path in reference_files:
+        data = subprocess.check_output(['git', 'show', f'{reference_commit}:{path}'], cwd=root)
+        (reference / Path(path).name).write_bytes(data)
     stage = work / 'candidate'
     stage.mkdir()
     allocator = [str(build / 'src' / f) for f in ('smmalloc.cpp', 'smmalloc_generic.cpp', 'smmalloc_tls.cpp')]
@@ -33,9 +38,10 @@ with tempfile.TemporaryDirectory() as directory:
     shipped = ['/DEDUKE_SHARED_VORBIS_TRANSFORMS', '/DEDUKE_SHARED_VORBIS_TABLES',
                '/DEDUKE_SHARED_OGG_CRC', str(tables), str(jni / 'core_vorbis_transforms.cpp'),
                str(jni / 'core_ogg_crc.cpp'), '/DEDUKE_SHARED_VORBIS_CODEBOOKS',
-               str(jni / 'core_vorbis_codebooks.cpp')]
-    compile_fixture(reference, shipped)
-    compile_fixture(stage, [*shipped, '/DEDUKE_SHARED_OGG_FRAMING', str(jni / 'core_ogg_framing.cpp')])
+               str(jni / 'core_vorbis_codebooks.cpp'), '/DEDUKE_SHARED_OGG_FRAMING']
+    compile_fixture(reference, [*shipped, str(reference / 'core_ogg_framing.cpp')])
+    compile_fixture(stage, [*shipped, str(jni / 'core_ogg_framing.cpp'),
+                            '/DEDUKE_SHARED_OGG_BITWRITER', str(jni / 'core_ogg_bitwriter.cpp')])
 
     streams = [str(work / name) for name in ('dense-map.ogg', 'sparse-map.ogg')]
     opts = {'cwd': work, 'check': True, 'timeout': 20}
@@ -52,5 +58,5 @@ with tempfile.TemporaryDirectory() as directory:
     if traces[0] != traces[1]:
         offset = next((i for i, pair in enumerate(zip(*traces)) if pair[0] != pair[1]), min(map(len, traces)))
         raise AssertionError(f'decoded PCM or stream status differs at trace offset {offset}')
-    print(f'PASS exact Ogg framing, PCM, seeking, interleaving and truncation trace ({len(traces[0])} bytes, '
+    print(f'PASS exact Ogg bit packing, framing, PCM, seeking and stream status ({len(traces[0])} bytes, '
           f'SHA-256 {sha256(traces[0]).hexdigest()})')

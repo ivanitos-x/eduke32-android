@@ -18,6 +18,6 @@
 #include "ogg_framing_page.inc"
 
 #define OGG_FRAME_FUNCTION(name) AndroidOgg_##name
-#define OGG_FRAME_ALLOC_PARAM ,const AndroidOggFramingAllocator *allocator
+#define OGG_FRAME_ALLOC_PARAM ,const AndroidOggAllocator *allocator
 #define OGG_FRAME_ALLOC_ARG ,allocator
 #include "ogg_framing.inc"

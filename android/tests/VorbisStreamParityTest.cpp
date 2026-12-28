@@ -246,6 +246,85 @@ template<class T> void emit(std::ofstream &output, T value)
     output.write(reinterpret_cast<char const *>(&value), sizeof(value));
 }
 
+struct WriterApi {
+    void (*init)(oggpack_buffer *);
+    int (*check)(oggpack_buffer *);
+    void (*write)(oggpack_buffer *,unsigned long,int);
+    void (*align)(oggpack_buffer *);
+    void (*copy)(oggpack_buffer *,void *,long);
+    void (*truncate)(oggpack_buffer *,long);
+    void (*reset)(oggpack_buffer *);
+    void (*clear)(oggpack_buffer *);
+};
+
+void bitWriterScenario(WriterApi const &api, bool msb, std::ofstream &output)
+{
+    oggpack_buffer writer{};
+    api.init(&writer);
+    require(api.check(&writer) == 0, "bit writer initialized");
+    Bytes bits, source(1300);
+    unsigned seed = 2916;
+    for (auto &byte : source)
+    {
+        seed = seed*1664525u+1013904223u;
+        byte = static_cast<unsigned char>(seed >> 24);
+    }
+
+    auto const write = [&](unsigned long value, int width) {
+        api.write(&writer, value, width);
+        for (int i=0; i<width; ++i)
+            bits.push_back(static_cast<unsigned char>((value >> (msb ? width-1-i : i)) & 1));
+    };
+    auto const copy = [&](int count) {
+        api.copy(&writer, source.data(), count);
+        for (int i=0; i<count; ++i)
+            bits.push_back((source[i/8] >> (msb ? 7-i%8 : i%8)) & 1);
+    };
+    auto const verify = [&] {
+        require(oggpack_bits(&writer) == long(bits.size()) && writer.ptr == writer.buffer+writer.endbyte,
+                "bit writer cursor");
+        Bytes expected((bits.size()+7)/8);
+        for (size_t i=0; i<bits.size(); ++i)
+            expected[i/8] |= bits[i] << (msb ? 7-i%8 : i%8);
+        require(oggpack_bytes(&writer) == long(expected.size()) &&
+                std::memcmp(writer.buffer, expected.data(), expected.size()) == 0, "scalar bit order and padding");
+        output.write(reinterpret_cast<char const *>(expected.data()), expected.size());
+    };
+
+    copy(9013); // Aligned growth with a partial final byte.
+    verify();
+    api.truncate(&writer, 7);
+    bits.resize(7);
+    copy(10007); // Unaligned copy after truncation.
+    verify();
+    api.reset(&writer);
+    bits.clear();
+    for (int i=0; i<768; ++i)
+    {
+        seed=seed*1664525u+1013904223u;
+        write(seed, 1+i%32);
+    }
+    api.align(&writer);
+    bits.resize((bits.size()+7)&~size_t(7), 0);
+    verify();
+    api.write(&writer, 0, 33);
+    require(api.check(&writer) == -1 && !writer.buffer, "reject invalid write width");
+
+    api.init(&writer);
+    failFramingAllocation = true;
+    api.copy(&writer, source.data(), 10000);
+    require(api.check(&writer) == -1 && !writer.buffer && !writer.storage, "writer growth failure cleanup");
+    api.clear(&writer);
+}
+
+void compareBitWriters(std::ofstream &output)
+{
+    bitWriterScenario({oggpack_writeinit, oggpack_writecheck, oggpack_write, oggpack_writealign,
+                       oggpack_writecopy, oggpack_writetrunc, oggpack_reset, oggpack_writeclear}, false, output);
+    bitWriterScenario({oggpackB_writeinit, oggpackB_writecheck, oggpackB_write, oggpackB_writealign,
+                       oggpackB_writecopy, oggpackB_writetrunc, oggpackB_reset, oggpackB_writeclear}, true, output);
+}
+
 void framingScenario(std::ofstream &output)
 {
     constexpr int serial = 2907;
@@ -441,6 +520,7 @@ int main(int argc, char **argv)
     }
     require(argc == 5 && std::strcmp(argv[1], "decode") == 0, "fixture mode");
     std::ofstream output(argv[4], std::ios::binary);
+    compareBitWriters(output);
     framingScenario(output);
     codebookErrors(output);
     compareScenario(readBytes(argv[2]), readBytes(argv[3]), output);
