@@ -325,6 +325,113 @@ void compareBitWriters(std::ofstream &output)
                        oggpackB_writecopy, oggpackB_writetrunc, oggpackB_reset, oggpackB_writeclear}, true, output);
 }
 
+struct SynthesisState {
+    static constexpr float guard = -381.25f;
+    codec_setup_info setup{};
+    private_state backend{};
+    vorbis_info info{};
+    vorbis_dsp_state dsp{};
+    float ring[2][514]{};
+    float input[2][512]{};
+    float *ringPointers[2] = {ring[0]+1, ring[1]+1};
+    float *inputPointers[2] = {input[0], input[1]};
+    float *returned[2]{};
+
+    SynthesisState(int halfRate, int channels)
+    {
+        setup.blocksizes[0] = 128;
+        setup.blocksizes[1] = 512;
+        setup.halfrate_flag = halfRate;
+        backend.window[0] = 1;
+        backend.window[1] = 3;
+        info.channels = channels;
+        info.codec_setup = &setup;
+        dsp.vi = &info;
+        dsp.backend_state = &backend;
+        dsp.pcm = ringPointers;
+        dsp.pcmret = returned;
+        dsp.pcm_storage = int(setup.blocksizes[1] >> halfRate);
+        for (auto &channel : ring)
+            channel[0] = channel[dsp.pcm_storage+1] = guard;
+        require(vorbis_synthesis_restart(&dsp) == 0, "synthetic synthesis restart");
+    }
+
+    void emitPcm(std::ofstream &output, float **pcm, int count)
+    {
+        emit(output, count);
+        emit(output, dsp.granulepos);
+        emit(output, backend.sample_count);
+        for (int channel=0; channel<info.channels; ++channel)
+        {
+            require(ring[channel][0] == guard && ring[channel][dsp.pcm_storage+1] == guard,
+                    "synthesis ring guards");
+            if (count)
+            {
+                require(pcm && pcm[channel] >= ringPointers[channel] &&
+                        pcm[channel] - ringPointers[channel] + count <= dsp.pcm_storage,
+                        "synthesis PCM bounds");
+                output.write(reinterpret_cast<char const *>(pcm[channel]), count*sizeof(float));
+            }
+        }
+    }
+
+    void block(std::ofstream &output, int frame, int large, bool last)
+    {
+        bool const trackOnly = frame == 4;
+        vorbis_block next{};
+        next.pcm = trackOnly ? nullptr : inputPointers;
+        next.W = large;
+        next.sequence = frame + (frame>=7);
+        next.granulepos = frame==0 ? 0 : frame==7 ? 303 : -1;
+        next.eofflag = last;
+        if (last)
+            next.granulepos = dsp.granulepos + setup.blocksizes[dsp.W]/4 + setup.blocksizes[large]/4 - 13;
+        next.glue_bits = frame+1;
+        next.floor_bits = frame+7;
+        int const width = int(setup.blocksizes[large] >> setup.halfrate_flag);
+        unsigned seed = 209u + 429u*frame + 883u*info.channels;
+        for (int channel=0; channel<info.channels; ++channel)
+            for (int i=0; i<width; ++i)
+            {
+                seed = 1664525u*seed + 1013904223u;
+                input[channel][i] = (int(seed>>16)-32768)*(1.f/32768.f);
+            }
+
+        require(vorbis_synthesis_blockin(&dsp, &next) == 0, "synthetic block input");
+        float **pcm = nullptr;
+        int const n = vorbis_synthesis_pcmout(&dsp, &pcm);
+        if (n)
+            require(vorbis_synthesis_blockin(&dsp, &next) == OV_EINVAL, "buffered synthesis rejects next block");
+        if (frame == 0 || trackOnly)
+            require(n == 0, "track-only and initial blocks emit no PCM");
+        emitPcm(output, pcm, n);
+        require(vorbis_synthesis_read(&dsp,n) == 0, "consume synthesized samples");
+    }
+
+    void lap(std::ofstream &output)
+    {
+        float **pcm = nullptr;
+        int const count = vorbis_synthesis_lapout(&dsp, &pcm);
+        require(count > 0, "lap-out supplies the trailing samples");
+        emitPcm(output, pcm, count);
+    }
+};
+
+void synthesisScenario(std::ofstream &output)
+{
+    SynthesisState full(0, 1), half(1, 2);
+    require(vorbis_synthesis_blockin(&full.dsp, nullptr) == OV_EINVAL, "null synthesis block");
+    constexpr int order[] = {0,0,1,1,0,1,0,0,1,1,0,1};
+    for (int i=0; i<12; ++i)
+    {
+        full.block(output, i, order[i], i==11);
+        if (i<10) half.block(output, i, 1-order[i], i==9);
+    }
+    require(full.dsp.eofflag && half.dsp.eofflag, "synthesis end flags");
+    full.lap(output);
+    half.lap(output);
+}
+
 void framingScenario(std::ofstream &output)
 {
     constexpr int serial = 2907;
@@ -520,6 +627,7 @@ int main(int argc, char **argv)
     }
     require(argc == 5 && std::strcmp(argv[1], "decode") == 0, "fixture mode");
     std::ofstream output(argv[4], std::ios::binary);
+    synthesisScenario(output);
     compareBitWriters(output);
     framingScenario(output);
     codebookErrors(output);

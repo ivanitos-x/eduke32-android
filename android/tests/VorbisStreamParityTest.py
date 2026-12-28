@@ -12,7 +12,7 @@ build = root / 'source/build'
 jni = root / 'android/app/jni'
 tables = Path(sys.argv[1]).resolve(strict=True)
 compiler = sys.argv[2] if len(sys.argv) > 2 else 'cl'
-reference_commit = '103ed543b'
+reference_commit = '0195583ad'
 fixture = Path(__file__).with_suffix('.cpp')
 
 with tempfile.TemporaryDirectory() as directory:
@@ -38,10 +38,11 @@ with tempfile.TemporaryDirectory() as directory:
     shipped = ['/DEDUKE_SHARED_VORBIS_TRANSFORMS', '/DEDUKE_SHARED_VORBIS_TABLES',
                '/DEDUKE_SHARED_OGG_CRC', str(tables), str(jni / 'core_vorbis_transforms.cpp'),
                str(jni / 'core_ogg_crc.cpp'), '/DEDUKE_SHARED_VORBIS_CODEBOOKS',
-               str(jni / 'core_vorbis_codebooks.cpp'), '/DEDUKE_SHARED_OGG_FRAMING']
+               str(jni / 'core_vorbis_codebooks.cpp'), '/DEDUKE_SHARED_OGG_FRAMING',
+               '/DEDUKE_SHARED_OGG_BITWRITER', str(jni / 'core_ogg_bitwriter.cpp')]
     compile_fixture(reference, [*shipped, str(reference / 'core_ogg_framing.cpp')])
     compile_fixture(stage, [*shipped, str(jni / 'core_ogg_framing.cpp'),
-                            '/DEDUKE_SHARED_OGG_BITWRITER', str(jni / 'core_ogg_bitwriter.cpp')])
+                            '/DEDUKE_SHARED_VORBIS_PCM', str(jni / 'core_vorbis_synthesis.cpp')])
 
     streams = [str(work / name) for name in ('dense-map.ogg', 'sparse-map.ogg')]
     opts = {'cwd': work, 'check': True, 'timeout': 20}

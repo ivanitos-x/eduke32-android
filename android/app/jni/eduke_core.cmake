@@ -32,6 +32,7 @@ target_compile_definitions(eduke_core PRIVATE RENDERTYPESDL=1 SDL_TARGET=2 USE_O
 target_compile_options(eduke_core PRIVATE -funsigned-char -fno-strict-aliasing -fexceptions)
 include(vorbis_tables.cmake)
 target_sources(eduke_core PRIVATE core_vorbis_codebooks.cpp)
+target_sources(eduke_core PRIVATE core_vorbis_synthesis.cpp)
 target_sources(eduke_core PRIVATE core_ogg_framing.cpp)
 target_sources(eduke_core PRIVATE core_ogg_bitwriter.cpp)
 target_sources(eduke_core PRIVATE core_md3_bounds.cpp)
