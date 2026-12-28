@@ -314,6 +314,7 @@ static void addquad(int32_t x0, int32_t y0, int32_t z0, int32_t x1, int32_t y1, 
 }
 
 #include "voxel_faces_client.inc"
+#include "voxel_mesh_client.inc"
 
 static FORCE_INLINE int isair(int const i)
 {
@@ -512,37 +513,9 @@ skindidntfit:
     Xfree(zbit);
     Xfree(bx0);
 
-    const float phack[2] = { 0, 1.f / 256.f };
-
     gvox->vertex = (GLfloat *)Xmalloc(sizeof(GLfloat) * 5 * 4 * gvox->qcnt);
     gvox->index = (GLuint *)Xmalloc(sizeof(GLuint) * 3 * 2 * gvox->qcnt);
-
-    const float ru = 1.f / ((float)gvox->mytexx);
-    const float rv = 1.f / ((float)gvox->mytexy);
-
-    for (int i = 0; i < gvox->qcnt; i++)
-    {
-        auto const vptr = &gquad[i].v[0];
-        auto const vsum = vptr[0].xyz + vptr[2].xyz;
-
-        for (int j=0; j<4; j++)
-        {
-            gvox->vertex[((i<<2)+j)*5+0] = ((float)vptr[j].x) - phack[vsum.x>(vptr[j].x<<1)] + phack[vsum.x<(vptr[j].x<<1)];
-            gvox->vertex[((i<<2)+j)*5+1] = ((float)vptr[j].y) - phack[vsum.y>(vptr[j].y<<1)] + phack[vsum.y<(vptr[j].y<<1)];
-            gvox->vertex[((i<<2)+j)*5+2] = ((float)vptr[j].z) - phack[vsum.z>(vptr[j].z<<1)] + phack[vsum.z<(vptr[j].z<<1)];
-
-            gvox->vertex[((i<<2)+j)*5+3] = ((float)vptr[j].u)*ru;
-            gvox->vertex[((i<<2)+j)*5+4] = ((float)vptr[j].v)*rv;
-        }
-
-        gvox->index[(i<<1)*3+0] = (i<<2)+0;
-        gvox->index[(i<<1)*3+1] = (i<<2)+1;
-        gvox->index[(i<<1)*3+2] = (i<<2)+2;
-
-        gvox->index[((i<<1)+1)*3+0] = (i<<2)+0;
-        gvox->index[((i<<1)+1)*3+1] = (i<<2)+2;
-        gvox->index[((i<<1)+1)*3+2] = (i<<2)+3;
-    }
+    emitVoxelMesh(gquad, gvox);
 
     DO_FREE_AND_NULL(gquad);
 
