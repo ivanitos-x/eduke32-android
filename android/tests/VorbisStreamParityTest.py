@@ -44,10 +44,19 @@ with tempfile.TemporaryDirectory() as directory:
     compile_fixture(stage, [*shipped, str(jni / 'core_ogg_framing.cpp'),
                             '/DEDUKE_SHARED_VORBIS_PCM', str(jni / 'core_vorbis_synthesis.cpp'),
                             '/DEDUKE_SHARED_VORBIS_PSY', str(jni / 'core_vorbis_psy.cpp'),
-                            str(jni / 'core_vorbis_tone_setup.cpp')])
+                            str(jni / 'core_vorbis_tone_setup.cpp'), '/DEDUKE_SHARED_VORBIS_LPC',
+                            str(jni / 'core_vorbis_lpc.cpp')])
 
     streams = [str(work / name) for name in ('dense-map.ogg', 'sparse-map.ogg')]
     opts = {'cwd': work, 'check': True, 'timeout': 20}
+    for dest in (reference, stage):
+        subprocess.run([str(dest / 'stream.exe'), 'lpc', str(dest / 'lpc.trace')], **opts)
+    lpc = (reference / 'lpc.trace').read_bytes()
+    candidate_lpc = (stage / 'lpc.trace').read_bytes()
+    if lpc != candidate_lpc:
+        first = next(i for i, (a, b) in enumerate(zip(lpc, candidate_lpc)) if a != b) & ~3
+        raise AssertionError(f'linear prediction differs at {first}: {lpc[first:first+4].hex()} vs {candidate_lpc[first:first+4].hex()}')
+    print(f'PASS bitwise LPC estimation, LSP conversion and prediction ({len(lpc)} bytes, SHA-256 {sha256(lpc).hexdigest()})')
     for dest in (reference, stage):
         subprocess.run([str(dest / 'stream.exe'), 'psy', str(dest / 'psy.trace')], **opts)
     psycho = (reference / 'psy.trace').read_bytes()

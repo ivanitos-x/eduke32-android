@@ -685,10 +685,53 @@ void psychoacousticScenario(std::ostream &out)
         }
     for (auto &p : look) _vp_psy_clear(&p);
 }
+
+void linearPredictionScenario(std::ostream &out)
+{
+    uint32_t rng = 0x976ab541;
+    for (int n : {64, 257, 1024})
+        for (int order : {3, 8, 16, 32})
+            for (int style = 0; style < 4; ++style)
+            {
+                std::vector<float> data(n), lpc(order), lsp(order, -1.f), output(n + order);
+                float prev = 0.f;
+                for (int i = 0; i < n; ++i)
+                {
+                    rng = rng * 1664525u + 1013904223u;
+                    float const sample = (int(rng >> 16) - 32768) / 32768.f;
+                    prev = sample + prev * (style == 1 ? 0.65f : 0.125f);
+                    data[i] = style == 0 ? 0.f : style == 3 ? prev * 0.001f : prev;
+                }
+                float const error = vorbis_lpc_from_data(data.data(), lpc.data(), n, order);
+                int const status = style == 0 ? -2 : vorbis_lpc_to_lsp(lpc.data(), lsp.data(), order);
+                require(status == 0 || style == 0, "stable LPC converts to LSP");
+                auto write = [&](std::vector<float> const &v) {
+                    require(std::all_of(v.begin(), v.end(), [](float f) { return std::isfinite(f); }), "finite linear prediction trace");
+                    out.write(reinterpret_cast<char const *>(v.data()), v.size() * sizeof(float));
+                };
+                out.write(reinterpret_cast<char const *>(&error), sizeof(error));
+                out.write(reinterpret_cast<char const *>(&status), sizeof(status));
+                write(lpc);
+                write(lsp);
+                vorbis_lpc_predict(lpc.data(), nullptr, order, output.data(), n);
+                write(output);
+                std::copy(data.end() - order, data.end(), output.begin());
+                // The client can use one buffer for both the seed and output.
+                vorbis_lpc_predict(lpc.data(), output.data(), order, output.data() + order - 1, n);
+                write(output);
+            }
+}
 }
 
 int main(int argc, char **argv)
 {
+    if (argc == 3 && std::strcmp(argv[1], "lpc") == 0)
+    {
+        std::ofstream output(argv[2], std::ios::binary);
+        linearPredictionScenario(output);
+        require(bool(output), "write linear prediction trace");
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "psy") == 0)
     {
         std::ofstream output(argv[2], std::ios::binary);

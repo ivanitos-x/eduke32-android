@@ -8903,6 +8903,24 @@ void vorbis_lsp_to_curve(float *curve,int *map,int n,int ln,float *lsp,int m,
 #endif
 #endif
 
+#ifdef EDUKE_SHARED_VORBIS_LPC
+#include "vorbis_lpc_api.h"
+
+int vorbis_lpc_to_lsp(float *lpc, float *lsp, int m)
+{
+    return AndroidVorbis_LpcToLsp(lpc, lsp, m);
+}
+
+float vorbis_lpc_from_data(float *data, float *lpc, int n, int m)
+{
+    return AndroidVorbis_LpcFromData(data, lpc, n, m);
+}
+
+void vorbis_lpc_predict(float *coeff, float *prime, int m, float *data, long n)
+{
+    AndroidVorbis_LpcPredict(coeff, prime, m, data, n);
+}
+#else
 static void cheby(float *g, int ord) {
   int i, j;
 
@@ -9223,6 +9241,8 @@ void vorbis_lpc_predict(float *coeff,float *prime,int m,
     data[i]=work[o]=y;
   }
 }
+#endif
+
 /********************************************************************
 
  function: single-block PCM analysis mode dispatch
