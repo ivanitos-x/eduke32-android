@@ -105,14 +105,24 @@ inline void buildvfs_fputstr(FILE *file, const char *text) { fputs(text, file); 
 #define buildvfs_fclose fclose
 ''', encoding='utf-8')
     includes.append(root / 'source/mact/include')
+    includes.append(root / 'source/build/include')
     sources = [root / 'android/tests/android_sw_user_config_fixture.cpp', root / 'source/mact/src/scriplib.cpp']
-    if os.name == 'nt':
-        command = ['cl', '/nologo', '/std:c++17', '/EHsc', '/D_CRT_SECURE_NO_WARNINGS',
-                   *[f'/I{path}' for path in includes], *map(str, sources), '/Fe:settings.exe']
-        executable = work / 'settings.exe'
-    else:
-        command = [os.environ.get('CXX', 'c++'), '-std=c++17', *[f'-I{path}' for path in includes],
-                   *map(str, sources), '-o', 'settings']
-        executable = work / 'settings'
-    subprocess.run(command, cwd=work, check=True)
-    subprocess.run([str(executable)], cwd=work, check=True)
+    # The Android build uses the shared parser; exercise the actual SW config
+    # load/save path with it as well as the retained desktop fallback.
+    for shared in (False, True):
+        mode = work / ('shared' if shared else 'fallback')
+        mode.mkdir()
+        mode_sources = sources + ([root / 'android/app/jni/core_script_parse.cpp'] if shared else [])
+        if os.name == 'nt':
+            command = ['cl', '/nologo', '/std:c++17', '/EHsc', '/D_CRT_SECURE_NO_WARNINGS',
+                       *(['/DEDUKE_SHARED_SCRIPT_PARSE=1'] if shared else []),
+                       *[f'/I{path}' for path in includes], *map(str, mode_sources), '/Fe:settings.exe']
+            executable = mode / 'settings.exe'
+        else:
+            command = [os.environ.get('CXX', 'c++'), '-std=c++17',
+                       *(['-DEDUKE_SHARED_SCRIPT_PARSE=1'] if shared else []),
+                       *[f'-I{path}' for path in includes], *map(str, mode_sources), '-o', 'settings']
+            executable = mode / 'settings'
+        subprocess.run(command, cwd=mode, check=True)
+        subprocess.run([str(executable)], cwd=mode, check=True)
+        print(f"PASS SW campaign persistence with {'shared' if shared else 'fallback'} MACT parser", flush=True)

@@ -290,7 +290,29 @@ final class NativeSaveSyncTest {
         fails(() -> LegacySaveArchive.stage(GamePreset.SHADOWWARRIOR, file, stage, Set.of()));
     }
 
+    // Optional native-generated synthetic stream from KlzwParityTest.py.
+    static void sharedNativeStream(File file) throws IOException {
+        byte[] bytes = Files.readAllBytes(file.toPath());
+        assert NativeSaveFiles.checkedName(GamePreset.SHADOWWARRIOR, SLOT, file).equals(SLOT);
+        assert NativeSaveFiles.checkedName(GamePreset.NBLOOD, "game0002.sav", file) == null;
+        for (String addon : List.of("original", "wanton", "dragon")) {
+            File home = new File("profiles/" + addon);
+            if (!addon.equals("original")) home = new File("profiles/addons/" + addon);
+            assert NativeSaveFiles.addon(GamePreset.SHADOWWARRIOR, home).equals(addon);
+            Provider provider = new Provider();
+            Journal journal = new Journal();
+            assert journal.restart(provider).publish(file, SLOT);
+            assert Arrays.equals(bytes, provider.bytes(SLOT));
+            assert !journal.restart(provider).publish(file, SLOT);
+            assert provider.writes == 1;
+            provider.assertClean();
+        }
+        assert Arrays.equals(bytes, Files.readAllBytes(file.toPath()));
+        System.out.println("PASS shared native KLZW stream accepted and copied unchanged by SAF save policy for three SW campaigns");
+    }
+
     public static void main(String[] args) throws IOException {
+        if (args.length == 1) sharedNativeStream(new File(args[0]));
         formats();
         archives();
         transactions();
