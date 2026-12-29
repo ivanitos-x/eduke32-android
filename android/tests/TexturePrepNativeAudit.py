@@ -100,7 +100,7 @@ def original_object(row):
 # Reuse exact original caller blocks, not the rest of a newer renderer.
 from difflib import SequenceMatcher
 def patch_archive(orig,unit):
-    current=(base/'source/build/src'/unit).read_text()
+    current=subprocess.check_output(['git','show','cece96b4391ded5f2e91a3a4f9f64786983e80f6:source/build/src/'+unit],cwd=root).decode()
     changed=(root/'source/build/src'/unit).read_text()
     if unit=='tiles.cpp':
         start='void artConvertRGB('
@@ -145,7 +145,8 @@ with tempfile.TemporaryDirectory(prefix='texture-prep-native-',dir=root/'android
             overlay=stage/'source-overlay.json'
             overlay.write_text(json.dumps({'version':0,'roots':[{'type':'file','name':src.as_posix(),'external-contents':source.as_posix(),'use-external-name':False}]}))
             replay(row,src,after,extra+enabled+f' -ivfsoverlay "{overlay}"')
-        print(g,unit,flush=True);check_obj(before,after,src.read_text(),source.read_text(),unit)
+        original=src.read_text() if g=='nblood' else subprocess.check_output(['git','show','cece96b4391ded5f2e91a3a4f9f64786983e80f6:source/build/src/'+unit],cwd=root).decode()
+        print(g,unit,flush=True);check_obj(before,after,original,source.read_text(),unit)
         changed[g,unit]=after
     legacy_changed={}
     for unit,src,row,prior,lead in (
@@ -201,5 +202,12 @@ with tempfile.TemporaryDirectory(prefix='texture-prep-native-',dir=root/'android
         amount=sum(delta.values())+core_delta;net+=amount
         print('Native linked delta',k,delta,'core',core_delta,'net',amount,flush=True)
     assert net <= -2048,('negligible net native reduction',net)
+    keep=next((Path(x.split('=',1)[1]) for x in sys.argv if x.startswith('--stage-legacy=')),None)
+    if keep is not None:
+        assert all(fingerprint(p)==d for p,d in snapshot.items()),'active native inputs changed'
+        keep.mkdir(parents=True,exist_ok=False)
+        for unit,(_,after) in legacy_changed.items():
+            dest=keep/(unit+'.o');dest.write_bytes(after.read_bytes())
+            print('Pinned legacy object',unit,fingerprint(dest),flush=True)
 assert all(fingerprint(p)==d for p,d in snapshot.items()),'active native inputs changed'
 print('PASS all five actual native inputs unchanged')

@@ -86,7 +86,8 @@ try:
   for target,name in [('main','engine.cpp'),('voidsw','engine.cpp'),('nblood','nblood-engine.cpp')]:
    if '--resume-nblood' in sys.argv and target in ('main','voidsw'):
     saving+=unchanged(t/f'{target}-old.o',target_objs[target],target);continue
-   r=row(target,name);source=Path(r['file']);old_text=source.read_text()
+   r=row(target,name);source=Path(r['file'])
+   old_text=source.read_text() if target=='nblood' else subprocess.check_output(['git','show','cece96b4391ded5f2e91a3a4f9f64786983e80f6:source/build/src/engine.cpp'],cwd=root).decode()
    extra=['-iquote',str(base/'source/build/src')]
    if target=='nblood':
     pin=nb/'build/src/engine.cpp';assert hashlib.sha256(pin.read_bytes()).hexdigest()=='37544478fbae11f2d0f4507dc2b0f830ec2ba64f15cc2f36573b652d980cf5ee'
