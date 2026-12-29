@@ -54,6 +54,9 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "android_atomic_file.h"
 #include "android_save_profile.h"
 #endif
+#ifdef EDUKE_ANDROID_VOIDSW
+#include "android_user_options.h"
+#endif
 
 #include "fx_man.h"
 #include "music.h"
@@ -1188,6 +1191,9 @@ int LoadGame(short save_num)
     MREAD(palette_data,sizeof(palette_data),1,fil);
 
     {
+#ifdef EDUKE_ANDROID_VOIDSW
+        auto const currentOptions = gs;
+#endif
         SWBOOL AmbBak = gs.Ambient;
         SWBOOL MusicBak = gs.MusicOn;
         SWBOOL FxBak = gs.FxOn;
@@ -1199,6 +1205,9 @@ int LoadGame(short save_num)
         gs.Ambient = AmbBak;
         gs.SoundVolume = SndVolBak;
         gs.MusicVolume = MusVolBak;
+#ifdef EDUKE_ANDROID_VOIDSW
+        if (AndroidScopedSaveProfileActive()) SW_KeepUserOptions(gs, currentOptions);
+#endif
     }
 
 

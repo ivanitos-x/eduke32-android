@@ -50,6 +50,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #ifdef EDUKE_ANDROID_VOIDSW
 #include "polymer.h"
 extern SWBOOL LocationInfo;
+#include "android_user_config.inc"
 #endif
 
 #if defined RENDERTYPESDL && defined SDL_TARGET && SDL_TARGET > 1
@@ -706,6 +707,10 @@ int32_t CONFIG_ReadSetup(void)
 #endif
     if (buildvfs_exists(setupfilename))
         scripthandle = SCRIPT_Load(setupfilename);
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (getenv("EDUKE32_SAF_READ_TREE"))
+        scripthandle = SW_ApplyUserConfig(scripthandle, getenv("EDUKE32_SAF_PROFILE"), getenv("HOME"));
+#endif
 
     if (scripthandle < 0) return -1;
 
@@ -938,7 +943,10 @@ void CONFIG_WriteSetup(void)
         SCRIPT_PutNumber(scripthandle, "Controls", buf, JoystickAnalogSaturate[dummy], FALSE, FALSE);
     }
 
-    SCRIPT_Save(scripthandle, setupfilename);
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (!SW_SaveUserConfig(scripthandle, setupfilename))
+#endif
+        SCRIPT_Save(scripthandle, setupfilename);
 #ifndef EDUKE_ANDROID_VOIDSW
     // Android edits and saves this same profile repeatedly during play.
     SCRIPT_Free(scripthandle);

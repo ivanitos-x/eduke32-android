@@ -1911,14 +1911,35 @@ public class LauncherActivity extends Activity {
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), shape, null));
     }
     private void confirmResetConfig() {
+        boolean resetSharedSW = org.libsdl.app.BuildConfig.SAF_EXPERIMENT && preset == GamePreset.SHADOWWARRIOR;
         batchDialog()
                 .setTitle("Reset game config?")
-                .setMessage("This removes settings and key bindings for the selected game preset. Your game files and touch-control layout stay intact.")
+                .setMessage(resetSharedSW ? "This resets the shared settings and key bindings for all Shadow Warrior campaigns."
+                        : "This removes settings and key bindings for the selected game preset. Your game files and touch-control layout stay intact.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Reset", (dialog, which) -> {
 
                     File configDir = presetConfigDir();
                     boolean removed = false;
+                    if (resetSharedSW) {
+                        if (GameSession.pid(this) != 0) {
+                            Toast.makeText(this, "Exit the game before resetting settings", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        android.util.AtomicFile shared = new android.util.AtomicFile(new File(baseConfigDir(), "voidsw-user.cfg"));
+                        FileOutputStream out = null;
+                        try {
+                            out = shared.startWrite();
+                            out.write("[Android]\nResetUserPreferences = 1\n".getBytes(StandardCharsets.UTF_8));
+                            out.getFD().sync();
+                            shared.finishWrite(out);
+                            removed = true;
+                        } catch (java.io.IOException failure) {
+                            if (out != null) shared.failWrite(out);
+                            launchError("Could not reset shared Shadow Warrior settings");
+                            return;
+                        }
+                    }
                     for (String name : preset.resetFiles())
                         removed |= new File(configDir, name).delete();
                     Toast.makeText(this, removed ? "Game config reset" : "No saved game config found",

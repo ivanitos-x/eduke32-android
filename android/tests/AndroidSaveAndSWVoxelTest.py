@@ -54,3 +54,63 @@ inline int replaceFile(const char *from, const char *to) {
         executable = work / 'fixture'
     subprocess.run(command, cwd=work, check=True)
     subprocess.run([str(executable)], cwd=work, check=True)
+
+    # Compile the engine's actual INI parser with host file and logging shims.
+    (work / 'compat.h').write_text(r'''
+#pragma once
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cstdint>
+#include <sys/stat.h>
+#ifdef _WIN32
+#define Bstrcasecmp _stricmp
+#define Bstrncasecmp _strnicmp
+#define Xstrdup _strdup
+#ifndef S_ISREG
+#define S_ISREG(mode) (((mode) & _S_IFMT) == _S_IFREG)
+#endif
+#else
+#include <strings.h>
+#define Bstrcasecmp strcasecmp
+#define Bstrncasecmp strncasecmp
+#define Xstrdup strdup
+#endif
+#define Bstat stat
+#define Bstrncpy strncpy
+#define Bsprintf sprintf
+#define Xmalloc malloc
+#define Xcalloc calloc
+#define Xfree free
+#define UNREFERENCED_PARAMETER(v) ((void)(v))
+#define BMAX_PATH 256
+#define fallthrough__ [[fallthrough]]
+''', encoding='utf-8')
+    (work / 'log.h').write_text('#define DLOG_F(...) ((void)0)\n', encoding='utf-8')
+    (work / 'vfs.h').write_text(r'''
+#include <cstdio>
+using buildvfs_fd = FILE *;
+using buildvfs_FILE = FILE *;
+inline FILE *buildvfs_open_read(const char *path) { return fopen(path, "rb"); }
+inline FILE *buildvfs_fopen_write_text(const char *path) { return fopen(path, "w"); }
+inline long buildvfs_length(FILE *file) { fseek(file, 0, SEEK_END); long size = ftell(file); rewind(file); return size; }
+inline void buildvfs_read(FILE *file, void *data, int size) { fread(data, 1, size, file); }
+inline void buildvfs_fputc(char c, FILE *file) { fputc(c, file); }
+inline void buildvfs_fputstr(FILE *file, const char *text) { fputs(text, file); }
+#define buildvfs_fputstrptr buildvfs_fputstr
+#define buildvfs_close fclose
+#define buildvfs_fclose fclose
+''', encoding='utf-8')
+    includes.append(root / 'source/mact/include')
+    sources = [root / 'android/tests/android_sw_user_config_fixture.cpp', root / 'source/mact/src/scriplib.cpp']
+    if os.name == 'nt':
+        command = ['cl', '/nologo', '/std:c++17', '/EHsc', '/D_CRT_SECURE_NO_WARNINGS',
+                   *[f'/I{path}' for path in includes], *map(str, sources), '/Fe:settings.exe']
+        executable = work / 'settings.exe'
+    else:
+        command = [os.environ.get('CXX', 'c++'), '-std=c++17', *[f'-I{path}' for path in includes],
+                   *map(str, sources), '-o', 'settings']
+        executable = work / 'settings'
+    subprocess.run(command, cwd=work, check=True)
+    subprocess.run([str(executable)], cwd=work, check=True)
