@@ -40,13 +40,28 @@ static void pngSetPalKernel(pngwrite_t &state, AndroidPngWriterOps const &ops, u
 
 static void pngSetTextKernel(pngwrite_t &state, AndroidPngWriterOps const &ops, char const * const keyword, char const * const text)
 {
-    unsigned const keylen  = Bstrlen(keyword);
-    ops.checkKeyword(keylen);
-    unsigned const textlen = Bstrlen(text);
+    if (!keyword || !text)
+        return;
 
-    state.textlen = keylen + textlen + 1;
-    state.text = (uint8_t *) ops.resize(state.text, state.textlen);
+    size_t const keylen = Bstrlen(keyword);
+    ops.checkKeyword(keylen <= UINT_MAX ? unsigned(keylen) : UINT_MAX);
+    if (keylen >= 79)
+        return;
 
+    // The packed state ABI stores the entire tEXt chunk length in one byte.
+    // Keep the keyword and separator intact; truncate only the metadata value.
+    size_t textlen = Bstrlen(text);
+    size_t const available = UINT8_MAX - keylen - 1;
+    if (textlen > available)
+        textlen = available;
+
+    size_t const length = keylen + textlen + 1;
+    auto * const buffer = (uint8_t *) ops.resize(state.text, length);
+    if (!buffer)
+        return;
+
+    state.text = buffer;
+    state.textlen = uint8_t(length);
     Bmemcpy(state.text, keyword, keylen);
     *(state.text + keylen) = 0;
     Bmemcpy(state.text + keylen + 1, text, textlen);
