@@ -2263,6 +2263,9 @@ static int32_t istarga(const uint8_t *buf, int32_t leng)
 }
 
 
+#if defined(__ANDROID__)
+#include "android_kplib_dim_client.inc"
+#else
 void kpgetdim(const char *buf, int32_t leng, int32_t *xsiz, int32_t *ysiz)
 {
     int32_t const *lptr;
@@ -2346,6 +2349,8 @@ void kpgetdim(const char *buf, int32_t leng, int32_t *xsiz, int32_t *ysiz)
         }
     }
 }
+
+#endif
 
 int32_t kprender(const char *buf, int32_t leng, intptr_t frameptr, int32_t bpl,
                  int32_t xdim, int32_t ydim)

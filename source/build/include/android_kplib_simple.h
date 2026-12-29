@@ -10,6 +10,7 @@ typedef struct AndroidKpSimpleState {
     int8_t *colorType;
     int8_t *bitDepth;
 } AndroidKpSimpleState;
+void AndroidKpGetDim(const char *buf, int32_t length, int32_t *width, int32_t *height, int32_t enableCel, int32_t enableDds);
 int32_t AndroidKpRenderTga(AndroidKpSimpleState state, const char *buf, int32_t length, intptr_t out, int32_t stride, int32_t width, int32_t height);
 int32_t AndroidKpRenderBmp(AndroidKpSimpleState state, const char *buf, int32_t length, intptr_t out, int32_t stride, int32_t width, int32_t height);
 int32_t AndroidKpRenderPcx(AndroidKpSimpleState state, const char *buf, int32_t length, intptr_t out, int32_t stride, int32_t width, int32_t height);

@@ -423,3 +423,85 @@ int32_t AndroidKpRenderGif(AndroidKpSimpleState state, AndroidKpGifScratch scrat
         currstr++;
     }
 }
+
+
+// Metadata-only KPLIB dimension probe. Use bounded offsets instead of native
+// unaligned pointers or unchecked chunk-length pointer arithmetic.
+extern "C" void AndroidKpGetDim(const char *buf, int32_t length, int32_t *width,
+                                int32_t *height, int32_t enableCel, int32_t enableDds)
+{
+    *width = *height = 0;
+    if (length < 16 || !buf) return;
+    auto const *b = reinterpret_cast<uint8_t const *>(buf);
+    auto le16 = [](uint8_t const *p) -> uint32_t { return p[0] | (uint32_t(p[1]) << 8); };
+    auto le32 = [&](uint8_t const *p) -> uint32_t { return le16(p) | (le16(p+2) << 16); };
+    auto be16 = [](uint8_t const *p) -> uint32_t { return (uint32_t(p[0]) << 8) | p[1]; };
+    auto be32 = [&](uint8_t const *p) -> uint32_t { return (be16(p) << 16) | be16(p+2); };
+    const size_t n = length;
+    if (le16(b) == 0x5089)
+    {
+        if (le32(b) != 0x474e5089 || le32(b+4) != 0x0a1a0a0d) return;
+        for (size_t off = 8; off < n-16; )
+        {
+            if (le32(b+off+4) == 0x52444849)
+            {
+                *width = int32_t(be32(b+off+8)); *height = int32_t(be32(b+off+12)); return;
+            }
+            const uint32_t chunk = be32(b+off);
+            // A complete preceding chunk includes length, type and CRC.
+            if (chunk > n-off-12) return;
+            off += size_t(chunk) + 12;
+        }
+    }
+    else if (le16(b) == 0xd8ff)
+    {
+        for (size_t off = 2; off < n-8; )
+        {
+            if (b[off] != 0xff || b[off+1] == 0xff) { ++off; continue; }
+            if (uint32_t(b[off+1]-0xc0) < 3)
+            {
+                *height = be16(b+off+5); *width = be16(b+off+7); return;
+            }
+            const uint32_t segment = be16(b+off+2);
+            if (segment > n-off-2) return;
+            off += size_t(segment) + 2;
+        }
+    }
+    else if (b[0]=='G' && b[1]=='I' && b[2]=='F')
+    {
+        *width=le16(b+6); *height=le16(b+8);
+    }
+    else if (b[0]=='B' && b[1]=='M')
+    {
+        if (n < 18) return;
+        if (le32(b+14)==12)
+        {
+            if (n<24 || le16(b+22)!=1) return;
+            *width=le16(b+18); *height=le16(b+20);
+        }
+        else
+        {
+            if (n<28 || le16(b+26)!=1) return;
+            *width=int32_t(le32(b+18)); *height=int32_t(le32(b+22));
+        }
+    }
+    else if (le32(b)==0x0801050a)
+    {
+        *width=int32_t(le16(b+8))-int32_t(le16(b+4))+1;
+        *height=int32_t(le16(b+10))-int32_t(le16(b+6))+1;
+    }
+    else if (enableCel && b[0]==0x19 && b[1]==0x91 && b[10]==8 && b[11]==0)
+    {
+        *width=le16(b+2); *height=le16(b+4);
+    }
+    else if (enableDds && le32(b)==0x20534444 && le32(b+4)==124)
+    {
+        if (n<20) return;
+        *width=int32_t(le32(b+16)); *height=int32_t(le32(b+12));
+    }
+    else if (n>=19 && !(b[1]&0xfe) && b[2]<12 && ((1<<b[2])&0xe0e) &&
+             !(b[16]&7) && b[16]!=0 && b[16]<=32 && !(b[17]&0xc0))
+    {
+        *width=le16(b+12); *height=le16(b+14);
+    }
+}

@@ -39,6 +39,9 @@ assert metadata_blocks == 2
 legacy_current, blocks = re.subn(r'#if defined\(__ANDROID__\) // shared DEFLATE block tables\n[^#]+#else\n(.*?)\n#endif',
                              r'\1', metadata_legacy, flags=re.S)
 assert blocks == 2
+legacy_current, dim_blocks = re.subn(
+    r'#if defined\(__ANDROID__\)\n#include "android_kplib_dim_client.inc"\n#else\n(.*?)\n#endif\n\n(?=int32_t kprender\()', r'\1\n', legacy_current, flags=re.S)
+assert dim_blocks == 1
 assert without_jpeg(legacy_current)==without_jpeg(expected)
 assert sha256(baseline[start:baseline.index('static int32_t initpass(',start)].encode()).hexdigest() == '835e34d037bc3a9297a0a834ee5d58c1c35f655a9e2fec56558d2b1fc015c9bd'
 

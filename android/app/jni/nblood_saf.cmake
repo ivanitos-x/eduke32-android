@@ -90,6 +90,10 @@ foreach(unit vfs kplib common)
             "    if (readPngMetadata(leng) < 0) return -1;\n\n")
         eduke_kplib_replace_region(body "    kp_yres = dayres;\n    switch (kcoltype)" "    initpass();"
             "    kp_yres = dayres;\n    if (presetPngMetadata() < 0) return -1;\n\n")
+        set(kplib_dim_client "${EDUKE_ROOT}/source/build/include/android_kplib_dim_client.inc")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${kplib_dim_client}")
+        eduke_kplib_replace_region(body "void kpgetdim(" "int32_t kprender("
+            "#include \"${kplib_dim_client}\"\n\n")
         set(kplib_client "${EDUKE_ROOT}/source/build/include/android_kplib_simple_client.inc")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${kplib_client}")
         string(FIND "${body}" "static int32_t ktgarend" kplib_begin)
