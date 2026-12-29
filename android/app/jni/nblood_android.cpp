@@ -29,20 +29,44 @@
 #include "tile.h"
 
 bool polymer_voxdraw(voxmodel_t *model, tspriteptr_t sprite, int voxelId);
+bool polymer_voxdraw_nblood_legacy(voxmodel_t *model, tspriteptr_t sprite, int voxelId);
 
 bool NBloodDrawPolymerVoxel(tspriteptr_t sprite)
 {
-    if (!usevoxels || (unsigned)sprite->owner >= MAXSPRITES || (unsigned)sprite->picnum >= MAXTILES
+    if ((unsigned)sprite->owner >= MAXSPRITES || (unsigned)sprite->picnum >= MAXTILES
         || (spriteext[sprite->owner].flags & SPREXT_NOTMD))
         return false;
 
     int const tile = sprite->picnum;
     bool const slab = (sprite->clipdist & TSPR_FLAGS_SLAB) != 0;
-    if (!slab && usemodels && md_tilehasmodel(tile, sprite->pal) >= 0)
-        return false;
+    // The DEF model namespace is distinct from the voxel-ID namespace.
+    // As in Polymost, model mappings take precedence; an explicit SLAB
+    // already contains a voxel ID and must not be interpreted as a tile.
+    if (!slab && usemodels && mdinited)
+    {
+        auto const &entry = tile2model[Ptile2tile(tile, sprite->pal)];
+        if (entry.framenum >= 0 && models && (unsigned)entry.modelid < (unsigned)nextmodelid)
+        {
+            auto *const model = models[entry.modelid];
+            if (model && model != (mdmodel_t *)-1)
+            {
+                if (model->mdnum != 1)
+                    return false; // Existing MD2/MD3 dispatch below remains responsible.
+                auto posed = *sprite;
+                // A DEF model ID is not an index into voxflags/voxmodels.
+                return polymer_voxdraw((voxmodel_t *)model, &posed, MAXVOXELS);
+            }
+        }
+    }
 
-    int voxelId = slab ? tile : tiletovox[tile];
-    int const kind = slab ? 0 : picanm[tile].extra & 7;
+    if (!usevoxels)
+        return false;
+    if (slab)
+        return (unsigned)tile < MAXVOXELS &&
+            polymer_voxdraw_nblood_legacy(voxmodels[tile], sprite, tile);
+
+    int voxelId = tiletovox[tile];
+    int const kind = picanm[tile].extra & 7;
     if (voxelId < 0 && (kind == 6 || kind == 7) && gDetail >= 4 && !(sprite->flags & kHitagRespawn))
     {
         voxelId = voxelIndex[tile];
@@ -54,7 +78,7 @@ bool NBloodDrawPolymerVoxel(tspriteptr_t sprite)
         posed.yoffset += picanm[tile].yofs;
         if (kind == 7)
             posed.ang = ((int)totalclock << 3) & 2047;
-        return polymer_voxdraw(voxmodels[voxelId], &posed, voxelId);
+        return polymer_voxdraw_nblood_legacy(voxmodels[voxelId], &posed, voxelId);
     }
     return (unsigned)voxelId < MAXVOXELS && polymer_voxdraw(voxmodels[voxelId], sprite, voxelId);
 }

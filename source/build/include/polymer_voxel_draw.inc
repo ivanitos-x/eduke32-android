@@ -1,5 +1,5 @@
 #ifdef POLYMER
-#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+#if defined(__ANDROID__) && (defined(EDUKE_ANDROID_VOIDSW) || defined(NBLOOD_ANDROID_RENDER))
 static float swLegacyVoxelYaw(int angle, int modelOffset)
 {
     // Build XY yaw has the opposite sign around Polymer's world Y axis.
@@ -11,7 +11,7 @@ static int swLegacyVoxelXRepeat(int repeat, bool originalWall)
     return originalWall ? repeat * 5 / 4 : repeat;
 }
 
-static bool polymer_voxdraw_impl(voxmodel_t *model, tspriteptr_t tspr, int voxelId, bool legacySW)
+static bool polymer_voxdraw_impl(voxmodel_t *model, tspriteptr_t tspr, int voxelId, bool legacyPose)
 #else
 bool polymer_voxdraw(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
 #endif
@@ -44,8 +44,8 @@ bool polymer_voxdraw(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
                  -(tspr->x + ext.mdposition_offset.x));
     float yaw = (tspr->ang + ext.mdangoff) * (360.f / 2048.f);
     int xrepeat = tspr->xrepeat;
-#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
-    if (legacySW)
+#if defined(__ANDROID__) && (defined(EDUKE_ANDROID_VOIDSW) || defined(NBLOOD_ANDROID_RENDER))
+    if (legacyPose)
     {
         yaw = swLegacyVoxelYaw(tspr->ang, ext.mdangoff);
         bool const originalWall = (sprite[tspr->owner].cstat & CSTAT_SPRITE_ALIGNMENT) == CSTAT_SPRITE_ALIGNMENT_WALL;
@@ -100,15 +100,23 @@ bool polymer_voxdraw(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
     }
     return drawError == GL_NO_ERROR;
 }
-#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+#if defined(__ANDROID__) && (defined(EDUKE_ANDROID_VOIDSW) || defined(NBLOOD_ANDROID_RENDER))
 bool polymer_voxdraw(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
 {
     return polymer_voxdraw_impl(model, tspr, voxelId, false);
 }
 
+#if defined(EDUKE_ANDROID_VOIDSW)
 bool polymer_voxdraw_sw_legacy(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
 {
     return polymer_voxdraw_impl(model, tspr, voxelId, true);
 }
+#endif
+#if defined(NBLOOD_ANDROID_RENDER)
+bool polymer_voxdraw_nblood_legacy(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
+{
+    return polymer_voxdraw_impl(model, tspr, voxelId, true);
+}
+#endif
 #endif
 #endif

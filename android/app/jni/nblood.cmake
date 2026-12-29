@@ -1265,6 +1265,18 @@ static bool polymost_prepareHudClientArrays() { return false; }
         return;
     if (tsprflags & TSPR_FLAGS_SLAB)
         return;]=] polymer_contents "${polymer_contents}")
+    # DEF voxel models are handled above. A malformed model entry must not
+    # dereference an unallocated model pointer in the unchanged MD2/MD3 path.
+    string(REPLACE [=[
+        tile2model[pTile].framenum >= 0 &&
+        !(spriteext[spritenum].flags & SPREXT_NOTMD) &&
+        models[tile2model[pTile].modelid]->mdnum != 1)]=] [=[
+        tile2model[pTile].framenum >= 0 &&
+        !(spriteext[spritenum].flags & SPREXT_NOTMD) && models &&
+        (unsigned)tile2model[pTile].modelid < (unsigned)nextmodelid &&
+        models[tile2model[pTile].modelid] &&
+        models[tile2model[pTile].modelid] != (mdmodel_t *)-1 &&
+        models[tile2model[pTile].modelid]->mdnum != 1)]=] polymer_contents "${polymer_contents}")
     string(REPLACE "    lightcount = 0;\n#ifdef __ANDROID__\n    androidLightOrderDirty = true;" [=[    lightcount = 0;
     extern void NBloodForgetLightSlots();
     NBloodForgetLightSlots();
