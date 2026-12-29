@@ -1,0 +1,28 @@
+// KPLIB CPU kernels operate entirely on storage owned by the calling engine.
+#pragma once
+#include <stdint.h>
+
+extern "C" void AndroidKpHuffman(const int32_t *inbuf, int32_t inum, int32_t *hitab, int32_t *hbmax);
+extern "C" void AndroidKpQuickHuffman(const int32_t *hitab, const int32_t *hbmax,
+                                      int32_t *qhval, uint8_t *qhbit, int32_t numbits);
+extern "C" void AndroidKpPngInitTables(int32_t (*hxbit)[2], int32_t *abstab10);
+
+// The client supplies references to its existing variables, including the
+// exported PNG metadata. A const view cannot rebind pointers/references;
+// mutable members below explicitly refer to that client's scanline state.
+struct AndroidKpPngState
+{
+    const intptr_t &kp_frameplace;
+    const int32_t &kp_bytesperline, &kp_xres, &kp_yres, &xsiz, &ysiz;
+    int32_t &intlac, &ixoff, &iyoff, &ixstp, &iystp, &ixsiz, &nbpl, &xsizbpl;
+    const int8_t &kcoltype, &bitdepth;
+    uint8_t *olinbuf, *opixbuf0, *opixbuf1;
+    int32_t &xplc, &yplc, &xm, &filt, &xr0, &xr1;
+    intptr_t &nfplace;
+    const int32_t *xmn;
+    int32_t &filter1st, &filterest;
+    const int32_t &trnsrgb;
+    const int32_t *palcol, *abstab10;
+};
+extern "C" int32_t AndroidKpPngInitPass(const AndroidKpPngState *context);
+extern "C" void AndroidKpPngPutBuffer(const AndroidKpPngState *context, const uint8_t *buf, int32_t length);

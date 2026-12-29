@@ -21,7 +21,7 @@ set(codec_units
 set_property(SOURCE ${miniz_units} APPEND PROPERTY COMPILE_OPTIONS
     "-include${CMAKE_CURRENT_LIST_DIR}/core_miniz_prefix.h")
 add_library(eduke_core SHARED ${core_units} ${codec_units} core_music.cpp core_mp3.cpp core_input.cpp
-    core_stbtt.cpp core_imgui_geometry.cpp core_imgui_palette.cpp core_imgui_cpu.cpp core_miniz_allocator.c core_sjson.cpp core_kplib_simple.cpp core_kplib_jpeg.cpp
+    core_stbtt.cpp core_imgui_geometry.cpp core_imgui_palette.cpp core_imgui_cpu.cpp core_miniz_allocator.c core_sjson.cpp core_kplib_simple.cpp core_kplib_jpeg.cpp core_kplib_png.cpp
     core_sprite_layout.cpp core_map_clip.cpp core_tess.cpp core_unproject.cpp core_art_expand.cpp core_texture_mip.cpp core_ogg_crc.cpp core_vorbis_transforms.cpp core_md4.cpp core_xa_decode.cpp core_tsf.cpp core_voxel_cache.cpp core_pcm.cpp core_pcm_ring.cpp core_midi.cpp pcm_adapter.cpp)
 target_include_directories(eduke_core PRIVATE
     "${EDUKE_ROOT}/source/build/include" "${EDUKE_ROOT}/source/audiolib/include"

@@ -1,0 +1,159 @@
+"""End-to-end parity for KPLIB PNG and DEFLATE table kernels.
+
+Only synthetic, padded test data; legacy PNG accepts an externally supplied
+length but does not enforce arbitrary truncation bounds. Invalid headers and
+stored-block length mismatches are exercised without undefined memory reads.
+"""
+import binascii
+from hashlib import sha256
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import zlib
+
+root = Path(__file__).resolve().parents[2]
+baseline = subprocess.check_output(
+    ['git','show','e41a722b6:source/build/src/kplib.cpp'],cwd=root).decode('utf-8')
+current = (root/'source/build/src/kplib.cpp').read_text(encoding='utf-8')
+start = baseline.index('static void qhufgencode(')
+end = baseline.index('static int32_t kpngrend(',start)
+# Only math adapters may replace these two bounded regions. Every real
+# decoder, compressed-byte cursor, ZIP/VFS and metadata statement is pinned.
+branch = '''#if defined(__ANDROID__)
+#include "android_kplib_huffman_client.inc"
+#include "android_kplib_png_client.inc"
+#else
+'''
+assert current == baseline[:start]+branch+baseline[start:end]+'#endif\n\n'+baseline[end:]
+assert sha256(baseline[start:baseline.index('static int32_t initpass(',start)].encode()).hexdigest() == '835e34d037bc3a9297a0a834ee5d58c1c35f655a9e2fec56558d2b1fc015c9bd'
+
+def png_fixture(source):
+    a = source.index('static intptr_t kp_frameplace;')
+    b = source.index('//============================= KPNGILIB ends',a)
+    text = source[a:b].replace('kzfilestate kzfs;', '')
+    # The PNG test has no filesystem. A ZIP refill in this synthetic prefix
+    # is a test failure; all real PNG chunk-crossing and bit reads are intact.
+    first = text.index('    if (zipfilmode)\n')
+    last = text.index('    if (nfilptr)\n',first)
+    text = text[:first]+'    if (zipfilmode) std::abort();\n\n'+text[last:]
+    return text
+
+def chunk(name, payload):
+    return struct.pack('>I',len(payload))+name+payload+struct.pack('>I',binascii.crc32(name+payload)&0xffffffff)
+
+def paeth(a,b,c):
+    p=a+b-c; distances=[abs(p-a),abs(p-b),abs(p-c)]
+    return (a,b,c)[distances.index(min(distances))]
+
+def scanlines(w,h,ctype,depth,interlace,filters,seed):
+    components={0:1,2:3,3:1,4:2,6:4}[ctype]
+    passes=[(0,0,8,8),(4,0,8,8),(0,4,4,8),(2,0,4,4),(0,2,2,4),(1,0,2,2),(0,1,1,2)] if interlace else [(0,0,1,1)]
+    maxval=(1<<depth)-1
+    out=bytearray()
+    for x0,y0,dx,dy in passes:
+        if x0>=w or y0>=h:continue
+        previous=None
+        for row,y in enumerate(range(y0,h,dy)):
+            pixels=[((x//4+y//3+ch*11+seed)^(y//7))&maxval for x in range(x0,w,dx) for ch in range(components)]
+            if depth<8:
+                raw=bytearray((len(pixels)*depth+7)//8)
+                for i,v in enumerate(pixels): raw[i*depth//8] |= v << (8-depth-(i*depth)%8)
+            else: raw=bytearray(pixels)
+            if previous is None: previous=bytearray(len(raw))
+            filt=filters[row%len(filters)]
+            out.append(filt)
+            bpp=max(1,(components*depth+7)//8)
+            for i,v in enumerate(raw):
+                a=raw[i-bpp] if i>=bpp else 0;b=previous[i];c=previous[i-bpp] if i>=bpp else 0
+                predictor=(0,a,b,(a+b)//2,paeth(a,b,c))[filt]
+                out.append((v-predictor)&255)
+            previous=raw
+    return bytes(out)
+
+def compress(data, mode):
+    obj=zlib.compressobj(0 if mode==0 else 6,zlib.DEFLATED,zlib.MAX_WBITS,8,zlib.Z_FIXED if mode==1 else zlib.Z_DEFAULT_STRATEGY)
+    return obj.compress(data)+obj.flush()
+
+def png(w,h,ctype,depth,interlace,z,split,meta,header_values=None):
+    header=struct.pack('>IIBBBBB',w,h,depth,ctype,0,0,int(interlace)) if header_values is None else header_values
+    body=chunk(b'IHDR',header)
+    if ctype==3:
+        colors=1<<depth
+        body+=chunk(b'PLTE',bytes((i*31+j*67)&255 for i in range(colors) for j in range(3)))
+        if meta: body+=chunk(b'tRNS',bytes((i*97)&255 for i in range(colors)))+chunk(b'bKGD',b'\0')
+    if ctype==2 and meta:
+        body+=chunk(b'tRNS',struct.pack('>HHH',0,11,22))+chunk(b'bKGD',struct.pack('>HHH',22,33,44))
+    if ctype in (0,4) and meta:
+        if ctype==0: body+=chunk(b'tRNS',struct.pack('>H',0))
+        body+=chunk(b'bKGD',struct.pack('>H',1))
+    cuts=[0,len(z)] if not split or len(z)<30 else [0,len(z)//3,2*len(z)//3,len(z)]
+    body+=b''.join(chunk(b'IDAT',z[a:b]) for a,b in zip(cuts,cuts[1:]))
+    return b'\x89PNG\r\n\x1a\n'+body+chunk(b'IEND',b'')
+
+def cases(work):
+    count=0;modes={0:0,1:0,2:0}
+    manifest=[]
+    def save(data,w,h,declared=None):
+        nonlocal count
+        name=f'case-{count:04}.png'
+        # KPLIB's old bit-reader prefetches bytes; padding does not alter the
+        # declared length and keeps the fixture deterministic.
+        (work/name).write_bytes(data+b'\0'*64)
+        manifest.append(f'{name} {w} {h} {len(data) if declared is None else declared}')
+        count+=1
+    for ctype,depth in [(0,1),(0,2),(0,4),(0,8),(3,1),(3,2),(3,4),(3,8),(2,8),(4,8),(6,8)]:
+        for interlace in (False,True):
+            for filters in [(0,),(1,),(2,),(3,),(4,),(0,1,2,3,4)]:
+                for mode in (0,1,2):
+                    w,h=(31,23) if mode<2 else (127,83)
+                    raw=scanlines(w,h,ctype,depth,interlace,filters,count%19)
+                    z=compress(raw,mode)
+                    if ((z[2]>>1)&3)!=mode and mode==2:
+                        w,h=257,105
+                        raw=scanlines(w,h,ctype,depth,interlace,filters,count%19)
+                        z=compress(raw,mode)
+                    actual=(z[2]>>1)&3
+                    # An incompressible input may legally select another
+                    # DEFLATE representation; record actual modes, not hints.
+                    assert actual in modes
+                    modes[actual]+=1
+                    data=png(w,h,ctype,depth,interlace,z,count%2==0,count%3==0)
+                    save(data,w+(count%5)-2,h+(count%7)-3)
+    # Tiny Adam7 dimensions skip empty passes; one-pixel rows, clipping,
+    # and explicitly padded length-zero legacy behavior.
+    for w,h in ((1,1),(1,9),(7,1),(2,3),(3,2)):
+        for ctype,depth in ((0,1),(2,8),(6,8)):
+            for it in (False,True):
+                z=compress(scanlines(w,h,ctype,depth,it,(0,1,2,3,4),1),1)
+                save(png(w,h,ctype,depth,it,z,False,False),w+2,h+3,0 if count%5==0 else None)
+    raw=scanlines(5,4,2,8,False,(0,),0);z=compress(raw,0)
+    valid=png(5,4,2,8,False,z,False,False)
+    save(b'notPNG!!'+valid[8:],6,5,2)
+    for vals in ((0,4,8,2,0,0,0),(5,0,8,2,0,0,0),(5,4,3,2,0,0,0),
+                 (5,4,8,1,0,0,0),(5,4,8,2,1,0,0),(5,4,8,2,0,1,0),(5,4,8,2,0,0,2),
+                 (40000,4,8,6,0,0,0)):
+        save(png(5,4,2,8,False,z,False,False,struct.pack('>IIBBBBB',*vals)),6,5)
+    broken=bytearray(z);broken[5]^=1
+    save(png(5,4,2,8,False,bytes(broken),False,False),6,5)
+    assert all(n>50 for n in modes.values()), modes
+    (work/'manifest.txt').write_text('\n'.join(manifest)+'\n',encoding='ascii')
+    print('PNG first DEFLATE blocks: stored/fixed/dynamic',modes,'cases',count,flush=True)
+    return count
+
+with tempfile.TemporaryDirectory(prefix='kplib-png-302-') as temp:
+    work=Path(temp);n=cases(work)
+    (work/'baseline_png.inc').write_text(png_fixture(baseline),encoding='utf-8')
+    # Replace only the Android adapter condition in fixture, not real parser.
+    (work/'candidate_png.inc').write_text(png_fixture(current).replace('#if defined(__ANDROID__)\n#include "android_kplib_huffman_client.inc"','#if 1\n#include "android_kplib_huffman_client.inc"'),encoding='utf-8')
+    fixture=root/'android/tests/CommonKplibPngParityTest.cpp'
+    support=[str(root/'source/build/src'/name) for name in ('smmalloc.cpp','smmalloc_generic.cpp','smmalloc_tls.cpp','pragmas.cpp')]
+    for mode in ('baseline','candidate'):
+        cmd=['cl','/nologo','/O2','/EHsc','/std:c++17','/J','/DNOASM=1','/I'+str(root/'source/build/include'),'/I'+str(work)]
+        if mode=='baseline':cmd+=['/DKPLIB_BASELINE=1']
+        cmd+=[str(fixture)]+([str(root/'android/app/jni/core_kplib_png.cpp')] if mode=='candidate' else [])+support+['/Fe:'+str(work/(mode+'.exe'))]
+        subprocess.run(cmd,cwd=work,check=True)
+        subprocess.run([str(work/(mode+'.exe')),mode+'.bin'],cwd=work,check=True,timeout=120)
+    a=(work/'baseline.bin').read_bytes();b=(work/'candidate.bin').read_bytes()
+    assert a==b,'PNG or Huffman output/state mismatch'
+    print('PASS exact PNG pixels, clipping, caller metadata and Huffman scratch on',n,'images plus 192 Huffman codebooks',sha256(a).hexdigest())

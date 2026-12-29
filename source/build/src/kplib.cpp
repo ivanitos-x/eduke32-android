@@ -238,6 +238,10 @@ static int32_t hufgetsym(int32_t *hitab, const int32_t *hbmax)
 //   return hitab[hbmax[n]+v];
 //}
 
+#if defined(__ANDROID__)
+#include "android_kplib_huffman_client.inc"
+#include "android_kplib_png_client.inc"
+#else
 static void qhufgencode(const int32_t *hitab, const int32_t *hbmax, int32_t *qhval, uint8_t *qhbit, int32_t numbits)
 {
     int32_t i, j, k, n, r;
@@ -709,6 +713,8 @@ static void initpngtables()
 
     for (i=0; i<512; i++) abstab10[512+i] = abstab10[512-i] = i;
 }
+
+#endif
 
 static int32_t kpngrend(const char *kfilebuf, int32_t kfilength,
                         intptr_t dakpframeplace, int32_t dakpbytesperline, int32_t daxres, int32_t dayres)
