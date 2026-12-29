@@ -27,6 +27,10 @@ gradle.taskGraph.whenReady { graph ->
 rootProject.file("version.properties").withInputStream { appVersion.load(it) }
 def debugVersionName = appVersion.getProperty("DEBUG_VERSION_NAME")
 def debugVersionSuffix = "-debug"
+def debugVersionCode = appVersion.getProperty("DEBUG_VERSION_CODE").toInteger()
+if (debugVersionCode >= 298 && debugVersionName != "0.18.${debugVersionCode - 278}") {
+    throw new GradleException("Debug ${debugVersionCode} requires versionName 0.18.${debugVersionCode - 278}-debug on the Android 0.18 branch")
+}
 
 def signingFile = rootProject.file("signing.properties")
 def localSigning = new Properties()
@@ -125,7 +129,7 @@ android {
 
 androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
     variant.outputs.each { output ->
-        output.versionCode.set(appVersion.getProperty("DEBUG_VERSION_CODE").toInteger())
+        output.versionCode.set(debugVersionCode)
         output.versionName.set(debugVersionName + debugVersionSuffix)
     }
 }

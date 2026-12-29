@@ -1,5 +1,13 @@
 # Android app versions
 
+For new Debug checkpoints on the Android 0.18 branch, build 278 is patch 0.
+Run `python android/debug_checkpoint.py` before building. Build 298 is
+`0.18.20-debug`, and each following build advances the patch and the code by one.
+Before delivering a private Debug archive, run the same checker with `--apk`,
+`--changelog`, `--tag`, and `--aapt2`. It verifies the packaged version, archive
+filenames, changelog heading, and local checkpoint tag. Historical rebuilds keep
+their original version metadata and use the regular Gradle tasks.
+
 For each APK distributed for installation, copy the exact build to
 `releases/EDuke32-Android.apk` at the repository root. Record its SHA-256
 and commit the APK together with the source and version notes.

@@ -265,6 +265,13 @@ final class NativeSaveSyncTest {
         assert NativeSaveFiles.completedArchive(name, Set.of(name, name + ".complete.txt"));
         assert NativeSaveFiles.completedArchive(name, Set.of(name, name + ".complete"));
         assert !NativeSaveFiles.completedArchive(name, Set.of(name));
+        long archivedAt=NativeSaveFiles.archiveTime(name);
+        assert archivedAt==1798500000000L;
+        File previous=Files.write(Path.of("previous-wanton"),shadow()).toFile();
+        assert previous.setLastModified(archivedAt-5*86400000L);
+        assert !NativeSaveFiles.preferPrivate(previous,archivedAt);
+        assert previous.setLastModified(archivedAt+3600000L);
+        assert NativeSaveFiles.preferPrivate(previous,archivedAt);
         File file = new File(name);
         zip(file, Map.of("game0002.sav", blood("CRYPTIC.INI", 2), "nblood-blood-02.sav", blood("BLOOD.INI", 2),
                 "nblood-blood-03.sav", blood("BLOOD.INI", 5), "BLOOD.INI", FIRST));

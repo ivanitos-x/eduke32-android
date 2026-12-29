@@ -56,6 +56,15 @@ final class NativeSaveFiles {
             (names.contains(filename + ".complete") || names.contains(filename + ".complete.txt"));
     }
 
+    static long archiveTime(String filename) {
+        int start = "eduke32-state-".length();
+        return Long.parseLong(filename.substring(start, filename.indexOf('-', start)));
+    }
+
+    static boolean preferPrivate(File previous, long archiveTime) {
+        return previous != null && previous.lastModified() >= archiveTime;
+    }
+
     // This is a bounded format/header check. The native loader still validates the game payload.
     static String checkedName(GamePreset game, String filename, File file) throws IOException {
         if (!allowed(game, filename) || file.length() == 0 || file.length() > LIMIT) return null;

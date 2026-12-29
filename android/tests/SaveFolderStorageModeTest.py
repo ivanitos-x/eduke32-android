@@ -30,6 +30,9 @@ assert 'restoreBytes(data,true)' in layout and 'CustomTouchButtons.hasSavedLayou
 assert 'ScopedLauncherBackup.store(' not in saf and 'backupBatch(' not in saf
 assert 'ScopedLauncherBackup.saveExistingBatRecovery' not in launch
 assert 'ScopedBackupPolicy.name(' not in backup
+assert 'legacy-recovered' in folder and 'shadow-slot-review' in folder
+assert 'NativeSaveFiles.preferPrivate(previous, NativeSaveFiles.archiveTime(archive.getKey()))' in folder
+assert 'recoverShadowSlot(binding, name, file.getValue(), archive.getKey(), occupied, conflicts)' in folder
 
 jdk = Path(os.environ['JAVA_HOME']) / 'bin' if 'JAVA_HOME' in os.environ else None
 javac = str(jdk / 'javac') if jdk else 'javac'

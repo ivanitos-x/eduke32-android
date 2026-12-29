@@ -206,18 +206,20 @@ final class SaveFolderSync {
                 if (target != null) importRaw(binding, target, staging, occupied, state);
                 Documents previous = storage(binding, PREVIOUS_SAVE_ROOT, false);
                 if (previous != null) importRaw(binding, previous, staging, occupied, null);
-                if (!"true".equals(state.getProperty("legacy-recovered"))) {
+                boolean firstRecovery = !"true".equals(state.getProperty("legacy-recovered"));
+                boolean shadowReview = game == GamePreset.SHADOWWARRIOR && !"true".equals(state.getProperty("shadow-slot-review"));
+                if (firstRecovery || shadowReview) {
                     Documents source = new Documents(binding, binding.root);
-                    if (importRoot) {
+                    if (firstRecovery && importRoot) {
                         if (game == GamePreset.NBLOOD) {
                             Uri oldBlood = source.childDirectory("nblood-android", false);
                             if (oldBlood != null) importRaw(binding, new Documents(binding, oldBlood), staging, occupied, null);
                         }
                         importRaw(binding, source, staging, occupied, null);
                     }
-                    importPrivateShadow(binding, importRoot, occupied);
-                    recoverArchives(binding, source, staging, occupied);
+                    recoverArchives(binding, source, staging, occupied, shadowReview ? privateShadow(binding, importRoot) : null);
                     state.setProperty("legacy-recovered", "true");
+                    if (shadowReview) state.setProperty("shadow-slot-review", "true");
                 }
                 binding.writeState(state);
             } finally { staging.delete(); }
@@ -295,20 +297,30 @@ final class SaveFolderSync {
         }
     }
 
-    private static void importPrivateShadow(Binding binding, boolean original, Set<String> occupied) throws IOException {
-        if (binding.game != GamePreset.SHADOWWARRIOR || !"com.android.externalstorage.documents".equals(binding.selected.getAuthority())) return;
+    private static Map<String,File> privateShadow(Binding binding, boolean original) throws IOException {
+        Map<String,File> slots = new TreeMap<>();
+        if (!"com.android.externalstorage.documents".equals(binding.selected.getAuthority())) return slots;
         File prior = DirectGameStorage.selected(binding.app, binding.game);
-        if (prior == null || !Objects.equals(LegacySafPath.documentId(prior.getPath()), DocumentsContract.getTreeDocumentId(binding.selected))) return;
+        if (prior == null || !Objects.equals(LegacySafPath.documentId(prior.getPath()), DocumentsContract.getTreeDocumentId(binding.selected))) return slots;
         File old = new File(binding.app.getFilesDir(), ".config/eduke32/presets/shadowwarrior");
         if (!original) old = new File(old, "addons/" + binding.addon);
         for (File source : files(old, binding.game)) {
             String name = NativeSaveFiles.checkedName(binding.game, source.getName(), source);
-            if (name != null) importMissing(binding, name, source, occupied);
+            if (name != null) {
+                File previous = slots.get(name);
+                if (previous == null || source.lastModified() > previous.lastModified()) slots.put(name, source);
+            }
         }
+        return slots;
     }
 
-    private static void recoverArchives(Binding binding, Documents root, File stagedZip, Set<String> occupied) throws IOException {
-        Map<String,Uri> archives = new TreeMap<>(Collections.reverseOrder());
+    private static void recoverArchives(Binding binding, Documents root, File stagedZip, Set<String> occupied,
+                                        Map<String,File> privateSlots) throws IOException {
+        Map<String,Uri> archives = new TreeMap<>(Comparator.comparingLong(NativeSaveFiles::archiveTime)
+                .thenComparing(Comparator.naturalOrder()).reversed());
+        boolean review = privateSlots != null;
+        Set<String> considered = review ? new HashSet<>() : occupied;
+        List<String> conflicts = new ArrayList<>();
         for (String folder : NativeSaveFiles.legacyFolders(binding.game, binding.profile, binding.addon)) {
             Uri child = root.childDirectory(folder, false);
             if (child == null) continue;
@@ -323,18 +335,50 @@ final class SaveFolderSync {
             if (!entries.mkdir()) throw new IOException("Cannot stage legacy saves");
             try {
                 Map<String,File> recovered;
-                try { recovered = LegacySaveArchive.stage(binding.game, stagedZip, entries, occupied); }
+                try { recovered = LegacySaveArchive.stage(binding.game, stagedZip, entries, considered); }
                 catch (IOException invalid) {
                     DiagnosticApp.stage("Skipped invalid legacy save archive " + archive.getKey() + ": " + invalid.getMessage());
                     continue;
                 }
-                for (Map.Entry<String,File> file : recovered.entrySet()) importMissing(binding, file.getKey(), file.getValue(), occupied);
+                for (Map.Entry<String,File> file : recovered.entrySet()) {
+                    String name = file.getKey();
+                    if (!review) {
+                        importMissing(binding, name, file.getValue(), occupied);
+                        continue;
+                    }
+                    File previous = privateSlots.remove(name);
+                    if (NativeSaveFiles.preferPrivate(previous, NativeSaveFiles.archiveTime(archive.getKey()))) {
+                        recoverShadowSlot(binding, name, previous, "old private profile", occupied, conflicts);
+                    } else {
+                        recoverShadowSlot(binding, name, file.getValue(), archive.getKey(), occupied, conflicts);
+                    }
+                    considered.add(name);
+                }
             } finally {
                 File[] local = entries.listFiles();
                 if (local != null) for (File file : local) file.delete();
                 entries.delete();
             }
         }
+        if (review) for (Map.Entry<String,File> entry : privateSlots.entrySet())
+            recoverShadowSlot(binding, entry.getKey(), entry.getValue(), "old private profile", occupied, conflicts);
+        if (!conflicts.isEmpty()) {
+            String message = "Kept current Shadow Warrior saves. Other recovery copies exist for " + String.join(", ", conflicts) + ". See Send log for their sources.";
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> android.widget.Toast.makeText(
+                    binding.app, message, android.widget.Toast.LENGTH_LONG).show());
+        }
+    }
+
+    private static void recoverShadowSlot(Binding binding, String name, File source, String origin, Set<String> occupied,
+                                          List<String> conflicts) throws IOException {
+        if (importMissing(binding, name, source, occupied) || !name.endsWith(".sav")) return;
+        File current = new File(binding.profile, name);
+        if (current.isFile()) try (InputStream before = new FileInputStream(current); InputStream candidate = new FileInputStream(source)) {
+            if (SaveDocumentWriter.digest(before).equals(SaveDocumentWriter.digest(candidate))) return;
+        }
+        conflicts.add(name);
+        DiagnosticApp.stage("Shadow Warrior " + binding.addon + " recovery candidate: " + name + " from " + origin
+                + " (" + source.length() + " bytes). Kept current slot.");
     }
 
     static synchronized void start(Context context, String preset, String tree, String profile) {
