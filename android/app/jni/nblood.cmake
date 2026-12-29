@@ -378,6 +378,18 @@ static void destroy_window_resources()
         set(layer_contents "#include \"${EDUKE_ROOT}/source/build/include/android_touch_input.h\"\nbool NBloodAndroidUsesTouchControls();\n${layer_contents}")
         string(REPLACE "int mobile_halted = 0;" "vec2_t g_nbloodMenuPress;\nbool g_nbloodMenuTouchPending;\nint mobile_halted = 0;" layer_contents "${layer_contents}")
     elseif(layer STREQUAL "engine")
+        # The pinned Build cold generation is shared; all actual arrays and startup
+        # CRC / diagnostics / reciprocal and slope fill remain with this engine.
+        file(SHA256 "${layer_source}" blood_engine_lookup_hash)
+        if(NOT blood_engine_lookup_hash STREQUAL "37544478fbae11f2d0f4507dc2b0f830ec2ba64f15cc2f36573b652d980cf5ee")
+            message(FATAL_ERROR "Revalidate NBlood engine lookup initialization")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${EDUKE_ROOT}/source/build/include/engine_lookup_sqrt.inc"
+            "${EDUKE_ROOT}/source/build/include/engine_lookup_brightness.inc"
+            "${EDUKE_ROOT}/source/build/include/engine_lookup_angles.inc")
+        include("${CMAKE_CURRENT_LIST_DIR}/engine_lookup_extract.cmake")
+        eduke_share_engine_lookups(layer_contents)
         # The pinned NBlood Polymer path uses the reflected transform only.
         # Its DrawMirrors returns early for Polymer and its native pass never consumes this flag.
         # Keep Classic/Polymost behavior and reject any unexpected upstream change.

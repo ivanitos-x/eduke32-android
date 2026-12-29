@@ -30,7 +30,7 @@
 #include "scriptfile.h"
 #include "softsurface.h"
 #include "vfs.h"
-
+#include "android_engine_lookup.h"
 #ifdef USE_OPENGL
 # include "glad/glad.h"
 # include "glsurface.h"
@@ -8487,68 +8487,68 @@ static void dorotatesprite(int32_t sx, int32_t sy, int32_t z, int16_t a, int16_t
         }*/
 }
 
-static uint32_t msqrtasm(uint32_t c)
-{
-    uint32_t a = 0x40000000l, b = 0x20000000l;
+#include "engine_lookup_msqrt.inc"
 
-    do
-    {
-        if (c >= a)
-        {
-            c -= a;
-            a += b*4;
-        }
-        a -= b;
-        a >>= 1;
-        b >>= 2;
-    } while (b);
 
-    if (c >= a)
-        a++;
 
-    return a >> 1;
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 //
 // initksqrt (internal)
 //
 static inline void initksqrt(void)
 {
-    int32_t i, j, k;
-    uint32_t root, num;
-    int32_t temp;
+#ifdef EDUKE_SHARED_ENGINE_LOOKUP
+    AndroidInitSqrtTables(sqrtable, shlookup, sqrtable_old);
+#else
+#include "engine_lookup_sqrt.inc"
+#endif
 
-    j = 1; k = 0;
-    for (i=0; i<4096; i++)
-    {
-        if (i >= j) { j <<= 2; k++; }
-        sqrtable[i] = (uint16_t)(msqrtasm((i<<18)+131072)<<1);
-        shlookup[i] = (k<<1)+((10-k)<<8);
-        if (i < 256) shlookup[i+4096] = ((k+6)<<1)+((10-(k+6))<<8);
-    }
 
-    for(i=0;i<2048;i++)
-    {
-        root = 128;
-        num = i<<20;
-        do
-        {
-            temp = root;
-            root = (root+num/root)>>1;
-        } while((temp-root+1) > 2);
-        temp = root*root-num;
-        while (klabs(int32_t(temp-2*root+1)) < klabs(temp))
-        {
-            temp += -(2*(int32_t)root)+1;
-            root--;
-        }
-        while (klabs(int32_t(temp+2*root+1)) < klabs(temp))
-        {
-            temp += 2*root+1;
-            root++;
-        }
-        sqrtable_old[i] = root;
-    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 }
 
 
@@ -8659,17 +8659,17 @@ static void dosetaspect(void)
 //
 static inline void calcbritable(void)
 {
-    int32_t i, j;
-    float a, b;
+#ifdef EDUKE_SHARED_ENGINE_LOOKUP
+    AndroidInitBrightnessTable(britable);
+#else
+#include "engine_lookup_brightness.inc"
+#endif
 
-    for (i=0; i<16; i++)
-    {
-        a = 8.f / ((float)i+8.f);
-        b = 255.f / powf(255.f, a);
 
-        for (j=0; j<256; j++) // JBF 20040207: full 8bit precision
-            britable[i][j] = (uint8_t) (powf((float)j, a) * b);
-    }
+
+
+
+
 }
 
 static int32_t engineLoadTables(void)
@@ -8688,22 +8688,22 @@ static int32_t engineLoadTables(void)
         for (i=0; i<SLOPTABLESIZ; i++)
             sloptable[i] = krecipasm(i-HALFSLOPTABLESIZ);
 
-        for (i=0; i<=512; i++)
-            sintable[i] = (int16_t)(16384.f * sinf((float)i * BANG2RAD) + 0.0001f);
-        for (i=513; i<1024; i++)
-            sintable[i] = sintable[1024-i];
-        for (i=1024; i<2048; i++)
-            sintable[i] = -sintable[i-1024];
+#ifdef EDUKE_SHARED_ENGINE_LOOKUP
+        AndroidInitAngleTables(sintable, radarang, qradarang);
+#else
+#include "engine_lookup_angles.inc"
+#endif
 
-        for (i=0; i<640; i++)
-            radarang[i] = (int16_t)(atanf(((float)(640-i)-0.5f) * (1.f/160.f)) * (-64.f * (1.f/BANG2RAD)) + 0.0001f);
-        for (i=0; i<640; i++)
-            radarang[1279-i] = -radarang[i];
 
-        for (i=0; i<5120; i++)
-            qradarang[i] = fix16_from_float(atanf(((float)(5120-i)-0.5f) * (1.f/1280.f)) * (-64.f * (1.f/BANG2RAD)));
-        for (i=0; i<5120; i++)
-            qradarang[10239-i] = -qradarang[i];
+
+
+
+
+
+
+
+
+
 
 #ifdef B_LITTLE_ENDIAN
         i = 0;
