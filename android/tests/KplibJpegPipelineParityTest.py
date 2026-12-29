@@ -28,7 +28,17 @@ for begin,end,route,digest in regions:
     body=span(old,begin,end)
     assert sha256(body.encode()).hexdigest()==digest
     expected=expected.replace(body,'#if defined(__ANDROID__)\n'+route+'#else\n'+body+'\n#endif\n',1)
-assert cur==expected,'JPEG marker/entropy/parser/resource code changed outside the four bounded regions'
+# PNG and ZIP have independent pinned oracles and may evolve separately.
+# Keep every JPEG statement, plus its shared bit constants and metadata
+# declarations, compared exactly to the original bounded transformation.
+for begin,end in (
+    ('static int32_t kpeginited = 0;','//==============================  KPEGILIB ends'),
+    ('static CONSTEXPR const int32_t pow2mask[32] =','//Hack for peekbits'),
+    ('static intptr_t kp_frameplace;','static CONSTEXPR const int32_t pow2mask[32] ='),
+    ('static int8_t kcoltype, filtype, bitdepth;','//============================ KPNGILIB begins'),
+):
+    assert span(cur,begin,end)==span(expected,begin,end), 'JPEG marker/entropy/parser/resource code changed outside the four bounded regions'
+
 def fixture(source,candidate):
     mask=span(source,'static CONSTEXPR const int32_t pow2mask[32] =','//Hack for peekbits')
     jpeg=span(source,'static int32_t kpeginited = 0;','//==============================  KPEGILIB ends')
