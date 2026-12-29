@@ -133,23 +133,23 @@ def jpeg(width,height,hs,vs,components,progressive,wide_q,restart,seed):
 
 def cases(work):
     manifest=[];count=0
-    def add(data,w,h,declared=None):
+    def add(data,w,h,declared=None,expected=-1):
         nonlocal count
         name=f'case-{count:03}.jpg'
         (work/name).write_bytes(data+b'\0'*64)
-        manifest.append(f'{name} {w} {h} {len(data) if declared is None else declared}')
+        manifest.append(f'{name} {w} {h} {len(data) if declared is None else declared} {expected}')
         count+=1
     for c,hs,vs in ((1,1,1),(3,1,1),(3,2,1),(3,2,2),(3,1,2),(3,4,1),(3,4,2)):
         for w,h in ((8,8),(17,15),(37,25),(64,48)):
             for wide in (False,True):
                 for restart in (0,2):
-                    add(jpeg(w,h,hs,vs,c,False,wide,restart,count%7),max(1,w+(count%5)-2),max(1,h+(count%7)-3))
+                    add(jpeg(w,h,hs,vs,c,False,wide,restart,count%7),max(1,w+(count%5)-2),max(1,h+(count%7)-3),expected=ceil(w,hs*8)*ceil(h,vs*8))
         # Aligned MCU grids make the original progressive path deterministic;
         # also cover odd final sizes for common 1x1 and 2x2 sampling.
         for w,h in ((hs*16,vs*16),(hs*24,vs*16),(19,21)):
             if (w,h)==(19,21) and (hs,vs) not in ((1,1),(2,2)):continue
             for wide in (False,True):
-                add(jpeg(w,h,hs,vs,c,True,wide,0,count%7),max(1,w-1),h+2)
+                add(jpeg(w,h,hs,vs,c,True,wide,0,count%7),max(1,w-1),h+2,expected=ceil(w,hs*8)*ceil(h,vs*8))
     add(b'bad JPEG signature',9,9,2)
     add(b'\xff\xd8'+marker(0xda,b'\x01\x01\x00\x00\x3f\x00')+b'\xff\xd9',9,9)
     add(b'\xff\xd8'+marker(0xc0,struct.pack('>BHHB',8,9,9,1)+b'\x01\x11\x00')+marker(0xda,b'\x00\x00\x3f\x00')+b'\xff\xd9',9,9)

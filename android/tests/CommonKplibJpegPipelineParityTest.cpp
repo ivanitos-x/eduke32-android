@@ -32,7 +32,7 @@ static void tracedRender(int32_t x,int32_t y,int32_t *dc)
     calls.push_back(x);calls.push_back(y);
     yrbrend(x,y,dc);
 }
-static void recordImage(FILE *f,const std::vector<char>& bytes,int w,int h,int length,int seed)
+static void recordImage(FILE *f,const std::vector<char>& bytes,int w,int h,int length,int seed,int expected)
 {
     const uint32_t guard=0xdeadbeef;
     std::vector<uint32_t> pixels(8+(w+3)*h+8,guard);
@@ -43,6 +43,8 @@ static void recordImage(FILE *f,const std::vector<char>& bytes,int w,int h,int l
     assert(kplib_yrbrend_func==tracedRender);
     kplib_yrbrend_func=yrbrend;
     assert(liveAllocs==0);
+    if(expected>=0 && (rc!=0 || int(calls.size())!=expected*2))
+    { std::fprintf(stderr,"JPEG case %d: expected %d MCU calls, got %zu rc=%d\n",seed,expected,calls.size()/2,rc); std::abort(); }
     for(int i=0;i<8;++i)assert(pixels[i]==guard&&pixels[pixels.size()-1-i]==guard);
     for(int y=0;y<h;++y)for(int x=w;x<w+3;++x)assert(pixels[8+y*(w+3)+x]==guard);
     record(f,rc);record(f,kcoltype);record(f,bitdepth);record(f,allocCalls);record(f,freeCalls);
@@ -95,12 +97,12 @@ int main(int argc,char **argv)
     assert(argc==2);
     FILE *out=std::fopen(argv[1],"wb");assert(out);
     std::ifstream manifest("manifest.txt");
-    std::string name;int w,h,length,count=0;
-    while(manifest>>name>>w>>h>>length){
+    std::string name;int w,h,length,expected,count=0;
+    while(manifest>>name>>w>>h>>length>>expected){
         std::ifstream in(name,std::ios::binary);assert(in);
         std::vector<char> data((std::istreambuf_iterator<char>(in)),{});
         std::printf("%d %s %ld ",count,name.c_str(),std::ftell(out));
-        recordImage(out,data,w,h,length,count++);
+        recordImage(out,data,w,h,length,count++,expected);
         std::printf("%ld\n",std::ftell(out));
     }
     rasterCases(out);
