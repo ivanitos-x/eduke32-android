@@ -2122,6 +2122,35 @@ void                polymer_drawmaskwall(int32_t damaskwallcnt)
 __attribute__((visibility("hidden"))) bool SW_DrawPolymerLegacyVoxel(tspriteptr_t, int artTile);
 #endif
 
+#if defined(__ANDROID__) && !defined(NBLOOD_ANDROID_RENDER)
+// Select the same palette-dependent model that polymer_drawmdsprite will use.
+// The transient sprite palette still controls eligibility, as in Polymost.
+static mdmodel_t *polymer_spriteDefModel(tspriteptr_t tspr)
+{
+    if (!usemodels || !mdinited || !models || nextmodelid <= 0 ||
+        unsigned(tspr->picnum) >= MAXTILES || unsigned(tspr->owner) >= MAXSPRITES+MAXUNIQHUDID ||
+        (tspr->clipdist & TSPR_FLAGS_SLAB) || (spriteext[tspr->owner].flags & SPREXT_NOTMD))
+        return nullptr;
+
+    auto const validMapping = [](int tile) -> mdmodel_t *
+    {
+        if (unsigned(tile) >= MAXTILES+EXTRATILES)
+            return nullptr;
+        auto const &mapping = tile2model[tile];
+        if (unsigned(mapping.modelid) >= unsigned(nextmodelid) || mapping.framenum < 0)
+            return nullptr;
+        auto *const model = models[mapping.modelid];
+        return model != (mdmodel_t *)-1 ? model : nullptr;
+    };
+
+    if (!validMapping(Ptile2tile(tspr->picnum, tspr->pal)))
+        return nullptr;
+
+    int const modelPal = (tspr->owner >= MAXSPRITES) ? tspr->pal : sprite[tspr->owner].pal;
+    return validMapping(Ptile2tile(tspr->picnum, modelPal));
+}
+#endif
+
 void                polymer_drawsprite(int32_t snum)
 {
     int32_t         i, j, cs;
@@ -2158,6 +2187,10 @@ void                polymer_drawsprite(int32_t snum)
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
     int const artTile = tspr->picnum;
 #endif
+#if defined(__ANDROID__) && !defined(NBLOOD_ANDROID_RENDER)
+    // Explicit SLAB picnum is already a voxel ID, never an animated ART tile.
+    if (!(tsprflags & TSPR_FLAGS_SLAB))
+#endif
     tileUpdatePicnum(&tspr->picnum, (unsigned)spritenum < MAXSPRITES ? spritenum+32768 : 0);
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
     if (cameraTrace) cameraTrace->route = unsigned(tspr->picnum) - 3830u < 8 ? "model-or-empty" : "remap";
@@ -2167,7 +2200,25 @@ void                polymer_drawsprite(int32_t snum)
     calc_and_apply_fog(fogshade(tspr->shade, tspr->pal), sec->visibility, get_floor_fogpal((usectorptr_t)&sector[tspr->sectnum]));
     handle_blend(!!(tspr->cstat & CSTAT_SPRITE_TRANSLUCENT), tspr->blend, !!(tspr->cstat & CSTAT_SPRITE_TRANSLUCENT_INVERT));
 
+#if defined(__ANDROID__) && !defined(NBLOOD_ANDROID_RENDER)
+    if (unsigned(tspr->picnum) >= MAXTILES)
+        return;
+
+    auto *const model = polymer_spriteDefModel(tspr);
+    bool const defVoxel = model && model->mdnum == 1;
+    if (defVoxel)
+    {
+        // A DEF-model ID is not a voxflags index. Use the unmapped sentinel
+        // even when a different legacy or modern voxel occupies the same tile.
+        if ((!depth || mirrors[depth-1].plane) && polymer_voxdraw((voxmodel_t *)model, tspr, MAXVOXELS))
+            return;
+        // As in Polymost, a failed explicit DEF choice falls back to ART, not
+        // an unrelated mapped voxel. This path follows usemodels, not usevoxels.
+    }
+    else
+#else
     int32_t pTile = Ptile2tile(tspr->picnum,tspr->pal);
+#endif
 
     if (usevoxels && !(spriteext[spritenum].flags & SPREXT_NOTMD)
         && (!depth || mirrors[depth-1].plane))
@@ -2176,14 +2227,24 @@ void                polymer_drawsprite(int32_t snum)
         if ((unsigned)voxelId < MAXVOXELS && polymer_voxdraw(voxmodels[voxelId], tspr, voxelId))
             return;
     }
+#if defined(__ANDROID__) && !defined(NBLOOD_ANDROID_RENDER)
+    if (tsprflags & TSPR_FLAGS_SLAB)
+        return; // A voxel ID is not a valid ART fallback.
+#endif
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
-    if ((!depth || mirrors[depth-1].plane) && SW_DrawPolymerLegacyVoxel(tspr, artTile)) return;
+    if (!defVoxel && (!depth || mirrors[depth-1].plane) && SW_DrawPolymerLegacyVoxel(tspr, artTile)) return;
 #endif
 
+#if defined(__ANDROID__) && !defined(NBLOOD_ANDROID_RENDER)
+    // MD2 loading already converts to MD3. Do not cast a voxel (or an invalid
+    // palette-dependent model selection) to an md3model_t.
+    if (model && model->mdnum == 3)
+#else
     if (usemodels && tile2model[pTile].modelid >= 0 &&
         tile2model[pTile].framenum >= 0 &&
         !(spriteext[spritenum].flags & SPREXT_NOTMD) &&
         models[tile2model[pTile].modelid]->mdnum != 1)
+#endif
     {
 #if defined(__ANDROID__) && DIAGNOSTICS
         static uint8_t reportedModels[bitmap_size(MAXTILES)];
