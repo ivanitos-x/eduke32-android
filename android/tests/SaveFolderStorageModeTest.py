@@ -22,12 +22,21 @@ assert folder.index('importRaw(binding, target, staging, occupied, state)') < fo
 assert 'storage(binding, SAVE_ROOT, !local.isEmpty())' in folder
 assert 'android-saves-sync.properties' in folder
 assert 'previous.getProperty("legacy-recovered")' in folder and 'state.putAll(previous)' not in folder
+backup = (java / 'ScopedLauncherBackup.java').read_text(encoding='utf-8')
+layout = (java / 'TouchLayoutBackup.java').read_text(encoding='utf-8')
+saf = (java / 'SafReadTree.java').read_text(encoding='utf-8')
+assert 'validateValues(incoming);' in backup and 'settings.contains(k)' in backup
+assert 'restoreBytes(data,true)' in layout and 'CustomTouchButtons.hasSavedLayout(activity)' in layout
+assert 'ScopedLauncherBackup.store(' not in saf and 'backupBatch(' not in saf
+assert 'ScopedLauncherBackup.saveExistingBatRecovery' not in launch
+assert 'ScopedBackupPolicy.name(' not in backup
 
 jdk = Path(os.environ['JAVA_HOME']) / 'bin' if 'JAVA_HOME' in os.environ else None
 javac = str(jdk / 'javac') if jdk else 'javac'
 runtime = str(jdk / 'java') if jdk else 'java'
 with tempfile.TemporaryDirectory(prefix='eduke-save-sync-') as temp:
     subprocess.run([javac, '-encoding', 'UTF-8', '-d', temp, str(test), *[
-        str(java / f'{name}.java') for name in ('GamePreset', 'NativeSaveFiles', 'LegacySaveArchive', 'SaveDocumentWriter')
-    ]], check=True)
+        str(java / f'{name}.java') for name in ('GamePreset', 'NativeSaveFiles', 'LegacySaveArchive', 'SaveDocumentWriter', 'ScopedBackupPolicy', 'StorageText')
+    ], str(test.with_name('ScopedBackupPolicyTest.java'))], check=True)
+    subprocess.run([runtime, '-ea', '-cp', temp, 'com.codex.eduke32.ScopedBackupPolicyTest'], cwd=temp, check=True)
     subprocess.run([runtime, '-ea', '-cp', temp, 'com.codex.eduke32.NativeSaveSyncTest'], cwd=temp, check=True)

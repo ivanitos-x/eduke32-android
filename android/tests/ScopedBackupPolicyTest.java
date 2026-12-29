@@ -1,5 +1,7 @@
 package com.codex.eduke32;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Map;
 public class ScopedBackupPolicyTest {
     static void require(boolean ok){if(!ok)throw new AssertionError();}
     public static void main(String[] args)throws Exception{
@@ -34,6 +36,18 @@ public class ScopedBackupPolicyTest {
         boolean refused=false;
         try{ScopedBackupPolicy.name("../presets",1798039200000L,x);}catch(java.io.IOException e){refused=true;}
         require(refused);
+        require(ScopedBackupPolicy.currentDirectory("com.codex.eduke32").equals("Launcher"));
+        require(ScopedBackupPolicy.currentDirectory("com.codex.eduke32.debug").equals("Launcher-debug"));
+        require(ScopedBackupPolicy.currentName("presets").equals("presets.json"));
+        require(ScopedBackupPolicy.currentName("layout").equals("touch-layout.json"));
+        try { ScopedBackupPolicy.currentName("bat-"+"0".repeat(64)); throw new AssertionError(); }
+        catch(java.io.IOException expected) { }
+        require(ScopedBackupPolicy.currentFile(Map.of("presets.json",x),"presets.json")==x);
+        require(ScopedBackupPolicy.currentFile(Map.of("touch-layout.json",y),"presets.json")==null);
+        try { ScopedBackupPolicy.currentFile(Map.of("PRESETS.JSON",x,"presets.json",y),"presets.json"); throw new AssertionError(); }
+        catch(java.io.IOException expected) { }
+        String newer=ScopedBackupPolicy.name("presets",1798039200001L,x);
+        require(Arrays.equals(ScopedBackupPolicy.newestSnapshot("presets",Map.of(n,x,newer,y),data->data),x));
         System.out.println("ScopedBackupPolicyTest passed");
     }
 }

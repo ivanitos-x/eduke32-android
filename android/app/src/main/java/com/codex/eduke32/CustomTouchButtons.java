@@ -99,6 +99,11 @@ final class CustomTouchButtons {
         return new AtomicFile(new File(context.getFilesDir(), "custom-touch-buttons.json"));
     }
 
+    static boolean hasSavedLayout(Context context) {
+        File base=file(context).getBaseFile();
+        return base.isFile()||new File(base.getPath()+".bak").isFile();
+    }
+
     static ArrayList<Button> defaults() {
         ArrayList<Button> buttons = new ArrayList<>();
         Button first = new Button(1);

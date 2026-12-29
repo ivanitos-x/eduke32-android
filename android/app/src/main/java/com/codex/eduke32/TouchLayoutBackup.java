@@ -78,17 +78,14 @@ final class TouchLayoutBackup {
     }
     void migrate() throws Exception {
         if(!accessible()) return;
+        if(scoped() && GameSession.pid(activity)!=0)return;
         if(scoped() && !initialized()) {
             byte[] data=ScopedLauncherBackup.latest(activity,"layout");
-            if(data==null)data=ScopedLauncherBackup.legacyLayout(activity);
             if(data!=null) {
-                if(GameSession.pid(activity)!=0)return;
-                restoreBytes(data);
-                save();
-                return;
+                restoreBytes(data,true);
             }
         }
-        if (!exists()) save();
+        if (scoped() || !exists()) save();
     }
     void changed() throws Exception {
         if (!accessible() || (!initialized() && exists())) return;
@@ -109,9 +106,9 @@ final class TouchLayoutBackup {
             }
             bytes=out.toByteArray();
         }
-        restoreBytes(bytes);
+        restoreBytes(bytes,scoped());
     }
-    private void restoreBytes(byte[] bytes) throws Exception {
+    private void restoreBytes(byte[] bytes,boolean missingOnly) throws Exception {
         if(bytes.length>MAX_BYTES)throw new IOException("Touch layout too large");
         JSONObject root=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
         if (root.getInt("schema")!=1) throw new IOException("Unsupported touch layout version");
@@ -123,9 +120,11 @@ final class TouchLayoutBackup {
             if (i==GameActivity.LEGACY_SATCHEL_SLOT) continue;
             String id=ControlLayoutView.PREF_IDS[i];
             JSONObject p=positions.getJSONObject(id);
-            editor.putFloat("x_"+id,finite(p.getDouble("x"),0,1))
-                .putFloat("y_"+id,finite(p.getDouble("y"),0,1))
-                .putFloat("size_"+id,finite(p.getDouble("size"),.65f,1.5f));
+            float x=finite(p.getDouble("x"),0,1), y=finite(p.getDouble("y"),0,1);
+            float size=finite(p.getDouble("size"),.65f,1.5f);
+            if(!missingOnly||!prefs.contains("x_"+id))editor.putFloat("x_"+id,x);
+            if(!missingOnly||!prefs.contains("y_"+id))editor.putFloat("y_"+id,y);
+            if(!missingOnly||!prefs.contains("size_"+id))editor.putFloat("size_"+id,size);
         }
         ArrayList<CustomTouchButtons.Button> buttons=new ArrayList<>();
         for (int i=0;i<custom.length();i++) {
@@ -140,7 +139,8 @@ final class TouchLayoutBackup {
             b.x=finite(p.getDouble("x"),0,1); b.y=finite(p.getDouble("y"),0,1);
             b.size=finite(p.getDouble("size"),.65f,1.5f); buttons.add(b);
         }
-        if (!CustomTouchButtons.save(activity,buttons)) throw new IOException("Cannot restore custom buttons");
+        if ((!missingOnly||!CustomTouchButtons.hasSavedLayout(activity)) && !CustomTouchButtons.save(activity,buttons))
+            throw new IOException("Cannot restore custom buttons");
         if (!editor.putBoolean(READY,true).commit()) throw new IOException("Cannot restore touch layout");
     }
 }

@@ -10,13 +10,14 @@ import android.provider.DocumentsContract;
 import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+import android.util.AtomicFile;
+import java.nio.channels.FileLock;
 import java.util.*;
 
-/** Separate, explicitly granted SAF backup directory. Immutable verified snapshots. */
+/** Current launcher metadata in the explicitly granted SAF folder. */
 final class ScopedLauncherBackup {
     private static final String STORE = "saf_launcher_backup";
-    private static final String FOLDER = "Presets-SAF";
+    private static final String LEGACY_SNAPSHOTS = "Presets-SAF";
     private static final int FLAGS = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     private static final int LIMIT = 2 * 1024 * 1024;
     private static SharedPreferences prefs(Context c) {
@@ -43,7 +44,6 @@ final class ScopedLauncherBackup {
         c.getContentResolver().takePersistableUriPermission(u, FLAGS);
         if(!prefs(c).edit().putString("tree",u.toString()).commit())
             throw new IOException("Could not retain backup setting");
-        directory(c,true);
     }
     static void enable(Context c) throws IOException {
         if(selected(c)==null || !prefs(c).edit().putBoolean("enabled",true).commit())
@@ -63,18 +63,10 @@ final class ScopedLauncherBackup {
         }
         return files;
     }
-    private static Uri directory(Context c, boolean create) throws IOException {
-        Uri tree=selected(c);
-        if(tree==null) throw new IOException("Select backup folder first");
-        String root=DocumentsContract.getTreeDocumentId(tree);
-        Uri dir=children(c,tree,root).get(FOLDER);
-        if(dir==null && create) {
-            dir=DocumentsContract.createDocument(c.getContentResolver(),
-                DocumentsContract.buildDocumentUriUsingTree(tree,root),DocumentsContract.Document.MIME_TYPE_DIR,FOLDER);
-            if(dir==null || !dir.equals(children(c,tree,root).get(FOLDER)))
-                throw new IOException("Could not create exact backup directory");
-        }
-        return dir;
+    private static SaveFolderSync.Documents currentFolder(Context c, Uri tree, boolean create) throws IOException {
+        Uri root=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
+        Uri dir=new SaveFolderSync.Documents(c,tree,root).childDirectory(ScopedBackupPolicy.currentDirectory(c.getPackageName()),create);
+        return dir==null?null:new SaveFolderSync.Documents(c,tree,dir);
     }
     private static byte[] read(Context c,Uri u) throws IOException {
         try(InputStream in=c.getContentResolver().openInputStream(u); ByteArrayOutputStream out=new ByteArrayOutputStream()) {
@@ -87,52 +79,73 @@ final class ScopedLauncherBackup {
             return out.toByteArray();
         }
     }
-    static synchronized byte[] latest(Context c,String kind) throws Exception {
-        ScopedBackupPolicy.prefix(kind); Uri dir=directory(c,false);
-        if(dir==null) return null;
-        Uri tree=selected(c);
-        TreeMap<String,Uri> files=new TreeMap<>(children(c,tree,DocumentsContract.getDocumentId(dir)));
-        boolean found=false;
-        for(Map.Entry<String,Uri> e:files.descendingMap().entrySet()) {
-            String n=e.getKey();
-            if(!ScopedBackupPolicy.matches(kind,n)) continue;
-            found=true;
+    private static byte[] latestSnapshot(Context c,Uri tree,String kind) throws Exception {
+        ScopedBackupPolicy.prefix(kind);
+        Uri dir=children(c,tree,DocumentsContract.getTreeDocumentId(tree)).get(LEGACY_SNAPSHOTS);
+        if(dir==null)return null;
+        return ScopedBackupPolicy.newestSnapshot(kind,children(c,tree,DocumentsContract.getDocumentId(dir)),u->read(c,u));
+    }
+    private static AtomicFile journal(Context c) { return new AtomicFile(new File(c.getFilesDir(),"launcher-backup-sync.properties")); }
+
+    private static Properties loadJournal(AtomicFile file) throws IOException {
+        Properties state=new Properties();
+        try(InputStream in=file.openRead()) { state.load(in); }
+        catch(FileNotFoundException firstUse) { /* No previous transaction. */ }
+        return state;
+    }
+
+    private static SaveDocumentWriter<Uri> writer(Context c,SaveFolderSync.Documents folder) throws IOException {
+        AtomicFile file=journal(c);
+        return new SaveDocumentWriter<>(folder,loadJournal(file),state->{
+            FileOutputStream out=file.startWrite();
             try {
-                byte[] bytes=read(c,e.getValue());
-                if(ScopedBackupPolicy.intact(kind,n,bytes)) return bytes;
-            } catch(Exception ignored) { }
-        }
-        if(found) throw new IOException("No intact "+kind+" backup; existing files retained");
-        return null;
+                state.store(out,"Launcher backup transaction");
+                out.getFD().sync();
+                file.finishWrite(out);
+            } catch(IOException | RuntimeException e) { file.failWrite(out); throw e; }
+            if(!state.equals(loadJournal(file)))throw new IOException("Could not retain launcher backup transaction");
+        });
     }
-    static synchronized void store(Context c,String kind,byte[] bytes) throws Exception {
-        if(!enabled(c)) return;
-        if(bytes.length>LIMIT) throw new IOException("Backup too large");
-        if(Arrays.equals(latest(c,kind),bytes)) return;
-        String name=ScopedBackupPolicy.name(kind,System.currentTimeMillis(),bytes);
-        Uri dir=directory(c,true), tree=selected(c);
-        Map<String,Uri> previous=children(c,tree,DocumentsContract.getDocumentId(dir));
-        if(previous.containsKey(name)) throw new IOException("Backup name already exists");
-        Uri target=DocumentsContract.createDocument(c.getContentResolver(),dir,"application/octet-stream",name);
-        if(target==null) throw new IOException("Could not create backup");
-        try {
-            if(previous.containsValue(target) || !target.equals(children(c,tree,DocumentsContract.getDocumentId(dir)).get(name)))
-                throw new IOException("Provider changed backup filename");
-            try(OutputStream out=c.getContentResolver().openOutputStream(target,"wt")){
-                if(out==null) throw new IOException("Could not write backup");
-                out.write(bytes);
+
+    private static RandomAccessFile lock(Context c) throws IOException {
+        return new RandomAccessFile(new File(c.getFilesDir(),"launcher-backup-sync.lock"),"rw");
+    }
+
+    static synchronized byte[] latest(Context c,String kind) throws Exception {
+        Uri tree=selected(c);
+        if(tree==null)return null;
+        // The old explicit BAT recovery reader remains available without a writer.
+        if(kind.startsWith("bat-"))return latestSnapshot(c,tree,kind);
+        String name=ScopedBackupPolicy.currentName(kind);
+        try(RandomAccessFile file=lock(c); FileLock ignored=file.getChannel().lock()) {
+            SaveFolderSync.Documents folder=currentFolder(c,tree,false);
+            if(folder!=null) {
+                writer(c,folder).recover();
+                Uri document=ScopedBackupPolicy.currentFile(folder.files(),name);
+                if(document!=null)return read(c,document);
             }
-            if(!Arrays.equals(bytes,read(c,target))) throw new IOException("Backup verification failed");
-        }catch(Exception e){
-            // Never delete or overwrite an existing snapshot; only our newly created document.
-            if(!previous.containsValue(target)) try{DocumentsContract.deleteDocument(c.getContentResolver(),target);}catch(Exception ignored){}
-            throw e;
+            byte[] snapshot=latestSnapshot(c,tree,kind);
+            if(snapshot!=null)return snapshot;
+            boolean production="com.codex.eduke32".equals(c.getPackageName());
+            byte[] legacy=legacyFile(c,production?"Presets":"Presets-debug",name);
+            if(legacy==null)legacy=legacyFile(c,production?"Presets-debug":"Presets",name);
+            return legacy==null||!kind.equals("presets")?legacy:
+                    new JSONObject().put("schema",1).put("values",convertLegacy(c,legacy)).toString().getBytes(StandardCharsets.UTF_8);
         }
     }
-    private static byte[] legacy(Context c,String folder) throws Exception { return legacyFile(c,folder,"presets.json"); }
-    static byte[] legacyLayout(Context c) throws Exception {
-        byte[] data=legacyFile(c,"Presets","touch-layout.json");
-        return data!=null?data:legacyFile(c,"Presets-debug","touch-layout.json");
+
+    static synchronized void store(Context c,String kind,byte[] bytes) throws Exception {
+        String name=ScopedBackupPolicy.currentName(kind);
+        Uri tree=selected(c);
+        if(tree==null||!enabled(c))return;
+        if(bytes.length>LIMIT)throw new IOException("Backup too large");
+        try(RandomAccessFile file=lock(c); FileLock ignored=file.getChannel().lock()) {
+            File staged=File.createTempFile("launcher-backup-",".tmp",c.getCacheDir());
+            try {
+                try(FileOutputStream out=new FileOutputStream(staged)) { out.write(bytes); }
+                writer(c,currentFolder(c,tree,true)).publish(staged,name);
+            } finally { staged.delete(); }
+        }
     }
     private static byte[] legacyFile(Context c,String folder,String filename) throws Exception {
         Uri tree=selected(c);
@@ -205,36 +218,10 @@ final class ScopedLauncherBackup {
         }
         return values;
     }
-    /** Repair only empty tree references left by pre-import defaults in 0.16.23. */
-    private static boolean repairBlankTrees(Context c)throws Exception {
-        if(!prefs(c).getBoolean("imported_presets",false)||prefs(c).getBoolean("repaired_blank_trees_v215",false))return false;
-        byte[] legacy=legacy(c,"Presets");
-        if(legacy==null)legacy=legacy(c,"Presets-debug");
-        SharedPreferences settings=c.getSharedPreferences("launcher_settings",Context.MODE_PRIVATE);
-        SharedPreferences.Editor edit=settings.edit();
-        boolean changed=false;
-        if(legacy!=null) {
-            JSONObject incoming=convertLegacy(c,legacy);
-            validateValues(incoming);
-            for(Iterator<String> keys=incoming.keys();keys.hasNext();) {
-                String k=keys.next();
-                if(k.endsWith("_saf_tree")&&settings.getString(k,"").isEmpty()&&!incoming.optString(k).isEmpty()){
-                    edit.putString(k,incoming.getString(k));changed=true;
-                }
-            }
-        }
-        if(changed&&!edit.commit())throw new IOException("Could not repair saved folder references");
-        if(!prefs(c).edit().putBoolean("repaired_blank_trees_v215",true).commit())throw new IOException("Could not retain repair state");
-        return changed;
-    }
     /** One-time import, with local SAF settings taking precedence. Legacy files are read only. */
     static synchronized boolean activate(Context c)throws Exception {
         if(selected(c)==null)return false;
-        boolean repaired=repairBlankTrees(c);
-        if(enabled(c)&&prefs(c).getBoolean("imported_presets",false)){
-            if(repaired)savePresets(c);
-            return repaired;
-        }
+        if(enabled(c)&&prefs(c).getBoolean("imported_presets",false))return false;
         if(!prefs(c).getBoolean("imported_presets",false)) {
             SharedPreferences settings=c.getSharedPreferences("launcher_settings",Context.MODE_PRIVATE);
             byte[] existing=latest(c,"presets");
@@ -243,11 +230,7 @@ final class ScopedLauncherBackup {
                 JSONObject root=new JSONObject(new String(existing,StandardCharsets.UTF_8));
                 if(root.getInt("schema")!=1)throw new IOException("Unsupported preset backup");
                 incoming=root.getJSONObject("values");
-            } else {
-                byte[] legacy=legacy(c,"Presets");
-                if(legacy==null)legacy=legacy(c,"Presets-debug");
-                incoming=legacy==null?new JSONObject():convertLegacy(c,legacy);
-            }
+            } else incoming=new JSONObject();
             validateValues(incoming);
             SharedPreferences.Editor edit=settings.edit();
             JSONObject custom=new JSONObject(settings.getString("custom_presets","{}"));
@@ -258,7 +241,7 @@ final class ScopedLauncherBackup {
             if(custom.length()>0)edit.putString("custom_presets",custom.toString());
             for(Iterator<String> keys=incoming.keys();keys.hasNext();) {
                 String k=keys.next();
-                if(k.equals("custom_presets")||(settings.contains(k)&&!(k.endsWith("_saf_tree")&&settings.getString(k,"").isEmpty())))continue;
+                if(k.equals("custom_presets")||settings.contains(k))continue;
                 Object v=incoming.get(k);
                 if(k.endsWith("_batch")) {
                     String treeKey=k.substring(0,k.length()-6)+"_saf_tree";
@@ -272,7 +255,6 @@ final class ScopedLauncherBackup {
             if(!prefs(c).edit().putBoolean("imported_presets",true).commit())throw new IOException("Could not retain import state");
         }
         enable(c);
-        savePresets(c);
         return true;
     }
     private static boolean key(String k) {
@@ -292,35 +274,8 @@ final class ScopedLauncherBackup {
             Object v=data.get(k);
             if(v instanceof String || v instanceof Boolean) values.put(k,v);
         }
-        store(c,"presets",new JSONObject().put("schema",1).put("values",values).toString().getBytes(StandardCharsets.UTF_8));
-    }
-    static void saveExistingBatRecovery(Context c) throws Exception {
-        if(!enabled(c))return;
-        File dir=new File(c.getFilesDir(),"saf-bat-recovery");
-        File[] files=dir.listFiles();
-        if(files==null)return;
-        for(File f:files) if(f.isFile() && f.getName().matches("[0-9a-f]{64}\\.bat")){
-            byte[] bytes=new android.util.AtomicFile(f).readFully();
-            if(bytes.length>65536)throw new IOException("BAT recovery too large");
-            store(c,"bat-"+f.getName().substring(0,64),bytes);
-        }
-    }
-    static void restorePresets(Context c) throws Exception {
-        byte[] bytes=latest(c,"presets");
-        if(bytes==null)throw new IOException("No saved presets");
-        JSONObject root=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
-        if(root.getInt("schema")!=1)throw new IOException("Unsupported preset backup");
-        JSONObject values=root.getJSONObject("values");
         validateValues(values);
-        SharedPreferences settings=c.getSharedPreferences("launcher_settings",Context.MODE_PRIVATE);
-        SharedPreferences.Editor editor=settings.edit();
-        for(String k:settings.getAll().keySet())if(key(k))editor.remove(k);
-        Iterator<String> iter=values.keys();
-        while(iter.hasNext()) {
-            String k=iter.next();Object v=values.get(k);
-            if(v instanceof Boolean)editor.putBoolean(k,(Boolean)v);else editor.putString(k,(String)v);
-        }
-        if(!editor.commit())throw new IOException("Could not restore presets");
+        store(c,"presets",new JSONObject().put("schema",1).put("values",values).toString().getBytes(StandardCharsets.UTF_8));
     }
     private static void validateValues(JSONObject values)throws Exception {
         Iterator<String> iter=values.keys();

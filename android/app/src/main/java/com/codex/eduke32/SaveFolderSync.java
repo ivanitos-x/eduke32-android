@@ -96,13 +96,17 @@ final class SaveFolderSync {
 
     private static final String[] INFO = {Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_FLAGS};
 
-    private static final class Documents implements SaveDocumentWriter.Folder<Uri> {
+    static final class Documents implements SaveDocumentWriter.Folder<Uri> {
         final ContentResolver resolver;
         final Uri tree, directory;
 
         Documents(Binding binding, Uri directory) {
-            resolver = binding.app.getContentResolver();
-            tree = binding.grant;
+            this(binding.app, binding.grant, directory);
+        }
+
+        Documents(Context context, Uri tree, Uri directory) {
+            resolver = context.getContentResolver();
+            this.tree = tree;
             this.directory = directory;
         }
 

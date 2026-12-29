@@ -918,7 +918,7 @@ public class LauncherActivity extends Activity {
                     }
                     if(!BatchLaunch.scoped(root,n).equals(new File(root.getCanonicalFile(),n)))
                         throw new java.io.IOException("Linked file");
-                    StorageText.saveBatch(target,source,presetBackup.recoveryDirectory());
+                    StorageText.saveBatch(target,source);
                     selectSavedBatch(n);
                     dialog.dismiss();
                     finishSave.run();
@@ -1269,7 +1269,6 @@ public class LauncherActivity extends Activity {
         try {
             if(!ScopedLauncherBackup.activate(this))return;
             new TouchLayoutBackup(this).migrate();
-            ScopedLauncherBackup.saveExistingBatRecovery(this);
         }catch(Exception e){launchError(e.getMessage());}
     }
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -1282,7 +1281,10 @@ public class LauncherActivity extends Activity {
     private void syncPresetBackup() {
         if (presetBackup == null) {
             if (org.libsdl.app.BuildConfig.SAF_EXPERIMENT && ScopedLauncherBackup.enabled(this)) {
-                try { ScopedLauncherBackup.savePresets(this); new TouchLayoutBackup(this).migrate(); }
+                try {
+                    try { ScopedLauncherBackup.savePresets(this); }
+                    finally { new TouchLayoutBackup(this).migrate(); }
+                }
                 catch(Exception error){ if(!backupWarningShown){backupWarningShown=true;Toast.makeText(this,"Scoped backup: "+error.getMessage(),Toast.LENGTH_LONG).show();} }
             }
             return;

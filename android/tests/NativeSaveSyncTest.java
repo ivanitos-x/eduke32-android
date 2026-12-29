@@ -24,6 +24,7 @@ final class NativeSaveSyncTest {
 
     static final class Provider implements SaveDocumentWriter.Folder<Doc> {
         final List<Doc> docs = new ArrayList<>();
+        String publishedName = SLOT;
         boolean interruptedWrite, noRename, refusePublish, refuseRollback, alias, crashAfterPublish, crashAfterRotate;
         int writes, renames;
 
@@ -53,8 +54,8 @@ final class NativeSaveSyncTest {
         }
         @Override public Doc rename(Doc doc, String name) throws IOException {
             ++renames;
-            boolean publishing = doc.name.contains("-ready.") && name.equals(SLOT);
-            boolean rollingBack = doc.name.contains("-previous.") && name.equals(SLOT);
+            boolean publishing = doc.name.contains("-ready.") && name.equals(publishedName);
+            boolean rollingBack = doc.name.contains("-previous.") && name.equals(publishedName);
             if ((publishing && refusePublish) || (rollingBack && refuseRollback)) throw new IOException("provider refused rename");
             docs.remove(doc);
             Doc renamed = new Doc(publishing && alias ? "game0 (1).sav" : name, doc.bytes);
@@ -215,6 +216,39 @@ final class NativeSaveSyncTest {
         newFolder.assertClean();
     }
 
+    static void launcherBackup() throws IOException {
+        String name=ScopedBackupPolicy.currentName("presets");
+        Provider release=new Provider(), debug=new Provider();
+        debug.publishedName=name;
+        Journal releaseJournal=new Journal(), debugJournal=new Journal();
+        File source=Files.write(Path.of("launcher-metadata"),FIRST).toFile();
+        assert releaseJournal.restart(release).publish(source,name);
+        assert debugJournal.restart(debug).publish(source,name);
+        assert debugJournal.restart(debug).publish(source,ScopedBackupPolicy.currentName("layout"));
+        assert !new Journal().restart(debug).publish(source,name); // Matching backup after reinstall and regrant.
+        Files.write(source.toPath(),SECOND);
+        fails(()->new Journal().restart(debug).publish(source,name)); // Different local data after regrant.
+        debug.refusePublish=true;
+        fails(()->debugJournal.restart(debug).publish(source,name));
+        debug.refusePublish=false;
+        debug.crashAfterRotate=true;
+        try { debugJournal.restart(debug).publish(source,name); throw new AssertionError("expected simulated power loss"); }
+        catch(PowerLoss expected) { assert debug.bytes(name)==null; }
+        debug.crashAfterRotate=false;
+        debugJournal.restart(debug).recover();
+        assert Arrays.equals(debug.bytes(name),FIRST);
+        assert debugJournal.restart(debug).publish(source,name);
+        assert Arrays.equals(release.bytes(name),FIRST);
+        assert debug.files().keySet().equals(Set.of("presets.json","touch-layout.json"));
+        debug.assertClean();
+
+        File bat=new File("user.bat");
+        StorageText.saveBatch(bat,"eduke32 -usecwd\n");
+        StorageText.saveBatch(bat,"eduke32 -nosetup\n");
+        assert StorageText.read(bat).equals("eduke32 -nosetup\n");
+        assert !new File("BAT Recovery").exists();
+    }
+
     static void zip(File file, Map<String,byte[]> entries) throws IOException {
         try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(file))) {
             for (Map.Entry<String,byte[]> entry : entries.entrySet()) {
@@ -254,6 +288,7 @@ final class NativeSaveSyncTest {
         archives();
         transactions();
         layoutChange();
+        launcherBackup();
         System.out.println("Six preset formats, legacy markers and ZIP validation, ordinary-file restart and provider failure tests passed");
     }
 }

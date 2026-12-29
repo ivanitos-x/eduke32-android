@@ -93,7 +93,6 @@ final class SafReadTree {
             StringBuilder id=new StringBuilder();
             for(byte value:hash)id.append(String.format(java.util.Locale.ROOT,"%02x",value&255));
             java.io.File dir=new java.io.File(context.getFilesDir(),"saf-bat-recovery");
-            if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cannot create BAT recovery folder");
             return new java.io.File(dir,id+".bat");
         }catch(java.security.NoSuchAlgorithmException e){throw new AssertionError(e);}
     }
@@ -115,17 +114,6 @@ final class SafReadTree {
             out.write(bytes);
         }
         if(!java.util.Arrays.equals(readSmall(target),bytes))throw new IOException("BAT verification failed");
-    }
-    private void backupBatch(String name,byte[] bytes)throws IOException{
-        android.util.AtomicFile file=new android.util.AtomicFile(batchRecovery(name));
-        java.io.FileOutputStream out=file.startWrite();
-        try{out.write(bytes);file.finishWrite(out);}
-        catch(Exception error){file.failWrite(out);throw new IOException("Cannot save BAT recovery",error);}
-        if(!java.util.Arrays.equals(file.readFully(),bytes))throw new IOException("BAT recovery verification failed");
-        if(ScopedLauncherBackup.enabled(context))try{
-            String key=batchRecovery(name).getName().replace(".bat","");
-            ScopedLauncherBackup.store(context,"bat-"+key,bytes);
-        }catch(Exception error){DiagnosticApp.stage("SAF external BAT backup failed: "+error.getMessage());}
     }
     synchronized String recoverBatch(String name)throws IOException{
         if(!name.matches("(?i)[a-z0-9_ .-]+\\.bat"))throw new IOException("Invalid BAT");
@@ -154,7 +142,6 @@ final class SafReadTree {
         }else{
             target=DocumentsContract.buildDocumentUriUsingTree(tree,e.id);
             previous=readSmall(target);
-            backupBatch(name,previous);
         }
         if(target==null)throw new IOException("Cannot save BAT");
         try{
@@ -170,9 +157,8 @@ final class SafReadTree {
                 if(previous!=null)writeVerified(target,previous);
                 else DocumentsContract.deleteDocument(context.getContentResolver(),target);
             }catch(Exception rollback){error.addSuppressed(rollback);}
-            throw new IOException("BAT save failed; existing script recovery retained",error);
+            throw new IOException("BAT save failed",error);
         }finally{cache.clear();}
-        backupBatch(name,bytes);
     }
     ResourceTree resourceTree(){
         return new ResourceTree(){

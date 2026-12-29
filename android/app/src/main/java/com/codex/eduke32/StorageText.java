@@ -41,15 +41,10 @@ final class StorageText {
             throw new AssertionError(e);
         }
     }
-    static void saveBatch(File target,String source,File recovery)throws IOException {
+    static void saveBatch(File target,String source)throws IOException {
         byte[] bytes=source.getBytes(StandardCharsets.UTF_8);
         if(bytes.length>65536)throw new IOException("BAT exceeds 64 KiB");
-        File folder=batchBackups(target.getParentFile(),recovery);
-        if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Cannot create BAT recovery folder in Documents");
-        File backup=new File(folder,target.getName());
-        if(target.exists()) replaceVerified(backup,readBatchBytes(target));
         replaceVerified(target,bytes);
-        replaceVerified(backup,bytes);
     }
     static void restoreBatch(File target,File recovery)throws IOException {
         if(target.exists())throw new IOException("A BAT with that name already exists");

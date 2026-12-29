@@ -3,10 +3,47 @@ package com.codex.eduke32;
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 /** Host-testable restriction and integrity rules for SAF launcher metadata. */
 final class ScopedBackupPolicy {
+    static String currentDirectory(String packageName) {
+        return "com.codex.eduke32".equals(packageName) ? "Launcher" : "Launcher-debug";
+    }
+
+    static String currentName(String kind) throws IOException {
+        if ("presets".equals(kind)) return "presets.json";
+        if ("layout".equals(kind)) return "touch-layout.json";
+        throw new IOException("Unsupported launcher backup file");
+    }
+
+    static <T> T currentFile(Map<String,T> files,String name) throws IOException {
+        T match=null;
+        for(Map.Entry<String,T> entry:files.entrySet())if(entry.getKey().equalsIgnoreCase(name)) {
+            if(match!=null)throw new IOException("Ambiguous "+name+" backup");
+            match=entry.getValue();
+        }
+        return match;
+    }
+
+    interface Read<T> { byte[] read(T source) throws IOException; }
+
+    static <T> byte[] newestSnapshot(String kind,Map<String,T> files,Read<T> read) throws Exception {
+        boolean found=false;
+        for(Map.Entry<String,T> entry:new TreeMap<>(files).descendingMap().entrySet()) {
+            String name=entry.getKey();
+            if(!matches(kind,name))continue;
+            found=true;
+            try {
+                byte[] bytes=read.read(entry.getValue());
+                if(intact(kind,name,bytes))return bytes;
+            } catch(IOException unreadable) { /* Try the next completed historical backup. */ }
+        }
+        if(found)throw new IOException("No intact "+kind+" backup; existing files retained");
+        return null;
+    }
     static boolean allowedRoot(String authority,String documentId) {
         return "com.android.externalstorage.documents".equals(authority)
             && "primary:Documents/EDuke32".equalsIgnoreCase(documentId);
