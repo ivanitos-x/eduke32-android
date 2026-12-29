@@ -42,10 +42,16 @@ with tempfile.TemporaryDirectory() as directory:
                '/DEDUKE_SHARED_OGG_BITWRITER', str(jni / 'core_ogg_bitwriter.cpp')]
     compile_fixture(reference, [*shipped, str(reference / 'core_ogg_framing.cpp')])
     compile_fixture(stage, [*shipped, str(jni / 'core_ogg_framing.cpp'),
-                            '/DEDUKE_SHARED_VORBIS_PCM', str(jni / 'core_vorbis_synthesis.cpp')])
+                            '/DEDUKE_SHARED_VORBIS_PCM', str(jni / 'core_vorbis_synthesis.cpp'),
+                            '/DEDUKE_SHARED_VORBIS_PSY', str(jni / 'core_vorbis_psy.cpp')])
 
     streams = [str(work / name) for name in ('dense-map.ogg', 'sparse-map.ogg')]
     opts = {'cwd': work, 'check': True, 'timeout': 20}
+    for dest in (reference, stage):
+        subprocess.run([str(dest / 'stream.exe'), 'psy', str(dest / 'psy.trace')], **opts)
+    psycho = (reference / 'psy.trace').read_bytes()
+    assert len(psycho) == 221184 and psycho == (stage / 'psy.trace').read_bytes(), 'psychoacoustic mask or MDCT bytes differ'
+    print(f'PASS bitwise psychoacoustic parity with interleaved contexts ({len(psycho)} bytes, SHA-256 {sha256(psycho).hexdigest()})')
     subprocess.run([str(reference / 'stream.exe'), 'encode', *streams], **opts)
     candidate_streams = [str(stage / name) for name in ('dense-map.ogg', 'sparse-map.ogg')]
     subprocess.run([str(stage / 'stream.exe'), 'encode', *candidate_streams], **opts)

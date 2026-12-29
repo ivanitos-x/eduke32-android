@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -615,10 +616,70 @@ void writeBytes(char const *path, Bytes const &bytes)
     output.write(reinterpret_cast<char const *>(bytes.data()), bytes.size());
     require(bool(output), "write fixture");
 }
+
+void psychoacousticScenario(std::ostream &out)
+{
+    vorbis_info_psy_global global{};
+    global.eighth_octave_lines = 8;
+    vorbis_info_psy settings[2]{};
+    vorbis_look_psy look[2]{};
+    for (int context = 0; context < 2; ++context)
+    {
+        auto &v = settings[context];
+        v.noisewindowlo = 0.5f;
+        v.noisewindowhi = 0.8f;
+        v.noisewindowlomin = 3;
+        v.noisewindowhimin = 3;
+        v.noisewindowfixed = context ? 15 : -1;
+        v.ath_adjatt = -18.f;
+        v.ath_maxatt = -96.f;
+        v.max_curve_dB = 90.f;
+        v.tone_abs_limit = -12.f;
+        v.noisemaxsupp = -8.f;
+        for (int band = 0; band < P_BANDS; ++band)
+        {
+            v.toneatt[band] = (band % 5) * 1.25f;
+            for (int curve = 0; curve < P_NOISECURVES; ++curve)
+                v.noiseoff[curve][band] = -curve * 3.f + band * 0.25f;
+        }
+        for (int i = 0; i < NOISE_COMPAND_LEVELS; ++i)
+            v.noisecompand[i] = (i % 7) * 0.65f - 3.f;
+        _vp_psy_init(&look[context], &v, &global, context ? 1024 : 128, context ? 48000 : 22050);
+    }
+
+    for (int frame = 0; frame < 12; ++frame)
+        for (auto &p : look)
+        {
+            std::vector<float> logmdct(p.n), fft(p.n), noise(p.n), tone(p.n), mask(p.n), mdct(p.n);
+            for (int i = 0; i < p.n; ++i)
+            {
+                logmdct[i] = -125.f + ((i * 37 + frame * 7) % 181) * 0.625f;
+                fft[i] = i % 13 == frame ? -10.f : logmdct[i] - 13.f;
+                mdct[i] = (i % 11 - 5) * 0.125f;
+            }
+            _vp_noisemask(&p, logmdct.data(), noise.data());
+            _vp_tonemask(&p, fft.data(), tone.data(), -2.f, frame % 2 ? -20.f : -105.f);
+            _vp_offset_and_mix(&p, noise.data(), tone.data(), frame % P_NOISECURVES,
+                               mask.data(), mdct.data(), logmdct.data());
+            for (auto *values : {&noise, &tone, &mask, &mdct})
+            {
+                require(std::all_of(values->begin(), values->end(), [](float v) { return std::isfinite(v); }), "finite psychoacoustic trace");
+                out.write(reinterpret_cast<char const *>(values->data()), values->size() * sizeof(float));
+            }
+        }
+    for (auto &p : look) _vp_psy_clear(&p);
+}
 }
 
 int main(int argc, char **argv)
 {
+    if (argc == 3 && std::strcmp(argv[1], "psy") == 0)
+    {
+        std::ofstream output(argv[2], std::ios::binary);
+        psychoacousticScenario(output);
+        require(bool(output), "write psychoacoustic trace");
+        return 0;
+    }
     if (argc == 4 && std::strcmp(argv[1], "encode") == 0)
     {
         writeBytes(argv[2], encode(false));

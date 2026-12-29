@@ -9879,6 +9879,34 @@ void _vp_psy_clear(vorbis_look_psy *p){
   }
 }
 
+#ifdef EDUKE_SHARED_VORBIS_PSY
+#include "vorbis_psy_api.h"
+
+void _vp_noisemask(vorbis_look_psy *p, float *logmdct, float *logmask)
+{
+    AndroidVorbis_NoiseMask(p->n, p->bark, logmdct, logmask, p->vi->noisewindowfixed,
+                            p->vi->noisecompand);
+}
+
+void _vp_tonemask(vorbis_look_psy *p, float *logfft, float *logmask,
+                  float global_specmax, float local_specmax)
+{
+    VorbisPsyToneView const view{p->n, p->tonecurves, p->ath, p->octave,
+                               p->firstoc, p->shiftoc, p->eighth_octave_lines,
+                               p->total_octave_lines, p->vi->max_curve_dB,
+                               p->vi->tone_abs_limit, p->vi->ath_adjatt, p->vi->ath_maxatt};
+    AndroidVorbis_ToneMask(&view, logfft, logmask, global_specmax, local_specmax);
+}
+
+void _vp_offset_and_mix(vorbis_look_psy *p, float *noise, float *tone, int offset_select,
+                        float *logmask, float *mdct, float *logmdct)
+{
+    AndroidVorbis_PsyMix(p->n, noise, tone, offset_select, logmask, mdct, logmdct,
+                         p->vi->tone_masteratt[offset_select], p->m_val,
+                         p->noiseoffset[offset_select], p->vi->noisemaxsupp);
+}
+
+#else
 /* octave/(8*eighth_octave_lines) x scale and dB y scale */
 static void seed_curve(float *seed,
                        float **curves,
@@ -10326,6 +10354,8 @@ void _vp_offset_and_mix(vorbis_look_psy *p,
     }
   }
 }
+
+#endif // EDUKE_SHARED_VORBIS_PSY
 
 float _vp_ampmax_decay(float amp,vorbis_dsp_state *vd){
   vorbis_info *vi=vd->vi;
