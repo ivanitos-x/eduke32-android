@@ -1374,11 +1374,23 @@ void polymost_glinit()
       "name": "@blood_root@/build/include/polymer.h",
       "external-contents": "@EDUKE_ROOT@/source/build/include/polymer.h",
       "use-external-name": false
+    },
+    {
+      "type": "file",
+      "name": "@blood_root@/build/include/polymer_shader_bits.h",
+      "external-contents": "@EDUKE_ROOT@/source/build/include/polymer_shader_bits.h",
+      "use-external-name": false
+    },
+    {
+      "type": "file",
+      "name": "@blood_root@/build/include/android_palette_gl.h",
+      "external-contents": "@EDUKE_ROOT@/source/build/include/android_palette_gl.h",
+      "use-external-name": false
     }
   ]
 }
 ]=] @ONLY)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${EDUKE_ROOT}/source/build/include/polymer.h")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${EDUKE_ROOT}/source/build/include/polymer.h" "${EDUKE_ROOT}/source/build/include/polymer_shader_bits.h" "${EDUKE_ROOT}/source/build/include/android_palette_gl.h")
     target_compile_options(nblood PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-ivfsoverlay \"${polymer_header_overlay}\">")
     target_include_directories(nblood PRIVATE "${EDUKE_ROOT}/source/build/src")
     file(READ "${polymer_source}" polymer_contents)
