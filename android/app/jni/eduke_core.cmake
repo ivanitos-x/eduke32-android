@@ -40,6 +40,8 @@ target_sources(eduke_core PRIVATE core_md3_geometry.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/mdsprite.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_MD3_GEOMETRY=1)
 target_sources(eduke_core PRIVATE core_hash.cpp)
+target_sources(eduke_core PRIVATE core_klzw.cpp)
+set_property(SOURCE "${EDUKE_ROOT}/source/build/src/klzw.cpp" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_KLZW=1)
 target_sources(eduke_core PRIVATE core_light_sort.cpp)
 target_sources(eduke_core PRIVATE core_softsurface_blit.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/softsurface.cpp"

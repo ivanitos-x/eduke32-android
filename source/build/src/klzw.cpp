@@ -9,39 +9,33 @@
 #include "compat.h"
 #include "klzw.h"
 
-//Internal LZW variables
-#define LZWSIZE 16384           //Watch out for shorts!
-#define LZWSIZEPAD (LZWSIZE+(LZWSIZE>>4))
-
-// lzwrawbuf LZWSIZE+1 (formerly): see (*) below
-// XXX: lzwrawbuf size increased again :-/
-static char lzwtmpbuf[LZWSIZEPAD], lzwrawbuf[LZWSIZEPAD], lzwcompbuf[LZWSIZEPAD];
-static int16_t lzwbuf2[LZWSIZEPAD], lzwbuf3[LZWSIZEPAD];
-
-
+#include "android_klzw.h"
+#define LZWSIZE ANDROID_KLZW_SIZE
+#define LZWSIZEPAD ANDROID_KLZW_SIZE_PAD
+#if !defined(EDUKE_SHARED_KLZW) || defined(EDUKE_KLZW_IMPLEMENTATION_CORE)
 ////////// CORE COMPRESSION FUNCTIONS //////////
 
-static int32_t lzwcompress(const char *lzwinbuf, int32_t uncompleng, char *lzwoutbuf)
+static int32_t lzwcompress(AndroidKlzwState *state, const char *lzwinbuf, int32_t uncompleng, char *lzwoutbuf)
 {
     int32_t i, addr, addrcnt, *intptr;
     int32_t bytecnt1, bitcnt, numbits, oneupnumbits;
     int16_t *shortptr;
 
-    int16_t *const lzwcodehead = lzwbuf2;
-    int16_t *const lzwcodenext = lzwbuf3;
+    int16_t *const lzwcodehead = state->lzwbuf2;
+    int16_t *const lzwcodenext = state->lzwbuf3;
 
     for (i=255; i>=4; i-=4)
     {
-        lzwtmpbuf[i]   = i,   lzwcodenext[i]   = (i+1)&255;
-        lzwtmpbuf[i-1] = i-1, lzwcodenext[i-1] = (i)  &255;
-        lzwtmpbuf[i-2] = i-2, lzwcodenext[i-2] = (i-1)&255;
-        lzwtmpbuf[i-3] = i-3, lzwcodenext[i-3] = (i-2)&255;
+        state->lzwtmpbuf[i]   = i,   lzwcodenext[i]   = (i+1)&255;
+        state->lzwtmpbuf[i-1] = i-1, lzwcodenext[i-1] = (i)  &255;
+        state->lzwtmpbuf[i-2] = i-2, lzwcodenext[i-2] = (i-1)&255;
+        state->lzwtmpbuf[i-3] = i-3, lzwcodenext[i-3] = (i-2)&255;
         lzwcodehead[i] = lzwcodehead[i-1] = lzwcodehead[i-2] = lzwcodehead[i-3] = -1;
     }
 
     for (; i>=0; i--)
     {
-        lzwtmpbuf[i] = i;
+        state->lzwtmpbuf[i] = i;
         lzwcodenext[i] = (i+1)&255;
         lzwcodehead[i] = -1;
     }
@@ -68,7 +62,7 @@ static int32_t lzwcompress(const char *lzwinbuf, int32_t uncompleng, char *lzwou
             }
 
             newaddr = lzwcodehead[addr];
-            while (lzwtmpbuf[newaddr] != lzwinbuf[bytecnt1])
+            while (state->lzwtmpbuf[newaddr] != lzwinbuf[bytecnt1])
             {
                 if (lzwcodenext[newaddr] < 0)
                 {
@@ -84,7 +78,7 @@ static int32_t lzwcompress(const char *lzwinbuf, int32_t uncompleng, char *lzwou
         }
         while (addr >= 0);
 
-        lzwtmpbuf[addrcnt] = lzwinbuf[bytecnt1];  // XXX: potential oob access of lzwinbuf via (*) above
+        state->lzwtmpbuf[addrcnt] = lzwinbuf[bytecnt1];  // XXX: potential oob access of lzwinbuf via (*) above
         lzwcodehead[addrcnt] = -1;
         lzwcodenext[addrcnt] = -1;
 
@@ -132,7 +126,7 @@ static int32_t lzwcompress(const char *lzwinbuf, int32_t uncompleng, char *lzwou
     return uncompleng+4;
 }
 
-static int32_t lzwuncompress(const char *lzwinbuf, int32_t compleng, char *lzwoutbuf)
+static int32_t lzwuncompress(AndroidKlzwState *state, const char *lzwinbuf, int32_t compleng, char *lzwoutbuf)
 {
     int32_t currstr, numbits, oneupnumbits;
     int32_t i, bitcnt, outbytecnt;
@@ -143,10 +137,10 @@ static int32_t lzwuncompress(const char *lzwinbuf, int32_t compleng, char *lzwou
 
     if (strtot == 0)
     {
-        if (lzwoutbuf==lzwrawbuf && lzwinbuf==lzwcompbuf)
+        if (lzwoutbuf==state->lzwrawbuf && lzwinbuf==state->lzwcompbuf)
         {
-            Bassert((compleng-4)+3+0u < sizeof(lzwrawbuf));
-            Bassert((compleng-4)+3+0u < sizeof(lzwcompbuf)-4);
+            Bassert((compleng-4)+3+0u < sizeof(state->lzwrawbuf));
+            Bassert((compleng-4)+3+0u < sizeof(state->lzwcompbuf)-4);
         }
 
         Bmemcpy(lzwoutbuf, lzwinbuf+4, (compleng-4)+3);
@@ -155,15 +149,15 @@ static int32_t lzwuncompress(const char *lzwinbuf, int32_t compleng, char *lzwou
 
     for (i=255; i>=4; i-=4)
     {
-        lzwbuf2[i]   = lzwbuf3[i]   = i;
-        lzwbuf2[i-1] = lzwbuf3[i-1] = i-1;
-        lzwbuf2[i-2] = lzwbuf3[i-2] = i-2;
-        lzwbuf2[i-3] = lzwbuf3[i-3] = i-3;
+        state->lzwbuf2[i]   = state->lzwbuf3[i]   = i;
+        state->lzwbuf2[i-1] = state->lzwbuf3[i-1] = i-1;
+        state->lzwbuf2[i-2] = state->lzwbuf3[i-2] = i-2;
+        state->lzwbuf2[i-3] = state->lzwbuf3[i-3] = i-3;
     }
 
-    lzwbuf2[i]   = lzwbuf3[i]   = i;
-    lzwbuf2[i-1] = lzwbuf3[i-1] = i-1;
-    lzwbuf2[i-2] = lzwbuf3[i-2] = i-2;
+    state->lzwbuf2[i]   = state->lzwbuf3[i]   = i;
+    state->lzwbuf2[i-1] = state->lzwbuf3[i-1] = i-1;
+    state->lzwbuf2[i-2] = state->lzwbuf3[i-2] = i-2;
 
     currstr = 256; bitcnt = (4<<3); outbytecnt = 0;
     numbits = 8; oneupnumbits = (1<<8);
@@ -178,25 +172,25 @@ static int32_t lzwuncompress(const char *lzwinbuf, int32_t compleng, char *lzwou
         if ((dat&((oneupnumbits>>1)-1)) > ((currstr-1)&((oneupnumbits>>1)-1)))
             { dat &= ((oneupnumbits>>1)-1); bitcnt--; }
 
-        lzwbuf3[currstr] = dat;
+        state->lzwbuf3[currstr] = dat;
 
-        for (leng=0; dat>=256; leng++,dat=lzwbuf3[dat])
-            lzwtmpbuf[leng] = lzwbuf2[dat];
+        for (leng=0; dat>=256; leng++,dat=state->lzwbuf3[dat])
+            state->lzwtmpbuf[leng] = state->lzwbuf2[dat];
 
         lzwoutbuf[outbytecnt++] = dat;
 
         for (i=leng-1; i>=4; i-=4, outbytecnt+=4)
         {
-            lzwoutbuf[outbytecnt]   = lzwtmpbuf[i];
-            lzwoutbuf[outbytecnt+1] = lzwtmpbuf[i-1];
-            lzwoutbuf[outbytecnt+2] = lzwtmpbuf[i-2];
-            lzwoutbuf[outbytecnt+3] = lzwtmpbuf[i-3];
+            lzwoutbuf[outbytecnt]   = state->lzwtmpbuf[i];
+            lzwoutbuf[outbytecnt+1] = state->lzwtmpbuf[i-1];
+            lzwoutbuf[outbytecnt+2] = state->lzwtmpbuf[i-2];
+            lzwoutbuf[outbytecnt+3] = state->lzwtmpbuf[i-3];
         }
 
         for (; i>=0; i--)
-            lzwoutbuf[outbytecnt++] = lzwtmpbuf[i];
+            lzwoutbuf[outbytecnt++] = state->lzwtmpbuf[i];
 
-        lzwbuf2[currstr-1] = dat; lzwbuf2[currstr] = dat;
+        state->lzwbuf2[currstr-1] = dat; state->lzwbuf2[currstr] = dat;
         currstr++;
         if (currstr > oneupnumbits)
             { numbits++; oneupnumbits <<= 1; }
@@ -216,7 +210,7 @@ struct decompress_info
     int32_t kgoal;
 };
 
-static int decompress_part(struct decompress_info * x)
+static int decompress_part(AndroidKlzwState *state, struct decompress_info * x)
 {
     intptr_t const f = x->f;
     auto readfunc = x->readfunc;
@@ -227,16 +221,16 @@ static int decompress_part(struct decompress_info * x)
         return 1;
     leng = B_LITTLE16(leng);
 
-    if (readfunc(f, lzwcompbuf, leng) != leng)
+    if (readfunc(f, state->lzwcompbuf, leng) != leng)
         return 1;
 
-    x->kgoal = lzwuncompress(lzwcompbuf, leng, lzwrawbuf);
+    x->kgoal = lzwuncompress(state, state->lzwcompbuf, leng, state->lzwrawbuf);
 
     return 0;
 }
 
 // Read from 'f' into 'buffer'.
-int32_t klzw_read_compressed(void *buffer, int dasizeof, int count, intptr_t const f, klzw_readfunc readfunc)
+static int32_t klzw_read_impl(AndroidKlzwState *state, void *buffer, int dasizeof, int count, intptr_t const f, klzw_readfunc readfunc)
 {
     char *ptr = (char *)buffer;
 
@@ -250,16 +244,16 @@ int32_t klzw_read_compressed(void *buffer, int dasizeof, int count, intptr_t con
     x.readfunc = readfunc;
     x.f = f;
 
-    if (decompress_part(&x))
+    if (decompress_part(state, &x))
         return -1;
 
-    Bmemcpy(ptr, lzwrawbuf, (int32_t)dasizeof);
+    Bmemcpy(ptr, state->lzwrawbuf, (int32_t)dasizeof);
 
     for (int i=1, k=dasizeof; i<count; i++)
     {
         if (k >= x.kgoal)
         {
-            k = decompress_part(&x);
+            k = decompress_part(state, &x);
             if (k) return -1;
         }
 
@@ -269,15 +263,15 @@ int32_t klzw_read_compressed(void *buffer, int dasizeof, int count, intptr_t con
         {
             for (; j<dasizeof-4; j+=4)
             {
-                ptr[j+dasizeof] = ((ptr[j]+lzwrawbuf[j+k])&255);
-                ptr[j+1+dasizeof] = ((ptr[j+1]+lzwrawbuf[j+1+k])&255);
-                ptr[j+2+dasizeof] = ((ptr[j+2]+lzwrawbuf[j+2+k])&255);
-                ptr[j+3+dasizeof] = ((ptr[j+3]+lzwrawbuf[j+3+k])&255);
+                ptr[j+dasizeof] = ((ptr[j]+state->lzwrawbuf[j+k])&255);
+                ptr[j+1+dasizeof] = ((ptr[j+1]+state->lzwrawbuf[j+1+k])&255);
+                ptr[j+2+dasizeof] = ((ptr[j+2]+state->lzwrawbuf[j+2+k])&255);
+                ptr[j+3+dasizeof] = ((ptr[j+3]+state->lzwrawbuf[j+3+k])&255);
             }
         }
 
         for (; j<dasizeof; j++)
-            ptr[j+dasizeof] = ((ptr[j]+lzwrawbuf[j+k])&255);
+            ptr[j+dasizeof] = ((ptr[j]+state->lzwrawbuf[j+k])&255);
 
         k += dasizeof;
         ptr += dasizeof;
@@ -296,9 +290,9 @@ struct compress_info
     int32_t k;
 };
 
-static void compress_part(struct compress_info * x)
+static void compress_part(AndroidKlzwState *state, struct compress_info * x)
 {
-    const int16_t leng = (int16_t)lzwcompress(lzwrawbuf, x->k, lzwcompbuf);
+    const int16_t leng = (int16_t)lzwcompress(state, state->lzwrawbuf, x->k, state->lzwcompbuf);
     const int16_t swleng = B_LITTLE16(leng);
 
     intptr_t const f = x->f;
@@ -307,11 +301,11 @@ static void compress_part(struct compress_info * x)
     x->k = 0;
 
     writefunc(f, &swleng, sizeof(swleng));
-    writefunc(f, lzwcompbuf, leng);
+    writefunc(f, state->lzwcompbuf, leng);
 }
 
 // Write from 'buffer' to 'f'.
-void klzw_write_compressed(const void * const buffer, int dasizeof, int count, intptr_t const f, klzw_writefunc writefunc)
+static void klzw_write_impl(AndroidKlzwState *state, const void * const buffer, int dasizeof, int count, intptr_t const f, klzw_writefunc writefunc)
 {
     char const *ptr = (char const *)buffer;
 
@@ -321,14 +315,14 @@ void klzw_write_compressed(const void * const buffer, int dasizeof, int count, i
         dasizeof = 1;
     }
 
-    Bmemcpy(lzwrawbuf, ptr, (int32_t)dasizeof);
+    Bmemcpy(state->lzwrawbuf, ptr, (int32_t)dasizeof);
 
     struct compress_info x;
     x.writefunc = writefunc;
     x.f = f;
 
     if ((x.k = dasizeof) > LZWSIZE-dasizeof)
-        compress_part(&x);
+        compress_part(state, &x);
 
     for (int i=1; i<count; i++)
     {
@@ -338,22 +332,53 @@ void klzw_write_compressed(const void * const buffer, int dasizeof, int count, i
         {
             for (; j<dasizeof-4; j+=4)
             {
-                lzwrawbuf[j+x.k] = ((ptr[j+dasizeof]-ptr[j])&255);
-                lzwrawbuf[j+1+x.k] = ((ptr[j+1+dasizeof]-ptr[j+1])&255);
-                lzwrawbuf[j+2+x.k] = ((ptr[j+2+dasizeof]-ptr[j+2])&255);
-                lzwrawbuf[j+3+x.k] = ((ptr[j+3+dasizeof]-ptr[j+3])&255);
+                state->lzwrawbuf[j+x.k] = ((ptr[j+dasizeof]-ptr[j])&255);
+                state->lzwrawbuf[j+1+x.k] = ((ptr[j+1+dasizeof]-ptr[j+1])&255);
+                state->lzwrawbuf[j+2+x.k] = ((ptr[j+2+dasizeof]-ptr[j+2])&255);
+                state->lzwrawbuf[j+3+x.k] = ((ptr[j+3+dasizeof]-ptr[j+3])&255);
             }
         }
 
         for (; j<dasizeof; j++)
-            lzwrawbuf[j+x.k] = ((ptr[j+dasizeof]-ptr[j])&255);
+            state->lzwrawbuf[j+x.k] = ((ptr[j+dasizeof]-ptr[j])&255);
 
         if ((x.k += dasizeof) > LZWSIZE-dasizeof)
-            compress_part(&x);
+            compress_part(state, &x);
 
         ptr += dasizeof;
     }
 
     if (x.k > 0)
-        compress_part(&x);
+        compress_part(state, &x);
 }
+
+#endif // local or shared implementations
+
+#ifdef EDUKE_KLZW_IMPLEMENTATION_CORE
+extern "C" int32_t AndroidKlzw_Read(AndroidKlzwState *state, void *buf, int width, int count, intptr_t file, klzw_readfunc read)
+{
+    return klzw_read_impl(state, buf, width, count, file, read);
+}
+extern "C" void AndroidKlzw_Write(AndroidKlzwState *state, void const *buf, int width, int count, intptr_t file, klzw_writefunc write)
+{
+    klzw_write_impl(state, buf, width, count, file, write);
+}
+#else
+static AndroidKlzwState klzwState;
+int32_t klzw_read_compressed(void *buf, int width, int count, intptr_t file, klzw_readfunc read)
+{
+#ifdef EDUKE_SHARED_KLZW
+    return AndroidKlzw_Read(&klzwState, buf, width, count, file, read);
+#else
+    return klzw_read_impl(&klzwState, buf, width, count, file, read);
+#endif
+}
+void klzw_write_compressed(void const *buf, int width, int count, intptr_t file, klzw_writefunc write)
+{
+#ifdef EDUKE_SHARED_KLZW
+    AndroidKlzw_Write(&klzwState, buf, width, count, file, write);
+#else
+    klzw_write_impl(&klzwState, buf, width, count, file, write);
+#endif
+}
+#endif
