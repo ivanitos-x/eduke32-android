@@ -45,7 +45,8 @@ with tempfile.TemporaryDirectory() as directory:
                             '/DEDUKE_SHARED_VORBIS_PCM', str(jni / 'core_vorbis_synthesis.cpp'),
                             '/DEDUKE_SHARED_VORBIS_PSY', str(jni / 'core_vorbis_psy.cpp'),
                             str(jni / 'core_vorbis_tone_setup.cpp'), '/DEDUKE_SHARED_VORBIS_LPC',
-                            str(jni / 'core_vorbis_lpc.cpp')])
+                            str(jni / 'core_vorbis_lpc.cpp'), '/DEDUKE_SHARED_VORBIS_STATICBOOK',
+                            str(jni / 'core_vorbis_staticbook.cpp')])
 
     streams = [str(work / name) for name in ('dense-map.ogg', 'sparse-map.ogg')]
     opts = {'cwd': work, 'check': True, 'timeout': 20}
@@ -77,3 +78,12 @@ with tempfile.TemporaryDirectory() as directory:
         raise AssertionError(f'decoded PCM or stream status differs at trace offset {offset}')
     print(f'PASS exact Ogg bit packing, framing, PCM, seeking and stream status ({len(traces[0])} bytes, '
           f'SHA-256 {sha256(traces[0]).hexdigest()})')
+
+    books = []
+    for dest in (reference,stage):
+        trace = dest / 'book.trace'
+        subprocess.run([str(dest / 'stream.exe'), 'book', str(trace)], **opts)
+        books.append(trace.read_bytes())
+    assert books[0] and books[0] == books[1], 'staticbook exact packet and cursor trace differs'
+    print(f'PASS 405 staticbook headers, 1620 valid/truncated cursor checks, exact bytes and fields '
+          f'({len(books[0])} bytes, SHA-256 {sha256(books[0]).hexdigest()})')

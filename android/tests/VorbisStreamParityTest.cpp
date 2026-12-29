@@ -524,6 +524,72 @@ void codebookErrors(std::ofstream &output)
     }
 }
 
+
+void staticbookScenario(std::ofstream &output)
+{
+    int cases=0;
+    for (long entries : {4L, 8L, 16L, 32L, 64L})
+    for (long dim : {1L, 2L, 3L})
+    for (int kind=0;kind<3;++kind)
+    for (int map=0;map<3;++map)
+    for (int quantBits : {1,4,16})
+    {
+        std::vector<char> lengths(entries);
+        for (int i=0;i<entries;++i)
+            lengths[i]=kind==0?char(6+i/(entries/4)):kind==1?char(6+(i%3)):
+                       (i%7==0?char(0):char(6+(i%3)));
+        static_codebook config{};
+        config.entries=entries;config.dim=dim;config.lengthlist=lengths.data();
+        config.maptype=map;config.q_min=0x40900000L;config.q_delta=0x40800000L;
+        config.q_quant=quantBits;config.q_sequencep=cases&1;
+        std::vector<long> values(entries*dim);
+        for (int i=0;i<entries*dim;++i) values[i]=(i*13+cases)&((1u<<quantBits)-1);
+        config.quantlist=values.data();
+        oggpack_buffer writer{};
+        oggpack_writeinit(&writer);
+        // Include a variable bit offset and a sentinel after the book.
+        int const offset=cases%8;
+        oggpack_write(&writer,0,offset);
+        require(vorbis_staticbook_pack(&config,&writer)==0,"pack staticbook");
+        long const bits=oggpack_bits(&writer);
+        oggpack_write(&writer,0x15,5);
+        oggpack_write(&writer,0,16);
+        long const bytes=oggpack_bytes(&writer);
+        emit(output,bits);
+        output.write(reinterpret_cast<char const*>(oggpack_get_buffer(&writer)),bytes);
+        for(long cap : {bytes,bits/8-1,bits/16,1L})
+        {
+            oggpack_buffer reader{};
+            oggpack_readinit(&reader,oggpack_get_buffer(&writer),cap);
+            oggpack_adv(&reader,offset);
+            static_codebook *book=vorbis_staticbook_unpack(&reader);
+            emit(output,int(book!=nullptr));emit(output,oggpack_bits(&reader));
+            if(book)
+            {
+                emit(output,book->dim);emit(output,book->entries);emit(output,book->maptype);
+                emit(output,book->q_min);emit(output,book->q_delta);emit(output,book->q_quant);
+                emit(output,book->q_sequencep);
+                output.write(book->lengthlist,book->entries);
+                int const count=book->maptype==1?_book_maptype1_quantvals(book):
+                    book->maptype==2?book->entries*book->dim:0;
+                if(count) output.write(reinterpret_cast<char const*>(book->quantlist),count*sizeof(long));
+                if(cap==bytes)
+                {
+                    require(book->entries==entries && book->dim==dim && book->maptype==map &&
+                        !std::memcmp(book->lengthlist,lengths.data(),entries),"complete book contents");
+                    require(oggpack_bits(&reader)==bits && oggpack_read(&reader,5)==0x15,"cursor exact");
+                    if(count) require(!std::memcmp(book->quantlist,values.data(),count*sizeof(long)),"quantized values");
+                }
+                vorbis_staticbook_destroy(book);
+            }
+            else if(cap==bytes) { std::fprintf(stderr,"case=%d entries=%ld dim=%ld kind=%d map=%d quant=%d offset=%d bits=%ld bytes=%ld\n",cases,entries,dim,kind,map,quantBits,offset,bits,bytes); require(false,"valid book accepted"); }
+        }
+        oggpack_writeclear(&writer);
+        ++cases;
+    }
+    require(cases==405,"staticbook cases");
+}
+
 long decodeBlock(Decoder &decoder, std::ofstream &output, int cap, bool &nonzero)
 {
     float **pcm = nullptr;
@@ -743,6 +809,13 @@ int main(int argc, char **argv)
     {
         writeBytes(argv[2], encode(false));
         writeBytes(argv[3], encode(true));
+        return 0;
+    }
+    if (argc == 3 && std::strcmp(argv[1], "book") == 0)
+    {
+        std::ofstream trace(argv[2], std::ios::binary);
+        staticbookScenario(trace);
+        require(bool(trace), "staticbook trace");
         return 0;
     }
     require(argc == 5 && std::strcmp(argv[1], "decode") == 0, "fixture mode");
