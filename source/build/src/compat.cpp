@@ -31,6 +31,11 @@
 
 #include "baselayer.h"
 #include "vfs.h"
+#if defined(EDUKE_SHARED_COMPAT_PATH)
+#include "android_compat_path.h"
+#else
+#include "compat_path_kernel.inc"
+#endif
 
 ////////// PANICKING ALLOCATION FUNCTIONS //////////
 
@@ -189,49 +194,16 @@ char *Bgetappdir(void)
 
 int32_t Bcorrectfilename(char *filename, int32_t removefn)
 {
-    char *fn = Xstrdup(filename);
-    char *tokarr[64], *first, *next = NULL;
-
-    for (first=fn; *first; first++)
-    {
 #ifdef _WIN32
-        if (*first == '\\') *first = '/';
+    constexpr int32_t windowsSlashes = 1;
+#else
+    constexpr int32_t windowsSlashes = 0;
 #endif
-    }
-
-    int leadslash = (*fn == '/');
-    int trailslash = (first>fn && first[-1] == '/');
-    int ntok = 0;
-
-    first = fn;
-    do
-    {
-        char *token = Bstrtoken(first, "/", &next, 1);
-        first = NULL;
-        if (!token) break;
-        else if (token[0] == 0) continue;
-        else if (token[0] == '.' && token[1] == 0) continue;
-        else if (token[0] == '.' && token[1] == '.' && token[2] == 0) ntok = max(0,ntok-1);
-        else tokarr[ntok++] = token;
-    }
-    while (1);
-
-    if (!trailslash && removefn) { ntok = max(0,ntok-1); trailslash = 1; }
-    if (ntok == 0 && trailslash && leadslash) trailslash = 0;
-
-    first = filename;
-    if (leadslash) *(first++) = '/';
-    for (int i=0; i<ntok; i++)
-    {
-        if (i>0) *(first++) = '/';
-        for (char *token=tokarr[i]; *token; token++)
-            *(first++) = *token;
-    }
-    if (trailslash) *(first++) = '/';
-    *(first++) = 0;
-
-    Xfree(fn);
-    return 0;
+#if defined(EDUKE_SHARED_COMPAT_PATH)
+    return AndroidCompatCorrectFilename(filename, removefn, windowsSlashes);
+#else
+    return compatCorrectFilename(filename, removefn, windowsSlashes);
+#endif
 }
 
 #ifndef USE_PHYSFS
@@ -473,36 +445,11 @@ int32_t Bclosedir(BDIR *dir)
 
 char *Bstrtoken(char *s, const char *delim, char **ptrptr, int chop)
 {
-    if (!ptrptr)
-        return NULL;
-
-    char *p = s ? s : *ptrptr;
-
-    if (!p)
-        return NULL;
-
-    while (*p != 0 && Bstrchr(delim, *p)) p++;
-
-    if (*p == 0)
-    {
-        *ptrptr = NULL;
-        return NULL;
-    }
-
-    char * const start = p;
-
-    while (*p != 0 && !Bstrchr(delim, *p)) p++;
-
-    if (*p == 0)
-        *ptrptr = NULL;
-    else
-    {
-        if (chop)
-            *(p++) = 0;
-        *ptrptr = p;
-    }
-
-    return start;
+#if defined(EDUKE_SHARED_COMPAT_PATH)
+    return AndroidCompatStrToken(s, delim, ptrptr, chop);
+#else
+    return compatStrToken(s, delim, ptrptr, chop);
+#endif
 }
 
 char *Bstrtolower(char *str)

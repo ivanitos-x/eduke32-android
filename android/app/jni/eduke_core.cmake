@@ -62,6 +62,9 @@ set_property(SOURCE "${EDUKE_ROOT}/source/build/src/pragmas.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_PRAGMA_MEMORY=1)
 target_sources(eduke_core PRIVATE core_script_preparse.cpp core_script_lexer.cpp)
 target_sources(eduke_core PRIVATE core_script_parse.cpp)
+target_sources(eduke_core PRIVATE core_compat_path.cpp)
+set_property(SOURCE "${EDUKE_ROOT}/source/build/src/compat.cpp"
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_COMPAT_PATH=1)
 set_property(SOURCE "${EDUKE_ROOT}/source/mact/src/scriplib.cpp" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_SCRIPT_PARSE=1)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/scriptfile.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_SCRIPT_PREPARSE=1)
