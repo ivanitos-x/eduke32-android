@@ -36,6 +36,9 @@ target_sources(eduke_core PRIVATE core_vorbis_synthesis.cpp core_vorbis_psy.cpp 
 target_sources(eduke_core PRIVATE core_vorbis_lpc.cpp)
 target_sources(eduke_core PRIVATE core_ogg_framing.cpp)
 target_sources(eduke_core PRIVATE core_ogg_bitwriter.cpp)
+target_sources(eduke_core PRIVATE core_palette_surface_init.cpp)
+set_property(SOURCE "${EDUKE_ROOT}/source/build/src/glsurface.cpp"
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_PALETTE_SURFACE_INIT=1)
 target_sources(eduke_core PRIVATE core_md3_bounds.cpp)
 target_sources(eduke_core PRIVATE core_md3_geometry.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/mdsprite.cpp"
