@@ -20,6 +20,7 @@ Ken Silverman's official web site: http://www.advsys.net/ken
 #ifdef __ANDROID__
 #include "android_texture_mip.h"
 #include "android_art_expand.h"
+#include "android_texture_prep.h"
 #endif
 #include "microprofile.h"
 #include "tilepacker.h"
@@ -1516,6 +1517,14 @@ static void resizeglcheck(void)
     if (!nofog) polymost_setFogEnabled(true);
 }
 
+#if defined(__ANDROID__) && defined(EDUKE_SHARED_TEXTURE_PREP)
+static void fixtransparency(coltype *dapic, vec2_t dasiz, vec2_t dasiz2, int32_t dameth)
+{
+    static_assert(sizeof(coltype) == 4 && offsetof(coltype, a) == 3);
+    EDukeTextureFixTransparency(dapic, dasiz.x, dasiz.y, dasiz2.x, dasiz2.y,
+                                (dameth & DAMETH_MASKPROPS) != 0, (dameth & DAMETH_CLAMPED) != 0);
+}
+#else
 static void fixtransparency(coltype *dapic, vec2_t dasiz, vec2_t dasiz2, int32_t dameth)
 {
     if (!(dameth & DAMETH_MASKPROPS))
@@ -1561,6 +1570,7 @@ static void fixtransparency(coltype *dapic, vec2_t dasiz, vec2_t dasiz2, int32_t
         }
     }
 }
+#endif
 
 #if defined EDUKE32_GLES
 // sorted first in increasing order of size, then in decreasing order of quality
@@ -2670,6 +2680,10 @@ int32_t gloadtile_hi(int32_t dapic, int32_t dapalnum, int32_t facen, hicreplctyp
             hasalpha = (al != 255);
             onebitalpha &= hasalpha;
 
+#if defined(__ANDROID__) && defined(EDUKE_SHARED_TEXTURE_PREP)
+            EDukeTexturePrepareReplacement(pic, tsiz.x, tsiz.y, siz.x, siz.y,
+                                           (!(dameth & DAMETH_CLAMPED)) || facen, !glinfo.bgra);
+#else
             if ((!(dameth & DAMETH_CLAMPED)) || facen) //Duplicate texture pixels (wrapping tricks for non power of 2 texture sizes)
             {
                 if (siz.x > tsiz.x)  // Copy left to right
@@ -2687,6 +2701,7 @@ int32_t gloadtile_hi(int32_t dapic, int32_t dapalnum, int32_t facen, hicreplctyp
                 for (bssize_t i=siz.x*siz.y, j=0; j<i; j++)
                     swapchar(&pic[j].r, &pic[j].b);
             }
+#endif
 
             // end CODEDUP
 

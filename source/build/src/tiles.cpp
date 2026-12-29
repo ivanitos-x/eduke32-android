@@ -824,6 +824,14 @@ vec2_16_t tileGetSize(int16_t tileNum)
 }
 
 // Assumes pic has been initialized to zero.
+#if defined(__ANDROID__) && defined(EDUKE_SHARED_TEXTURE_PREP)
+#include "android_texture_prep.h"
+void artConvertRGB(palette_t * const pic, uint8_t const * const buf, int32_t const bufsizx, int32_t const sizx, int32_t const sizy)
+{
+    static_assert(sizeof(palette_t) == 4 && offsetof(palette_t, f) == 3);
+    EDukeTextureConvertArtRGB(pic, buf, palette, bufsizx, sizx, sizy);
+}
+#else
 void artConvertRGB(palette_t * const pic, uint8_t const * const buf, int32_t const bufsizx, int32_t const sizx, int32_t const sizy)
 {
     for (bssize_t y = 0; y < sizy; ++y)
@@ -847,6 +855,7 @@ void artConvertRGB(palette_t * const pic, uint8_t const * const buf, int32_t con
         }
     }
 }
+#endif
 
 //
 // allocatepermanenttile

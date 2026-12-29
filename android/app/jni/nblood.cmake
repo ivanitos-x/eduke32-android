@@ -94,6 +94,44 @@ set_property(SOURCE "${blood_script_generated}" APPEND PROPERTY COMPILE_DEFINITI
 set_property(SOURCE "${blood_script_generated}" APPEND PROPERTY COMPILE_OPTIONS "-idirafter${EDUKE_ROOT}/source/build/include")
 list(REMOVE_ITEM blood_engine "${blood_scriptfile}")
 list(APPEND blood_engine "${blood_script_generated}")
+# Only the pure ART conversion kernel is shared; NBlood owns its tile/palette state.
+set(blood_tiles "${blood_root}/build/src/tiles.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${blood_tiles}")
+file(READ "${blood_tiles}" blood_tiles_text)
+string(REPLACE "\r\n" "\n" blood_tiles_text "${blood_tiles_text}")
+# Replace only hash-pinned CPU preparation blocks; preserve native state and all other source.
+function(texture_prep_replace variable marker ending suffix expected replacement)
+    string(FIND "${${variable}}" "${marker}" begin)
+    if(begin LESS 0)
+        message(FATAL_ERROR "Missing pinned texture preparation block ${marker}")
+    endif()
+    string(SUBSTRING "${${variable}}" ${begin} -1 tail)
+    string(FIND "${tail}" "${ending}" size)
+    if(size LESS 0)
+        message(FATAL_ERROR "Unterminated pinned texture preparation block ${marker}")
+    endif()
+    math(EXPR size "${size} + ${suffix}")
+    string(SUBSTRING "${tail}" 0 ${size} original)
+    string(SHA256 actual "${original}")
+    if(NOT actual STREQUAL expected)
+        message(FATAL_ERROR "Revalidate NBlood texture preparation block ${marker}")
+    endif()
+    string(REPLACE "${original}" "${replacement}" result "${${variable}}")
+    set(${variable} "${result}" PARENT_SCOPE)
+endfunction()
+
+texture_prep_replace(blood_tiles_text "void artConvertRGB(" "\n}\n" 2
+    "1f479e78b811cce8572c90b126bdcd389535e431c27d1aceb9f5275766ba6b06"
+    [=[void artConvertRGB(palette_t * const pic, uint8_t const * const buf, int32_t const bufsizx, int32_t const sizx, int32_t const sizy)
+{
+    static_assert(sizeof(palette_t) == 4 && offsetof(palette_t, f) == 3);
+    EDukeTextureConvertArtRGB(pic, buf, palette, bufsizx, sizx, sizy);
+}]=])
+set(blood_tiles_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-tiles.cpp")
+file(CONFIGURE OUTPUT "${blood_tiles_generated}" CONTENT "#include \"${EDUKE_ROOT}/source/build/include/android_texture_prep.h\"\n${blood_tiles_text}" @ONLY)
+set_property(SOURCE "${blood_tiles_generated}" APPEND PROPERTY COMPILE_OPTIONS "-iquote${blood_root}/build/src")
+list(REMOVE_ITEM blood_engine "${blood_tiles}")
+list(APPEND blood_engine "${blood_tiles_generated}")
 list(FILTER blood_engine EXCLUDE REGEX "/(build|config|rawinput|winlayer|sdlayer12|sdlkeytrans|startgtk[.]editor|startwin[.]editor|winbits|wiibits|gtkbits|dynamicgtk|animvpx|engine|glbuild|glsurface|mdsprite|polymer|polymost|tilepacker|voxmodel|sdlayer|baselayer|palette)[.]cpp$")
 include("${CMAKE_CURRENT_LIST_DIR}/nblood_saf.cmake")
 file(GLOB blood_game CONFIGURE_DEPENDS "${blood_root}/blood/src/*.cpp")
@@ -1358,6 +1396,21 @@ void polymost_glinit()
     endif()
     string(REPLACE "${art_polymost_contents}" "${art_mip_source_text}" polymost_contents "${polymost_contents}")
     set(polymost_contents "#include \"${EDUKE_ROOT}/source/build/include/android_art_expand.h\"\n${polymost_contents}")
+    # Match the exact upstream bulk CPU texture preparation blocks.
+    texture_prep_replace(polymost_contents "static void fixtransparency(" "\n}\n" 2
+        "709cc82cc8096e2d731b15df101d44e05c6882754124a172a05a9f57a260f725"
+        [=[static void fixtransparency(coltype *dapic, vec2_t dasiz, vec2_t dasiz2, int32_t dameth)
+{
+    static_assert(sizeof(coltype) == 4 && offsetof(coltype, a) == 3);
+    EDukeTextureFixTransparency(dapic, dasiz.x, dasiz.y, dasiz2.x, dasiz2.y,
+                                (dameth & DAMETH_MASKPROPS) != 0, (dameth & DAMETH_CLAMPED) != 0);
+}]=])
+    texture_prep_replace(polymost_contents "            if ((!(dameth & DAMETH_CLAMPED)) || facen) //Duplicate texture pixels"
+        "\n\n            // end CODEDUP" 0
+        "61df3873d791cd9ea1144b0356aa24c35f0df36c96b628367e2a94cc370b160b"
+        [=[            EDukeTexturePrepareReplacement(pic, tsiz.x, tsiz.y, siz.x, siz.y,
+                                           (!(dameth & DAMETH_CLAMPED)) || facen, !glinfo.bgra);]=])
+    set(polymost_contents "#include \"${EDUKE_ROOT}/source/build/include/android_texture_prep.h\"\n${polymost_contents}")
     set(polymost_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-polymost.cpp")
     nblood_diagnostics(polymost_contents)
     file(CONFIGURE OUTPUT "${polymost_generated}" CONTENT "${polymost_contents}" @ONLY)
