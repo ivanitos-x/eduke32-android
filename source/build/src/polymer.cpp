@@ -2118,6 +2118,10 @@ void                polymer_drawmaskwall(int32_t damaskwallcnt)
     buildgl_setDisabled(GL_CULL_FACE);
 }
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+__attribute__((visibility("hidden"))) bool SW_DrawPolymerLegacyVoxel(tspriteptr_t, int artTile);
+#endif
+
 void                polymer_drawsprite(int32_t snum)
 {
     int32_t         i, j, cs;
@@ -2151,6 +2155,9 @@ void                polymer_drawsprite(int32_t snum)
     int const spritenum = tspr->owner;
     if ((unsigned)spritenum >= MAXSPRITES+MAXUNIQHUDID || (unsigned)tspr->sectnum >= (unsigned)numsectors) return;
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+    int const artTile = tspr->picnum;
+#endif
     tileUpdatePicnum(&tspr->picnum, (unsigned)spritenum < MAXSPRITES ? spritenum+32768 : 0);
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
     if (cameraTrace) cameraTrace->route = unsigned(tspr->picnum) - 3830u < 8 ? "model-or-empty" : "remap";
@@ -2169,6 +2176,9 @@ void                polymer_drawsprite(int32_t snum)
         if ((unsigned)voxelId < MAXVOXELS && polymer_voxdraw(voxmodels[voxelId], tspr, voxelId))
             return;
     }
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+    if ((!depth || mirrors[depth-1].plane) && SW_DrawPolymerLegacyVoxel(tspr, artTile)) return;
+#endif
 
     if (usemodels && tile2model[pTile].modelid >= 0 &&
         tile2model[pTile].framenum >= 0 &&

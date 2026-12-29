@@ -1200,7 +1200,8 @@ public class LauncherActivity extends Activity {
                 DirectGameStorage.checkWritable(profile);
             }
             if(plan.scoped){
-                SaveFolderSync.prepareScoped(this,plan.game,Uri.parse(plan.scopedUri),plan.profile,plan.addon.id.equals("original"));
+                SaveFolderSync.prepareScoped(this,plan.game,Uri.parse(plan.scopedUri),plan.profile,
+                        plan.game==GamePreset.NBLOOD || plan.addon.id.equals("original"));
                 try{android.system.Os.symlink(new File(baseConfigDir(),"GeneralUser GS SoftSynth v1.44.sf2").getAbsolutePath(),
                         new File(plan.profile,"generaluser.sf2").getAbsolutePath());}
                 catch(android.system.ErrnoException e){if(e.errno!=android.system.OsConstants.EEXIST)throw e;}

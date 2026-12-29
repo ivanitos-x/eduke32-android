@@ -415,6 +415,35 @@ foreach(source build/src/palette mact/src/control audiolib/src/driver_sdl audiol
             message(FATAL_ERROR "NBlood player interaction hook no longer matches")
         endif()
     elseif(source_name STREQUAL "menu")
+        string(REPLACE "short gQuickLoadSlot = -1;" "__attribute__((visibility(\"hidden\"))) bool NBloodMenuSavePath(char *, size_t, int, bool);\n__attribute__((visibility(\"hidden\"))) bool NBloodWriteMenuSave(char *);\nshort gQuickLoadSlot = -1;" source_contents "${source_contents}")
+        foreach(slot nSlot gQuickSaveSlot)
+            string(REPLACE "G_ModDirSnprintf(strSaveGameName, BMAX_PATH, \"game00%02d.sav\", ${slot})"
+                "!NBloodMenuSavePath(strSaveGameName, BMAX_PATH, ${slot}, true)" source_contents "${source_contents}")
+        endforeach()
+        foreach(slot nSlot gQuickLoadSlot)
+            string(REPLACE "G_ModDirSnprintf(strLoadGameName, BMAX_PATH, \"game00%02d.sav\", ${slot})"
+                "!NBloodMenuSavePath(strLoadGameName, BMAX_PATH, ${slot}, false)" source_contents "${source_contents}")
+        endforeach()
+        string(REPLACE "    gSaveGameNum = nSlot;\n    gQuickSaveSlot = nSlot;\n    LoadSave::SaveGame(strSaveGameName);" [=[
+    if (!NBloodWriteMenuSave(strSaveGameName))
+    {
+        gGameMenuMgr.Deactivate();
+        viewSetMessage("Could not save game");
+        return;
+    }
+    gSaveGameNum = nSlot;
+    gQuickSaveSlot = nSlot;]=] source_contents "${source_contents}")
+        string(REPLACE "    LoadSave::SaveGame(strSaveGameName);" [=[
+    if (!NBloodWriteMenuSave(strSaveGameName))
+    {
+        gGameMenuMgr.Deactivate();
+        viewSetMessage("Could not save game");
+        return;
+    }]=] source_contents "${source_contents}")
+        if(source_contents MATCHES "G_ModDirSnprintf\\(str(Save|Load)GameName" OR source_contents MATCHES "LoadSave::SaveGame\\(strSaveGameName" OR
+           NOT source_contents MATCHES "NBloodWriteMenuSave\\(strSaveGameName")
+            message(FATAL_ERROR "NBlood save slot routing did not match pinned menu source")
+        endif()
         string(REPLACE "    \"240 FPS\"\n};" "    \"240 FPS\", \"UNLIMITED\"\n};" source_contents "${source_contents}")
         string(REPLACE "    240\n};" "    240, -2\n};" source_contents "${source_contents}")
         string(REPLACE "pzFrameLimitStrings, 8, 0" "pzFrameLimitStrings, ARRAY_SIZE(nFrameLimitValues), 0" source_contents "${source_contents}")
@@ -674,6 +703,11 @@ void PolymerRORCallback]=] source_contents "${source_contents}")
         string(REPLACE "gEpisodeCount = i;" "gEpisodeCount = i;\n    appendCryptic();" source_contents "${source_contents}")
         string(REPLACE "void levelAddUserMap(const char *pzMap)\n{" "void levelAddUserMap(const char *pzMap)\n{\n    if (selectActiveCampaignMap(pzMap) || selectCrypticMap(pzMap)) return;" source_contents "${source_contents}")
     elseif(source_name STREQUAL "loadsave")
+        string(REPLACE "void LoadSavedInfo(void)\n{" "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_scoped_saves.inc\"\nvoid LoadSavedInfo(void)\n{\n    if (NBloodLoadScopedSaveHeaders()) return;"
+            source_contents "${source_contents}")
+        if(NOT source_contents MATCHES "NBloodLoadScopedSaveHeaders\\(\\)")
+            message(FATAL_ERROR "NBlood save discovery hook did not match pinned source")
+        endif()
         string(REPLACE "    InitSectorFX();" "    extern void androidEpisodeArt(const GAMEOPTIONS &);\n    androidEpisodeArt(gGameOptions);\n    InitSectorFX();" source_contents "${source_contents}")
     elseif(source_name STREQUAL "sound")
         string(REPLACE "    InitMusicDevice();" "    InitMusicDevice();\n    LOG_F(INFO, \"Blood MIDI device=%d FX=%d music=%d\", int(MIDI_GetDevice()), FXVolume, MusicVolume);" source_contents "${source_contents}")

@@ -33,6 +33,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "names2.h"
 #include "jnames.h"
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(POLYMER)
+#include "mdsprite.h"
 #include "polymer.h"
 #endif
 #include "panel.h"
@@ -1254,6 +1255,31 @@ DoAutoSize(tspriteptr_t tspr)
 
 // Rotation angles for sprites
 short rotang = 0;
+
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(POLYMER)
+__attribute__((visibility("hidden")))
+bool SW_DrawPolymerLegacyVoxel(tspriteptr_t sprite, int artTile)
+{
+    if (!usevoxels || unsigned(sprite->owner) >= MAXSPRITES || unsigned(artTile) >= MAXTILES ||
+        unsigned(sprite->picnum) >= MAXTILES || (spriteext[sprite->owner].flags & SPREXT_NOTMD) ||
+        (!gs.Voxels && artTile != 764) || (sprite->clipdist & TSPR_FLAGS_SLAB) ||
+        tiletovox[artTile] >= 0 || tiletovox[sprite->picnum] >= 0)
+        return false;
+
+    if (usemodels && (md_tilehasmodel(artTile, 0) >= 0 || md_tilehasmodel(sprite->picnum, sprite->pal) >= 0))
+        return false;
+
+    int const voxelId = aVoxelArray[artTile].Voxel;
+    if (unsigned(voxelId) >= MAXVOXELS) return false;
+
+    // Match the classic voxel pose on a copy so a failed draw leaves the ART fallback intact.
+    auto posed = *sprite;
+    posed.picnum = artTile;
+    posed.clipdist |= TSPR_FLAGS_SLAB;
+    posed.cstat &= ~CSTAT_SPRITE_ALIGNMENT;
+    return polymer_voxdraw(voxmodels[voxelId], &posed, voxelId);
+}
+#endif
 
 void
 JAnalyzeSprites(tspriteptr_t tspr)

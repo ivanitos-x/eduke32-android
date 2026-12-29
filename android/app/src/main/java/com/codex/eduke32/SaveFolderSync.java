@@ -37,6 +37,7 @@ final class SaveFolderSync {
         if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT)return allowed(name);
         String n=name.toLowerCase(Locale.ROOT);
         if(n.contains("/")||n.contains("\\"))return false;
+        if(n.matches("nblood-(blood|cryptic)-0[0-9][.]sav"))return GamePreset.NBLOOD.id.equals(preset);
         return allowed(n)||n.matches("game[0-9]+[.]sav")||n.equals("savgamea.sav")
             ||n.equals("nblood.cfg")||n.equals("nblood_cvars.cfg")||n.equals("voidsw.cfg")
             ||n.equals("rednukem.cfg")||n.equals("pcexhumed.cfg")
@@ -59,8 +60,8 @@ final class SaveFolderSync {
         catch(Exception error){mapping.failWrite(out);throw error;}
         File marker=new File(profile,"android-scoped-progress-imported");
         if(marker.exists())return;
-        // An existing snapshot is authoritative for an app-owned profile.
-        restore(c,game.id);
+        // Recover absent files only. A prior launch may already have newer local progress.
+        restore(c,game.id,true);
         if(importRoot){
             ResourceTree tree=new SafReadTree(c,selected).resourceTree();
             long total=0;
@@ -288,6 +289,10 @@ final class SaveFolderSync {
         return result;
     }
     static synchronized void restore(Context c,String preset) throws Exception {
+        restore(c,preset,false);
+    }
+
+    private static void restore(Context c,String preset,boolean missingOnly) throws Exception {
         if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT && DirectGameStorage.selected(c,GamePreset.fromId(preset))!=null)
             throw new IOException("Direct folder mode uses the game's own saves; archive restore is disabled");
 
@@ -317,9 +322,16 @@ final class SaveFolderSync {
             }
             File dest=profile(c,preset);
 
-            dest.mkdirs();
-            for(File file:staged)try(InputStream in=new FileInputStream(file);OutputStream out=new FileOutputStream(new File(dest,file.getName()))) {
-                byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))>0)out.write(buffer,0,n);
+            if(!dest.isDirectory()&&!dest.mkdirs())throw new IOException("Cannot create save restore directory");
+            for(File file:staged){
+                File target=new File(dest,file.getName());
+                if(missingOnly && target.exists())continue;
+                android.util.AtomicFile atomic=new android.util.AtomicFile(target);
+                FileOutputStream out=atomic.startWrite();
+                try(InputStream in=new FileInputStream(file)) {
+                    byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))>0)out.write(buffer,0,n);
+                    atomic.finishWrite(out);
+                }catch(IOException | RuntimeException error){atomic.failWrite(out);throw error;}
             }
             DiagnosticApp.stage("Restored saves/settings from selected game folder");
         } finally {removeStaging(staging);}

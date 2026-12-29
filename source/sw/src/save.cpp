@@ -50,6 +50,10 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 //#define FILE_TYPE 1
 #include "mfile.h"
+#ifdef __ANDROID__
+#include "android_atomic_file.h"
+#include "android_save_profile.h"
+#endif
 
 #include "fx_man.h"
 #include "music.h"
@@ -223,9 +227,8 @@ int LoadSymCodeInfo(MFILE_READ fil, void **ptr)
 }
 
 
-int SaveGame(short save_num)
+static bool WriteSaveGame(MFILE_WRITE fil, short save_num)
 {
-    MFILE_WRITE fil;
     int i,j;
     short ndx;
     PLAYER tp;
@@ -238,15 +241,8 @@ int SaveGame(short save_num)
     PANEL_SPRITE tpanel_sprite;
     PANEL_SPRITEp psp,cur,next;
     SECTOR_OBJECTp sop;
-    char game_name[80];
     int saveisshot=0;
     OrgTileP otp, next_otp;
-
-    Saveable_Init();
-
-    sprintf(game_name,"game%d.sav",save_num);
-    if ((fil = MOPEN_WRITE(game_name)) == MOPEN_WRITE_ERR)
-        return -1;
 
     MWRITE(&GameVersion,sizeof(GameVersion),1,fil);
 
@@ -685,43 +681,85 @@ int SaveGame(short save_num)
     MWRITE(BossSpriteNum, sizeof(BossSpriteNum), 1, fil);
     //MWRITE(&Zombies, sizeof(Zombies), 1, fil);
 
-    MCLOSE_WRITE(fil);
+    return !saveisshot;
+}
+
+int SaveGame(short save_num)
+{
+    if (unsigned(save_num) >= ARRAY_SIZE(SaveGameDescr)) return -1;
+    Saveable_Init();
+    char name[32];
+    Bsnprintf(name, sizeof(name), "game%d.sav", save_num);
+    bool saved = false;
+#ifdef __ANDROID__
+    if (AndroidScopedSaveProfileActive())
+    {
+        char path[BMAX_PATH];
+        if (AndroidSaveProfileFile(path, sizeof(path), getenv("EDUKE32_SAF_PROFILE"), name))
+            saved = AndroidWriteFileAtomically(path, [save_num](FILE *file) { return WriteSaveGame(file, save_num); });
+    }
+    else
+#endif
+    {
+        auto *file = MOPEN_WRITE(name);
+        if (file == MOPEN_WRITE_ERR) return -1;
+        saved = WriteSaveGame(file, save_num);
+        MCLOSE_WRITE(file);
+    }
 
     ////DSPRINTF(ds, "done saving");
     //MONO_PRINT(ds);
 
-    if (saveisshot)
+    if (!saved)
         CON_Message("There was a problem saving. See \"Save Help\" section of release notes.");
     else
         PutStringInfo(&Player[myconnectindex], "Game Saved");
 
-    return saveisshot ? -1 : 0;
+    return saved ? 0 : -1;
+}
+
+static MFILE_READ OpenSaveSlot(short slot)
+{
+    if (unsigned(slot) >= ARRAY_SIZE(SaveGameDescr)) return MOPEN_READ_ERR;
+    char name[32];
+    Bsnprintf(name, sizeof(name), "game%d.sav", slot);
+#ifdef __ANDROID__
+    if (AndroidScopedSaveProfileActive())
+    {
+        char path[BMAX_PATH];
+        if (!AndroidSaveProfileFile(path, sizeof(path), getenv("EDUKE32_SAF_PROFILE"), name) || !buildvfs_exists(path))
+            return MOPEN_READ_ERR;
+        int const previousMode = pathsearchmode;
+        pathsearchmode = 1;
+        auto const file = MOPEN_READ(path);
+        pathsearchmode = previousMode;
+        return file;
+    }
+#endif
+    return MOPEN_READ(name);
 }
 
 int LoadGameFullHeader(short save_num, char *descr, short *level, short *skill)
 {
-    MFILE_READ fil;
-    char game_name[80];
-    short tile;
+    auto const fil = OpenSaveSlot(save_num);
+    if (fil == MOPEN_READ_ERR) return -1;
+    char description[sizeof(SaveGameDescr[0])];
+    short savedLevel, savedSkill;
     int ver;
-
-    sprintf(game_name,"game%d.sav",save_num);
-    if ((fil = MOPEN_READ(game_name)) == MOPEN_READ_ERR)
-        return -1;
-
-    MREAD(&ver,sizeof(ver),1,fil);
-    if (ver != GameVersion)
+    if (MREAD(&ver, sizeof(ver), 1, fil) != 1 || ver != GameVersion ||
+        MREAD(description, sizeof(description), 1, fil) != 1 ||
+        MREAD(&savedLevel, sizeof(savedLevel), 1, fil) != 1 ||
+        MREAD(&savedSkill, sizeof(savedSkill), 1, fil) != 1)
     {
         MCLOSE_READ(fil);
         return -1;
     }
 
-    MREAD(descr, sizeof(SaveGameDescr[0]), 1,fil);
-
-    MREAD(level,sizeof(*level),1,fil);
-    MREAD(skill,sizeof(*skill),1,fil);
-
-    tile = ScreenLoadSaveSetup();
+    description[sizeof(description)-1] = '\0';
+    Bmemcpy(descr, description, sizeof(description));
+    *level = savedLevel;
+    *skill = savedSkill;
+    short const tile = ScreenLoadSaveSetup();
     ScreenLoad(fil);
 
     MCLOSE_READ(fil);
@@ -731,22 +769,16 @@ int LoadGameFullHeader(short save_num, char *descr, short *level, short *skill)
 
 void LoadGameDescr(short save_num, char *descr)
 {
-    MFILE_READ fil;
-    char game_name[80];
+    auto const fil = OpenSaveSlot(save_num);
+    if (fil == MOPEN_READ_ERR) return;
+    char description[sizeof(SaveGameDescr[0])];
     int ver;
-
-    sprintf(game_name,"game%d.sav",save_num);
-    if ((fil = MOPEN_READ(game_name)) == MOPEN_READ_ERR)
-        return;
-
-    MREAD(&ver,sizeof(ver),1,fil);
-    if (ver != GameVersion)
+    if (MREAD(&ver, sizeof(ver), 1, fil) == 1 && ver == GameVersion &&
+        MREAD(description, sizeof(description), 1, fil) == 1)
     {
-        MCLOSE_READ(fil);
-        return;
+        description[sizeof(description)-1] = '\0';
+        Bmemcpy(descr, description, sizeof(description));
     }
-
-    MREAD(descr, sizeof(SaveGameDescr[0]),1,fil);
 
     MCLOSE_READ(fil);
 }
@@ -763,19 +795,16 @@ int LoadGame(short save_num)
     SECT_USERp sectu;
     ANIMp a;
     PANEL_SPRITEp psp,next;
-    char game_name[80];
     OrgTileP otp;
 
     extern SWBOOL InMenuLevel;
 
     Saveable_Init();
 
-    sprintf(game_name,"game%d.sav",save_num);
-    if ((fil = MOPEN_READ(game_name)) == MOPEN_READ_ERR)
+    if ((fil = OpenSaveSlot(save_num)) == MOPEN_READ_ERR)
         return -1;
 
-    MREAD(&i,sizeof(i),1,fil);
-    if (i != GameVersion)
+    if (MREAD(&i, sizeof(i), 1, fil) != 1 || i != GameVersion)
     {
         MCLOSE_READ(fil);
         return -1;
