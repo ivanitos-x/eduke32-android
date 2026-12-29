@@ -6,6 +6,12 @@ constexpr int MAXTILES = 32, EXTRATILES = 16, MAXSPRITES = 16, MAXUNIQHUDID = 4,
 constexpr int SPREXT_NOTMD = 1, TSPR_FLAGS_SLAB = 1, FLOOR = 32;
 constexpr int GL_CULL_FACE = 0;
 #define SWITCH_CULL_DIRECTION ((void)0)
+constexpr unsigned bitmap_size(unsigned n) { return (n + 7) / 8; }
+bool AndroidProbeEnabled() { return true; }
+bool bitmap_test(uint8_t const *b, unsigned n) { return b[n/8] & (1u << (n%8)); }
+void bitmap_set(uint8_t *b, unsigned n) { b[n/8] |= 1u << (n%8); }
+#define LOG_F(level, fmt, ...) ((void)std::printf(fmt "\n", __VA_ARGS__))
+
 struct mdmodel_t { int mdnum; };
 using voxmodel_t = mdmodel_t;
 struct tsprite { int owner, picnum, pal, cstat, clipdist; };

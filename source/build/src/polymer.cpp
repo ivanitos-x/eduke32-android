@@ -2251,6 +2251,10 @@ void                polymer_drawsprite(int32_t snum)
         if (AndroidProbeEnabled() && (unsigned)tspr->picnum < MAXTILES && !bitmap_test(reportedModels, tspr->picnum))
         {
             bitmap_set(reportedModels, tspr->picnum);
+#if !defined(NBLOOD_ANDROID_RENDER)
+            int const modelPal = (tspr->owner >= MAXSPRITES) ? tspr->pal : sprite[tspr->owner].pal;
+            int const pTile = Ptile2tile(tspr->picnum, modelPal);
+#endif
             LOG_F(INFO, "Android model dispatch: Polymer tile=%d palette=%d model=%d",
                   tspr->picnum, tspr->pal, tile2model[pTile].modelid);
         }

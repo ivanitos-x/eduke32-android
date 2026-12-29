@@ -34,11 +34,11 @@ with tempfile.TemporaryDirectory(prefix='shared-def-voxel-') as tmp:
     fixture = root / 'android/tests/CommonPolymerDefVoxelFixture.cpp'
     for name, flags in [('duke', []), ('sw', ['EDUKE_ANDROID_VOIDSW=1']), ('nblood', ['NBLOOD_ANDROID_RENDER=1'])]:
         if os.name == 'nt':
-            cmd = ['cl', '/nologo', '/std:c++17', '/EHsc', '/D__ANDROID__=1', '/DDIAGNOSTICS=0',
+            cmd = ['cl', '/nologo', '/std:c++17', '/EHsc', '/D__ANDROID__=1', '/DDIAGNOSTICS=1',
                    *['/D' + v for v in flags], '/I' + str(work), str(fixture), '/Fe:' + name + '.exe']
             exe = work / (name + '.exe')
         else:
-            cmd = [os.environ.get('CXX', 'c++'), '-std=c++17', '-D__ANDROID__=1', '-DDIAGNOSTICS=0',
+            cmd = [os.environ.get('CXX', 'c++'), '-std=c++17', '-D__ANDROID__=1', '-DDIAGNOSTICS=1',
                    *['-D' + v for v in flags], '-I' + str(work), str(fixture), '-o', name]
             exe = work / name
         subprocess.run(cmd, cwd=work, check=True)
