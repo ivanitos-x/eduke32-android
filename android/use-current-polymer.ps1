@@ -75,7 +75,7 @@ function Use-CurrentPolymer {
     if ($old.Count -ne 1) { throw 'Expected a single Polymer object in the game link response.' }
     $Link = $Link.Replace($old[0].Value, $current)
     # Prelinked adapters must use the same surface handling and cache reader.
-    foreach ($unit in 'engine', 'sdlayer', 'softsurface', 'animlib', 'pragmas', 'scriptfile', 'texcache', 'voxmodel', 'kplib', 'baselayer', 'glbuild', 'polymost', 'mdsprite', 'driver_sf2', 'midi', 'vorbis', 'xa') {
+    foreach ($unit in 'engine', 'sdlayer', 'softsurface', 'animlib', 'pragmas', 'scriptfile', 'texcache', 'voxmodel', 'kplib', 'baselayer', 'glbuild', 'polymost', 'mdsprite', 'driver_sf2', 'midi', 'vorbis', 'xa', 'keyboard') {
         $object = @(Get-ChildItem -LiteralPath $objectRoot -Recurse -File -Filter "$unit.cpp.o")
         $match = [regex]::Matches($Link, '"[^"]+/' + $unit + '\.cpp\.o"')
         if ($match.Count -ne 1 -or $object.Count -ne 1) { throw "Missing or ambiguous $unit object" }

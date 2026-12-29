@@ -35,6 +35,7 @@ function Use-SharedSafGl4es {
     return $Link.Replace($sdl[0].Value, '"' + (Join-Path $LibraryOutput 'libSDL2.so').Replace('\','/') + '"')
 }
 . "$PSScriptRoot/tile-inspector-legacy.ps1"
+. "$PSScriptRoot/legacy-keyboard-overlay.ps1"
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
  $commands=(Resolve-Path -LiteralPath $CompileCommands).Path
@@ -122,6 +123,22 @@ try {
     if($match.Count -ne 1){throw "Missing or ambiguous old $unit object"}
     $link=$link.Replace($match[0].Value,'"'+$out.Replace('\','/')+'"')
    }
+  }
+  # Recompile the two legacy game-local keyboard consumers with the current
+  # immutable table. Only the staging tree is written.
+  $keyDir=Join-Path $stage 'keyboard'
+  New-Item -ItemType Directory -Force -Path $keyDir | Out-Null
+  foreach($unit in 'config','osdcmds'){
+   $keySrc=Join-Path $keyDir "$name-$unit.cpp"
+   $keyObj=Join-Path $keyDir "$name-$unit.o"
+   [IO.File]::WriteAllText($keySrc,(Get-LegacyKeyboardSource -Reference "$migration/Rednukem-reference/source" -Game $name -Unit $unit))
+   $row=@($db|Where-Object {$_.file -match "duke3d[\\/]src[\\/]$unit\.cpp$" -and $_.command -match 'CMakeFiles[\\/]main\.dir[\\/]'})
+   if($row.Count -ne 1){throw "Missing compile command for $name $unit"}
+   $null=Compile-AdapterUnit $row[0] $keyObj $keySrc $src $false ($name -eq 'exhumed')
+   $pattern='"[^"]+[\\/]'+$name+'-android-objects[\\/]'+$unit+'(?:\.cpp)?\.o"'
+   $prior=@([regex]::Matches($link,$pattern))
+   if($prior.Count -ne 1){throw "Missing or ambiguous $name $unit object"}
+   $link=$link.Replace($prior[0].Value,'"'+$keyObj.Replace('\','/')+'"')
   }
   foreach($unit in 'vfs','kplib','common'){
    $obj=@(Get-ChildItem -LiteralPath $objectRoot -Recurse -File -Filter "$unit.cpp.o"|Where-Object {$_.FullName -match 'source[\\/]build[\\/]src'})

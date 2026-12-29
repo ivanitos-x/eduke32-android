@@ -444,7 +444,7 @@ void CONFIG_MapKey(int which, kb_scancode key1, kb_scancode oldkey1, kb_scancode
         if (len >= 2)
         {
             tempbuf[len-2] = 0;  // cut off the trailing "; "
-            CONTROL_BindKey(keys[k], tempbuf, 1, sctokeylut[match].key ? sctokeylut[match].key : "<?>");
+            CONTROL_BindKey(keys[k], tempbuf, 1, match < ARRAY_SSIZE(sctokeylut) ? sctokeylut[match].key : "<?>");
         }
         else
         {

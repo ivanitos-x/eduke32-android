@@ -30,6 +30,30 @@ def legacy_shared_math_unit(token):
             return unit
     return None
 
+KEYBOARD_HEADER_SHA = "4e2a4e6669314fa8694d65ffda02d8751ee6ba5d895490c9652ed95cf0e826a7"
+LEGACY_KEYBOARD_PINS = {
+    ("redneck","config"): "1b1ed4a9d364449bef59852d16b46162b1d1912648f8ce314a587780aaa0a1a2",
+    ("redneck","osdcmds"): "7a8005e89de8f2097dda08a4f4c8d2627f6319467e932fbf3d34892fabbb3476",
+    ("exhumed","config"): "e57ee3be880655a0ff470c9c6ad2d0c5e80b4cdeb589cc9cd60d4f5154368e12",
+    ("exhumed","osdcmds"): "a073a7a874ef399c513fe737314a8377aab92eeec58eb954aa4fa78e554b367e",
+}
+
+def legacy_keyboard_source(reference, game, source):
+    if sha(reference/"mact/include/keyboard.h") != KEYBOARD_HEADER_SHA:
+        raise ValueError("Revalidate legacy keyboard header")
+    if sha(source) != LEGACY_KEYBOARD_PINS[(game, source.stem)]:
+        raise ValueError("Revalidate legacy keyboard source: "+str(source))
+    contents=source.read_text(encoding="utf-8")
+    if source.stem=="config":
+        contents=contents.replace("for (; sctokeylut[match].key; match++)",
+                                  "for (; match < ARRAY_SSIZE(sctokeylut); ++match)")
+        contents=contents.replace('sctokeylut[match].key ? sctokeylut[match].key : "<?>"',
+                                  'match < ARRAY_SSIZE(sctokeylut) ? sctokeylut[match].key : "<?>"')
+    elif game=="redneck":
+        contents=contents.replace("for (int i=0; sctokeylut[i].key; i++)",
+                                  "for (int i=0; i < ARRAY_SSIZE(sctokeylut); i++)")
+    return contents
+
 def run(args,cwd,log):
     res=subprocess.run([str(x) for x in args],cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     log.write_bytes(res.stdout)
@@ -170,9 +194,20 @@ def main():
             stem=name[:-2]
             if old.parent.name==game+"-android-objects":
                 source=ref/(stem if stem.endswith(".cpp") else stem+".cpp")
+            elif old.parent.name=="keyboard":
+                if stem not in (game+"-config",game+"-osdcmds"):
+                    raise ValueError("Unrecognized staged keyboard object "+str(old))
+                source=ref/(stem[len(game)+1:]+".cpp")
             elif old.parent.name in ("shared-menus","exhumed-menu","saf-adapters","menu-music","tile-inspector"):
                 source=old.parent/(stem if stem.endswith(".cpp") else stem+".cpp")
             else:raise ValueError("Unmapped legacy object "+str(old))
+            if (game,source.stem) in LEGACY_KEYBOARD_PINS:
+                contents=legacy_keyboard_source(opt.legacy_reference,game,source)
+                if not opt.plan:
+                    generated=stage/"keyboard"/game/source.name
+                    generated.parent.mkdir(parents=True,exist_ok=True)
+                    generated.write_text(contents,encoding="utf-8")
+                    source=generated
             pal=(game=="exhumed" and source.stem in ("light","view","exhumed-view"))
             result.append(compile_job(game,source,include=ref,palette=pal,label=name))
         if shared_math_skipped!=set(LEGACY_SHARED_MATH):

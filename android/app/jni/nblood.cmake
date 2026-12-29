@@ -131,6 +131,14 @@ foreach(default_name IN ITEMS gAimReticle gCenterHoriz gAutoRun)
     endif()
     string(REPLACE "    ${default_name} = 0;" "    ${default_name} = 1;" blood_config_contents "${blood_config_contents}")
 endforeach()
+# Bound the pinned config's sentinel-dependent search before sharing the table.
+file(SHA256 "${blood_config}" blood_keyboard_config_hash)
+if(NOT blood_keyboard_config_hash STREQUAL "656c3f3a14be1f1d8794e21019380b86f8380e807a7f0f9dae672df943fc2b07")
+    message(FATAL_ERROR "Revalidate NBlood key configuration before sharing scan codes")
+endif()
+string(REPLACE "for (; sctokeylut[match].key; match++)" "for (; match < ARRAY_SSIZE(sctokeylut); ++match)" blood_config_contents "${blood_config_contents}")
+string(REPLACE [=[sctokeylut[match].key ? sctokeylut[match].key : "<?>"]=]
+               [=[match < ARRAY_SSIZE(sctokeylut) ? sctokeylut[match].key : "<?>"]=] blood_config_contents "${blood_config_contents}")
 set(blood_config_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-config.cpp")
 file(CONFIGURE OUTPUT "${blood_config_generated}" CONTENT "${blood_config_contents}" @ONLY)
 
@@ -1149,6 +1157,34 @@ add_library(nblood SHARED nblood_android.cpp "${blood_config_generated}" "${bloo
     "${EDUKE_ROOT}/source/audiolib/src/music.cpp"
     "${EDUKE_ROOT}/source/audiolib/src/driver_sf2.cpp"
     ${blood_android_engine} ${blood_engine} ${blood_game} ${blood_audio} ${blood_controls} ${blood_smacker} ${blood_imgui})
+# Only replace the proven identical keyboard header, not its neighboring MACT headers.
+set(blood_keyboard_header "${blood_root}/mact/include/keyboard.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${blood_keyboard_header}")
+file(SHA256 "${blood_keyboard_header}" blood_keyboard_hash)
+if(NOT blood_keyboard_hash STREQUAL "4e2a4e6669314fa8694d65ffda02d8751ee6ba5d895490c9652ed95cf0e826a7")
+    message(FATAL_ERROR "Revalidate NBlood keyboard header before sharing scan codes")
+endif()
+set(blood_keyboard_overlay "${CMAKE_CURRENT_BINARY_DIR}/nblood-keyboard-include")
+file(MAKE_DIRECTORY "${blood_keyboard_overlay}")
+foreach(header keyboard.h android_scancode_table.h)
+    configure_file("${EDUKE_ROOT}/source/mact/include/${header}" "${blood_keyboard_overlay}/${header}" COPYONLY)
+endforeach()
+# Quoted includes from adjacent pinned MACT headers must resolve the same
+# table, regardless of include order.
+set(blood_keyboard_vfs "${CMAKE_CURRENT_BINARY_DIR}/nblood-keyboard-header.json")
+file(CONFIGURE OUTPUT "${blood_keyboard_vfs}" CONTENT [=[
+{
+  "version": 0,
+  "roots": [{
+    "type": "file",
+    "name": "@blood_root@/mact/include/keyboard.h",
+    "external-contents": "@blood_keyboard_overlay@/keyboard.h",
+    "use-external-name": false
+  }]
+}
+]=] @ONLY)
+target_compile_options(nblood PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-ivfsoverlay \"${blood_keyboard_vfs}\">")
+target_include_directories(nblood BEFORE PRIVATE "${blood_keyboard_overlay}")
 target_include_directories(nblood PRIVATE "${blood_root}/build/src")
 target_include_directories(nblood PRIVATE "${blood_root}/blood/src")
 foreach(component build audiolib mact libsmackerdec voidwrap glad imgui)
