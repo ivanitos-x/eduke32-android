@@ -241,6 +241,9 @@ voxmodel_t *voxload(const char *filnam);
 int32_t polymost_voxdraw(voxmodel_t *m, tspriteptr_t const tspr);
 #ifdef POLYMER
 bool polymer_voxdraw(voxmodel_t *model, tspriteptr_t sprite, int voxelId);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+__attribute__((visibility("hidden"))) bool polymer_voxdraw_sw_legacy(voxmodel_t *model, tspriteptr_t sprite, int voxelId);
+#endif
 #endif
 
 int      md3postload_polymer(md3model_t* m);

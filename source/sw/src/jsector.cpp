@@ -1277,7 +1277,7 @@ bool SW_DrawPolymerLegacyVoxel(tspriteptr_t sprite, int artTile)
     posed.picnum = artTile;
     posed.clipdist |= TSPR_FLAGS_SLAB;
     posed.cstat &= ~CSTAT_SPRITE_ALIGNMENT;
-    return polymer_voxdraw(voxmodels[voxelId], &posed, voxelId);
+    return polymer_voxdraw_sw_legacy(voxmodels[voxelId], &posed, voxelId);
 }
 #endif
 

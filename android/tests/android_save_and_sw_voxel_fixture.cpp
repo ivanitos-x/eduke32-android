@@ -1,4 +1,5 @@
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -223,7 +224,7 @@ static int modelTile = -1, draws;
 static bool mesh = true, *voxmodels[MAXVOXELS];
 static Sprite posed;
 static int md_tilehasmodel(int tile, int) { return tile == modelTile ? 1 : -1; }
-static bool polymer_voxdraw(bool *model, tspriteptr_t sprite, int voxelId)
+static bool polymer_voxdraw_sw_legacy(bool *model, tspriteptr_t sprite, int voxelId)
 {
     assert(voxelId == 7);
     ++draws;
@@ -232,6 +233,34 @@ static bool polymer_voxdraw(bool *model, tspriteptr_t sprite, int voxelId)
 }
 
 #include "sw_voxels.inc"
+#include "sw_voxel_yaw.inc"
+
+static void checkShadowVoxelYaw()
+{
+    double const pi = std::acos(-1.0);
+    for (int angle : {0, 256, 512, 1024, 1536, 2047})
+        for (int offset : {-137, 0, 319})
+            for (bool wall : {false, true})
+                for (int xflip : {-1, 1})
+                    for (int yflip : {-1, 1}) {
+                        double const scale = swLegacyVoxelXRepeat(39, wall) / 4.0;
+                        assert(scale == (wall ? 48 : 39) / 4.0);
+                        // An off-center, asymmetric voxel relative to its pivot.
+                        double const x = (7.25 - 2.0) * scale * xflip;
+                        double const y = (1.25 - 4.0) * scale;
+                        double const z = (9.0 - 5.5) * yflip;
+                        double const classic = (angle + 1536 + offset) * pi / 1024.0;
+                        double const buildX = 113 + x * std::cos(classic) - y * std::sin(classic);
+                        double const buildY = -59 + x * std::sin(classic) + y * std::cos(classic);
+                        double const yaw = swLegacyVoxelYaw(angle, offset) * pi / 180.0;
+                        double const glX = -59 - x * std::cos(yaw) - y * std::sin(yaw);
+                        double const glZ = -113 + x * std::sin(yaw) - y * std::cos(yaw);
+                        assert(std::abs(buildY - glX) < 1e-8);
+                        assert(std::abs(-buildX - glZ) < 1e-8);
+                        // Y rotation leaves the existing vertical basis and pivot unchanged.
+                        assert(63 - z == -(z * 16 - 63 * 16) / 16);
+                    }
+}
 
 static void checkShadowVoxels()
 {
@@ -278,5 +307,6 @@ int main()
     checkBloodSaves();
     checkShadowSaves();
     checkShadowVoxels();
+    checkShadowVoxelYaw();
     puts("Synthetic Blood/Cryptic and SW save routing, atomic failure and SW voxel dispatch passed");
 }

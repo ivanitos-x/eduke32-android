@@ -1,5 +1,20 @@
 #ifdef POLYMER
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+static float swLegacyVoxelYaw(int angle, int modelOffset)
+{
+    // Build XY yaw has the opposite sign around Polymer's world Y axis.
+    return -((angle + modelOffset) & 2047) * (360.f / 2048.f);
+}
+
+static int swLegacyVoxelXRepeat(int repeat, bool originalWall)
+{
+    return originalWall ? repeat * 5 / 4 : repeat;
+}
+
+static bool polymer_voxdraw_impl(voxmodel_t *model, tspriteptr_t tspr, int voxelId, bool legacySW)
+#else
 bool polymer_voxdraw(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
+#endif
 {
     if (!model || model == (voxmodel_t *)-1 || !model->qcnt || !model->vertex || !model->index
         || (unsigned)tspr->owner >= MAXSPRITES
@@ -27,8 +42,18 @@ bool polymer_voxdraw(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
         - tspr->yoffset * tspr->yrepeat * 4.f * model->bscale * offsetSign;
     glTranslatef(tspr->y + ext.mdposition_offset.y, -worldZ / 16.f,
                  -(tspr->x + ext.mdposition_offset.x));
-    glRotatef((tspr->ang + ext.mdangoff) * (360.f / 2048.f), 0.f, 1.f, 0.f);
-    float const xy = tspr->xrepeat * model->scale * model->bscale / 4.f;
+    float yaw = (tspr->ang + ext.mdangoff) * (360.f / 2048.f);
+    int xrepeat = tspr->xrepeat;
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+    if (legacySW)
+    {
+        yaw = swLegacyVoxelYaw(tspr->ang, ext.mdangoff);
+        bool const originalWall = (sprite[tspr->owner].cstat & CSTAT_SPRITE_ALIGNMENT) == CSTAT_SPRITE_ALIGNMENT_WALL;
+        xrepeat = swLegacyVoxelXRepeat(xrepeat, originalWall);
+    }
+#endif
+    glRotatef(yaw, 0.f, 1.f, 0.f);
+    float const xy = xrepeat * model->scale * model->bscale / 4.f;
     float const z = tspr->yrepeat * model->scale * model->bscale / 4.f;
     glScalef((tspr->cstat & 4) ? xy : -xy, (tspr->cstat & 8) ? z : -z, xy);
     glRotatef(-90.f, 1.f, 0.f, 0.f);
@@ -75,4 +100,15 @@ bool polymer_voxdraw(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
     }
     return drawError == GL_NO_ERROR;
 }
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+bool polymer_voxdraw(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
+{
+    return polymer_voxdraw_impl(model, tspr, voxelId, false);
+}
+
+bool polymer_voxdraw_sw_legacy(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
+{
+    return polymer_voxdraw_impl(model, tspr, voxelId, true);
+}
+#endif
 #endif
