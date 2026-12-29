@@ -47,6 +47,9 @@ set_property(SOURCE "${EDUKE_ROOT}/source/build/src/pngwrite.cpp" APPEND PROPERT
 target_sources(eduke_core PRIVATE core_klzw.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/klzw.cpp" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_KLZW=1)
 target_sources(eduke_core PRIVATE core_light_sort.cpp)
+target_sources(eduke_core PRIVATE core_immutable_tables.cpp)
+set_property(SOURCE "${EDUKE_ROOT}/source/build/src/polymer.cpp" "${EDUKE_ROOT}/source/audiolib/src/driver_adlib.cpp"
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_IMMUTABLE_TABLES=1)
 target_sources(eduke_core PRIVATE core_softsurface_blit.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/softsurface.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_SOFTSURFACE_BLIT=1)

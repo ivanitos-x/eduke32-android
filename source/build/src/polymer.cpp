@@ -311,6 +311,10 @@ static const _prvert  horizsprite[4] =
     },
 };
 
+#if defined(EDUKE_SHARED_IMMUTABLE_TABLES)
+#include "android_immutable_tables.h"
+#define skyboxdata AndroidPolymerSkyboxData
+#else
 static const GLfloat  skyboxdata[4 * 5 * 6] =
 {
     // -ZY
@@ -373,6 +377,7 @@ static const GLfloat  skyboxdata[4 * 5 * 6] =
     -0.5f, -0.5f, -0.5f,
     1.0f, 0.0f,
 };
+#endif
 
 GLuint          skyboxdatavbo;
 
