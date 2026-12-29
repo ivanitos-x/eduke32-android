@@ -499,6 +499,8 @@ static int32_t kread_grp(int32_t handle, void *buffer, int32_t leng);
 static int32_t klseek_grp(int32_t handle, int32_t offset, int32_t whence);
 static void kclose_grp(int32_t handle);
 
+#include "android_grp_directory_client.inc"
+
 int initgroupfile(const char *filename)
 {
     char buf[70];
@@ -540,29 +542,10 @@ int initgroupfile(const char *filename)
     Xfree(zfn);
 #endif
 
-    // check if GRP
-    kread_grp(numgroupfiles,buf,16);
-    if (!Bmemcmp(buf, "KenSilverman", 12))
-    {
-        gnumfiles[numgroupfiles] = B_LITTLE32(*((int32_t *)&buf[12]));
-
-        gfilelist[numgroupfiles] = (char *)Xmalloc(gnumfiles[numgroupfiles]<<4);
-        gfileoffs[numgroupfiles] = (int32_t *)Xmalloc((gnumfiles[numgroupfiles]+1)<<2);
-
-        kread_grp(numgroupfiles,gfilelist[numgroupfiles],gnumfiles[numgroupfiles]<<4);
-
-        int32_t j = (gnumfiles[numgroupfiles]+1)<<4;
-        for (bssize_t i=0; i<gnumfiles[numgroupfiles]; i++)
-        {
-            int32_t const k = B_LITTLE32(*((int32_t *)&gfilelist[numgroupfiles][(i<<4)+12]));
-            gfilelist[numgroupfiles][(i<<4)+12] = 0;
-            gfileoffs[numgroupfiles][i] = j;
-            j += k;
-        }
-        gfileoffs[numgroupfiles][gnumfiles[numgroupfiles]] = j;
-        groupname[numgroupfiles] = Xstrdup(filename);
-        return numgroupfiles++;
-    }
+    // check if GRP (short recognized headers must not fall into SSI parsing)
+    int32_t const grpHeaderBytes = kread_grp(numgroupfiles, buf, 16);
+    if (grpHeaderBytes >= 12 && !Bmemcmp(buf, "KenSilverman", 12))
+        return loadGrpDirectory(filename, buf, grpHeaderBytes);
     klseek_grp(numgroupfiles, 0, BSEEK_SET);
 
     // check if SSI

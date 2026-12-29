@@ -19,6 +19,22 @@ foreach(unit vfs kplib common)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
     file(READ "${original}" body)
     if(unit STREQUAL "vfs")
+        file(SHA256 "${original}" grp_vfs_hash)
+        if(NOT grp_vfs_hash STREQUAL "41f4c5fe164bdc48bf5d874fbf3025a8398653d17f7c9d61a2b491f66b83f20e")
+            message(FATAL_ERROR "Revalidate pinned NBlood GRP directory source before sharing")
+        endif()
+        set(grp_client "${EDUKE_ROOT}/source/build/include/android_grp_directory_client.inc")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${grp_client}")
+        string(REPLACE "static void kclose_grp(int32_t handle);" "static void kclose_grp(int32_t handle);\n#define EDUKE_SHARED_GRP_DIRECTORY 1\n#include \"${grp_client}\"" body "${body}")
+        eduke_kplib_replace_region(body "    // check if GRP\n" "    klseek_grp(numgroupfiles, 0, BSEEK_SET);"
+            [=[    // check if GRP (short recognized headers must not fall into SSI parsing)
+    int32_t const grpHeaderBytes = kread_grp(numgroupfiles, buf, 16);
+    if (grpHeaderBytes >= 12 && !Bmemcmp(buf, "KenSilverman", 12))
+        return loadGrpDirectory(filename, buf, grpHeaderBytes);
+]=])
+        if(NOT body MATCHES "android_grp_directory_client.inc" OR NOT body MATCHES "return loadGrpDirectory")
+            message(FATAL_ERROR "NBlood GRP adaptation did not match pinned source")
+        endif()
         string(REPLACE [=[    if (findfrompath(fn, where) < 0)
         return -1;
 
