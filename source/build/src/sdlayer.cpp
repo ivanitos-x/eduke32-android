@@ -2327,7 +2327,8 @@ void videoShowFrame(int32_t w)
     AndroidPublishTouchMode();
     if (mobile_halted || !appactive) return;
 #ifdef EDUKE_ANDROID_VOIDSW
-    if (!SDL_AndroidDrawableGeneration() || (!nogl && !swGLCurrent())) return;
+    uint64_t const token = SDL_AndroidDrawableToken();
+    if (!token || (!nogl && !swGLCurrent())) return;
 #else
     uint64_t const token = AndroidDrawableFrame();
     if (!token) return;
@@ -2352,6 +2353,7 @@ void videoShowFrame(int32_t w)
     }
 #ifdef EDUKE_ANDROID_VOIDSW
     androidApplyPendingMode();
+    if (SDL_AndroidDrawableToken() != token) return;
 #else
     if (mobile_video_reset_pending) return;
 #endif
@@ -2397,6 +2399,9 @@ void videoShowFrame(int32_t w)
             if (AndroidDrawableFrame() != token) return;
             androidFinishFrame("before swap", token);
 #else
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+            if (SDL_AndroidDrawableToken() != token) return;
+#endif
             glFinish();
 #endif
         }
@@ -2427,8 +2432,13 @@ void videoShowFrame(int32_t w)
 #ifdef __ANDROID__
 #ifndef EDUKE_ANDROID_VOIDSW
             if (AndroidDrawableFrame() != token) return;
+#else
+            if (SDL_AndroidDrawableToken() != token) return;
 #endif
             androidTracePresent();
+#ifdef EDUKE_ANDROID_VOIDSW
+            if (SDL_AndroidDrawableToken() != token) return;
+#endif
 #endif
 #ifdef EDUKE_ANDROID_VOIDSW
             static int submitted = 0;
@@ -2446,6 +2456,8 @@ void videoShowFrame(int32_t w)
 
 #if defined(__ANDROID__) && !defined(EDUKE_ANDROID_VOIDSW)
         if (AndroidDrawableFrame() != token) return;
+#elif defined(__ANDROID__)
+        if (SDL_AndroidDrawableToken() != token) return;
 #endif
         if (r_glfinish == 1 && r_finishbeforeswap == 0 && vsync_renderlayer != 2)
         {
@@ -2454,7 +2466,13 @@ void videoShowFrame(int32_t w)
             androidFinishFrame("after swap", token);
             if (AndroidDrawableFrame() != token) return;
 #else
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+            if (SDL_AndroidDrawableToken() != token) return;
+#endif
             glFinish();
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+            if (SDL_AndroidDrawableToken() != token) return;
+#endif
 #endif
         }
 
@@ -2495,6 +2513,9 @@ void videoShowFrame(int32_t w)
 #endif
         // attached overlays and streaming hooks tend to change the GL state without setting it back
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+        if (SDL_AndroidDrawableToken() != token) return;
+#endif
         if (w != -1)
         {
             if (bpp > 8)
@@ -2508,6 +2529,9 @@ void videoShowFrame(int32_t w)
 #endif
 
     if (offscreenrendering) return;
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+    if (SDL_AndroidDrawableToken() != token) return;
+#endif
 
     if (lockcount)
     {
@@ -2529,8 +2553,14 @@ void videoShowFrame(int32_t w)
 #if defined(__ANDROID__) && DIAGNOSTICS
     androidTracePresent();
 #endif
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+    if (SDL_AndroidDrawableToken() != token) return;
+#endif
     if (SDL_UpdateWindowSurface(sdl_window))
     {
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+        if (SDL_AndroidDrawableToken() != token) return;
+#endif
         // If a fullscreen X11 window is minimized then this may be required.
         // FIXME: What to do if this fails...
         sdl_surface = SDL_GetWindowSurface(sdl_window);
