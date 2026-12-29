@@ -77,9 +77,18 @@ with tempfile.TemporaryDirectory(prefix='palette-native-',dir=root/'android/buil
     extra=f' -idirafter"{include}"'
     enabled=' -DEDUKE_SHARED_PALETTE_SURFACE_INIT=1'
     changed={}
+    # The compiler rows can point to this same integrated checkout. Pin the
+    # original include instead of silently compiling candidate code as both sides.
+    baseline_inc=stage/'original-glsurface_android.inc'
+    baseline_inc.write_bytes(subprocess.check_output(['git','show','d05f83ab66733764bae2639049ed53c57674ac0d:source/build/src/glsurface_android.inc'],cwd=root))
     for g,row in clients.items():
         before,after=stage/(g+'-before.o'),stage/(g+'-after.o')
-        replay(row,Path(row['file']),before)
+        input_inc=Path(row['file']).parent/'glsurface_android.inc'
+        baseline_overlay=stage/(g+'-before.json')
+        baseline_overlay.write_text(json.dumps({'version':0,'use-external-names':False,'roots':[
+            {'type':'file','name':input_inc.as_posix(),'external-contents':baseline_inc.as_posix()}
+        ]}))
+        replay(row,Path(row['file']),before,extra+f' -ivfsoverlay "{baseline_overlay}"')
         replay(row,root/'source/build/src/glsurface.cpp',after,extra+enabled)
         print(g,flush=True);changed[g]=check_obj(before,after)
     # Pinned archived compiler input and legacy object; diff only SW-only guard
