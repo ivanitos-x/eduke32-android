@@ -1593,6 +1593,8 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
     nblood_diagnostics(polymer_contents)
     file(CONFIGURE OUTPUT "${polymer_generated}" CONTENT "${polymer_contents}" @ONLY)
     target_sources(nblood PRIVATE "${polymer_generated}")
+    set_property(SOURCE "${polymer_generated}"
+        APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_POLYMER_SHADER_BITS=1)
     set(voxel_source "${blood_root}/build/src/voxmodel.cpp")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${voxel_source}")
     file(READ "${voxel_source}" voxel_contents)

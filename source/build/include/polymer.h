@@ -232,12 +232,7 @@ typedef struct      s_prrograminfo {
                                                    PR_HIGHPALOOKUP_DIM * \
                                                    PR_HIGHPALOOKUP_DIM)
 
-typedef struct      s_prprogrambit {
-    const char*           vert_def;
-    const char*           vert_prog;
-    const char*           frag_def;
-    const char*           frag_prog;
-}                   _prprogrambit;
+#include "polymer_shader_bits.h"
 
 typedef struct      s_prbucket {
     // index

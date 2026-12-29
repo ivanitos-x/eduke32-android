@@ -51,6 +51,9 @@ target_sources(eduke_core PRIVATE core_klzw.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/klzw.cpp" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_KLZW=1)
 target_sources(eduke_core PRIVATE core_light_sort.cpp)
 target_sources(eduke_core PRIVATE core_immutable_tables.cpp)
+target_sources(eduke_core PRIVATE core_polymer_shader_bits.cpp)
+set_property(SOURCE "${EDUKE_ROOT}/source/build/src/polymer.cpp"
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_POLYMER_SHADER_BITS=1)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/polymer.cpp" "${EDUKE_ROOT}/source/audiolib/src/driver_adlib.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_IMMUTABLE_TABLES=1)
 target_sources(eduke_core PRIVATE core_softsurface_blit.cpp)
