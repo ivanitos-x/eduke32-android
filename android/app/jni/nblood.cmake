@@ -399,6 +399,31 @@ void engineUnInit(void)
         string(REPLACE "\"android_map_clip.h\"" "\"${EDUKE_ROOT}/source/build/include/android_map_clip.h\"" map_android "${map_android}")
         string(REPLACE "${map_old}" "${map_android}#endif" layer_contents "${layer_contents}")
 
+        # Exact shared reachability region, keeping every owner cache/allocation intact.
+        string(FIND "${layer_contents}" "void calc_sector_reachability(void)" reach_begin)
+        string(FIND "${layer_contents}" "static int32_t engineFinishLoadBoard" reach_end)
+        if(reach_begin LESS 0 OR reach_end LESS_EQUAL reach_begin)
+            message(FATAL_ERROR "NBlood sector reachability anchor missing")
+        endif()
+        math(EXPR reach_len "${reach_end} - ${reach_begin}")
+        string(SUBSTRING "${layer_contents}" ${reach_begin} ${reach_len} reach_old)
+        string(SHA256 reach_hash "${reach_old}")
+        if(NOT reach_hash STREQUAL "7a3dde79bd2acfe624cf4098fcba0353855493cdc4f53cf58298d089aa03a51c")
+            message(FATAL_ERROR "NBlood sector reachability differs from pinned Build source")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${EDUKE_ROOT}/source/build/include/android_sector_graph.h"
+            "${EDUKE_ROOT}/source/build/include/android_sector_graph_client.inc")
+        string(FIND "${reach_old}" "    for (int sectnum=0; sectnum<numsectors; sectnum++)" reach_loop)
+        if(reach_loop LESS 0)
+            message(FATAL_ERROR "NBlood sector reachability loop missing")
+        endif()
+        string(SUBSTRING "${reach_old}" 0 ${reach_loop} reach_wrapper)
+        math(EXPR reach_loop_len "${reach_len} - ${reach_loop}")
+        string(SUBSTRING "${reach_old}" ${reach_loop} ${reach_loop_len} reach_tail)
+        set(reach_new "#include \"${EDUKE_ROOT}/source/build/include/android_sector_graph.h\"\n${reach_wrapper}#ifndef NEW_MAP_FORMAT\n#include \"${EDUKE_ROOT}/source/build/include/android_sector_graph_client.inc\"\n}\n\n#else\n${reach_tail}#endif\n")
+        string(REPLACE "${reach_old}" "${reach_new}" layer_contents "${layer_contents}")
+
         string(REPLACE "fix16_t __fastcall getq16angledelta(" "#include \"${EDUKE_ROOT}/source/build/include/android_angle_threadsafe.inc\"\nfix16_t __fastcall getq16angledelta("
             layer_contents "${layer_contents}")
         string(REPLACE "        if (videoGetRenderMode() == REND_POLYMOST)\n            PolymostProcessVoxels();"

@@ -275,3 +275,5 @@ set_property(SOURCE core_imgui_geometry.cpp
     "${EDUKE_ROOT}/source/imgui/src/imgui_widgets.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_IMGUI_GEOMETRY=1)
 set_property(SOURCE "${EDUKE_ROOT}/source/imgui/src/imgui_draw.cpp" APPEND PROPERTY COMPILE_DEFINITIONS IMGUI_DISABLE_STB_TRUETYPE_IMPLEMENTATION)
+
+target_sources(eduke_core PRIVATE core_sector_graph.cpp)

@@ -10871,6 +10871,9 @@ int sectorsareconnected(int const sect1, int const sect2)
     return !!bitmap_test(getreachabilitybitmap(sect1), sect2);
 }
 
+#ifdef __ANDROID__
+#include "android_sector_graph.h"
+#endif
 void calc_sector_reachability(void)
 {
     if (!numsectors)
@@ -10895,6 +10898,9 @@ void calc_sector_reachability(void)
     Bmemset(wallsect, -1, sizeof(wallsect));
     auto sectlist = (int16_t *)Balloca(sizeof(int16_t) * numsectors);
 
+#if defined(__ANDROID__) && !defined(NEW_MAP_FORMAT)
+#include "android_sector_graph_client.inc"
+#else
     for (int sectnum=0; sectnum<numsectors; sectnum++)
     {
         auto sectbitmap = getreachabilitybitmap(sectnum);
@@ -10959,6 +10965,7 @@ void calc_sector_reachability(void)
             }
         }
     }
+#endif
 }
 
 static int32_t engineFinishLoadBoard(const vec3_t* dapos, int16_t* dacursectnum, int16_t numsprites, char myflags)
