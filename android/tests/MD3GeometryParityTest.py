@@ -31,9 +31,14 @@ def loaders(text):
     return text[md2:text.index(end, md3)+len(end)]
 
 
-# The MD2 corner conversion may call the shared CPU kernel; everything
-# else in both model loaders, including VFS reads, must remain byte-identical.
+# Only the shared MD2 conversion and the two explicitly audited safety guards
+# may differ. MD2LoaderBoundsTest exercises the new guards; remove those exact
+# statements here to retain the original byte-identical VFS/loader oracle.
 client_loaders = loaders(current)
+header_guard = '\n#ifdef EDUKE_SHARED_MD3_GEOMETRY\n    if (!EDukeMD2ValidateHeader(&head, kfilelength(fil))) { Xfree(m); return nullptr; }\n#endif'
+index_guard = '#ifdef EDUKE_SHARED_MD3_GEOMETRY\n    if (!EDukeMD2ValidateIndices(m->tris, head.numtris, head.numverts, head.numuv)) { md2free(m); return nullptr; }\n#endif\n\n'
+assert client_loaders.count(header_guard) == client_loaders.count(index_guard) == 1
+client_loaders = client_loaders.replace(header_guard, '').replace(index_guard, '')
 begin = client_loaders.index('#ifdef EDUKE_SHARED_MD3_GEOMETRY\n')
 fallback = client_loaders.index('#else\n', begin) + len('#else\n')
 end = client_loaders.index('#endif\n', fallback)
