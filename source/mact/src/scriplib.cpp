@@ -225,206 +225,43 @@ void SCRIPT_AddEntry(int32_t scripthandle, const char * sectionname, const char 
 }
 
 
+#include "android_script_parse.h"
+#ifndef EDUKE_SHARED_SCRIPT_PARSE
+#include "script_parse_kernel.inc"
+#endif
+
+static void scriptParseSection(int32_t handle, char const *section)
+{
+    (void)SCRIPT_AddSection(handle, section);
+}
+
+static void scriptParseDiagnostic(AndroidScriptDiagnostic kind, int32_t linenum, int32_t ch)
+{
+    switch (kind)
+    {
+        case AndroidScriptDiagnostic::UnexpectedSection:
+            DLOG_F(WARNING, "Unexpected start of section on line %d.", linenum); break;
+        case AndroidScriptDiagnostic::UnexpectedEntry:
+            DLOG_F(WARNING, "Unexpected entry LabelText on line %d.", linenum); break;
+        case AndroidScriptDiagnostic::IllegalCharacter:
+            DLOG_F(WARNING, "Illegal character (ASCII %d) on line %d.", ch, linenum); break;
+        case AndroidScriptDiagnostic::UnexpectedNewline:
+            DLOG_F(WARNING, "Unexpected newline on line %d.", linenum); break;
+        case AndroidScriptDiagnostic::UnexpectedComment:
+            DLOG_F(WARNING, "Unexpected comment on line %d.", linenum); break;
+        case AndroidScriptDiagnostic::OutsideFence:
+            DLOG_F(ERROR, "Stepped outside the fence!"); break;
+    }
+}
+
 int32_t SCRIPT_ParseBuffer(int32_t scripthandle, char *data, int32_t length)
 {
-    if (!data || length < 0) return 1;
-
-    char const *currentsection = "";
-    char const *currententry   = NULL;
-    char const *currentvalue   = NULL;
-
-    char *fence  = data + length;
-    char  ch     = 0;
-    char  lastch = 0;
-
-    enum
-    {
-        ParsingIdle,
-        ParsingSectionBegin,
-        ParsingSectionName,
-        ParsingEntry,
-        ParsingValueBegin,
-        ParsingValue
-    };
-
-    enum
-    {
-        ExpectingSection = 1,
-        ExpectingEntry = 2,
-        ExpectingAssignment = 4,
-        ExpectingValue = 8,
-        ExpectingComment = 16
-    };
-
-
-#define SETERR(v) do { if (v>errlevel||errlevel==0) errlevel=v; } while (0)
-
-    char *sp = data;
-    char *dp = data;
-
-    int state    = ParsingIdle;
-    int expect   = ExpectingSection | ExpectingEntry;
-    int linenum  = 1;
-    int errlevel = 0;
-
-#define EATLINE(p) while (length > 0 && *p != '\n' && *p != '\r') { p++; length--; }
-#define LETTER() { lastch = ch; ch = *(sp++); length--; }
-
-    while (length > 0)
-    {
-        switch (state)
-        {
-        case ParsingIdle:
-            LETTER();
-            switch (ch)
-            {
-                // whitespace
-            case ' ':
-            case '\t': continue;
-            case '\n': if (lastch == '\r') continue; linenum++; continue;
-            case '\r': linenum++; continue;
-
-            case ';':
-                /*case '#':*/
-                EATLINE(sp);
-                continue;
-
-            case '[': if (!(expect & ExpectingSection))
-                {
-                    // Unexpected section start
-                    DLOG_F(WARNING, "Unexpected start of section on line %d.", linenum);
-                    SETERR(-1);
-                    EATLINE(sp);
-                    continue;
-                }
-                else
-                {
-                    state = ParsingSectionBegin;
-                    continue;
-                }
-
-            default:  if (isalpha(ch))
-                {
-                    if (!(expect & ExpectingEntry))
-                    {
-                        // Unexpected name start
-                        DLOG_F(WARNING, "Unexpected entry LabelText on line %d.", linenum);
-                        SETERR(-1);
-                        EATLINE(sp);
-                        continue;
-                    }
-                    else
-                    {
-                        currententry = dp = sp-1;
-                        state = ParsingEntry;
-                        continue;
-                    }
-                }
-                else
-                {
-                    // Unexpected character
-                    DLOG_F(WARNING, "Illegal character (ASCII %d) on line %d.", ch, linenum);
-                    SETERR(-1);
-                    EATLINE(sp);
-                    continue;
-                }
-            }
-
-        case ParsingSectionBegin:
-            currentsection = dp = sp;
-            state = ParsingSectionName;
-            fallthrough__;
-        case ParsingSectionName:
-            LETTER();
-            switch (ch)
-            {
-            case '\n':
-            case '\r':	// Unexpected newline
-                DLOG_F(WARNING, "Unexpected newline on line %d.", linenum);
-                SETERR(-1);
-                state = ParsingIdle;
-                linenum++;
-                continue;
-
-            case ']':
-                *(dp) = 0;	// Add new section
-                expect = ExpectingSection | ExpectingEntry;
-                state = ParsingIdle;
-                EATLINE(sp);
-                continue;
-
-            default:
-                dp++;
-                continue;
-            }
-
-        case ParsingEntry:
-            LETTER();
-            switch (ch)
-            {
-            case ';':
-                /*case '#':*/
-                // unexpected comment
-                EATLINE(sp);
-                DLOG_F(WARNING, "Unexpected comment on line %d.", linenum);
-                SETERR(-1);
-                fallthrough__;
-            case '\n':
-            case '\r':
-                // Unexpected newline
-                DLOG_F(WARNING, "Unexpected newline on line %d.", linenum);
-                SETERR(-1);
-                expect = ExpectingSection | ExpectingEntry;
-                state = ParsingIdle;
-                linenum++;
-                continue;
-
-            case '=':
-                // Entry name finished, now for the value
-                while (*dp == ' ' || *dp == '\t') dp--;
-                *(++dp) = 0;
-                state = ParsingValueBegin;
-                continue;
-
-            default:
-                dp++;
-                continue;
-            }
-
-        case ParsingValueBegin:
-            currentvalue = dp = sp;
-            state = ParsingValue;
-            fallthrough__;
-        case ParsingValue:
-            LETTER();
-            switch (ch)
-            {
-            case '\n':
-            case '\r':
-                // value complete, add it using parsed name
-                while (*dp == ' ' || *dp == '\t') dp--;
-                *(dp) = 0;
-                while (*currentvalue == ' ' || *currentvalue == '\t') currentvalue++;
-                state = ParsingIdle;
-                linenum++;
-
-                SCRIPT_AddSection(scripthandle,currentsection);
-                SCRIPT_AddEntry(scripthandle,currentsection,currententry,currentvalue);
-                continue;
-
-            default:
-                dp++;
-                continue;
-            }
-
-        default: length=0;
-            continue;
-        }
-    }
-
-    if (sp > fence) DLOG_F(ERROR, "Stepped outside the fence!");
-
-    return errlevel;
+    static const AndroidScriptParseCallbacks callbacks{scriptParseSection, SCRIPT_AddEntry, scriptParseDiagnostic};
+#ifdef EDUKE_SHARED_SCRIPT_PARSE
+    return AndroidScript_ParseBuffer(scripthandle, data, length, &callbacks);
+#else
+    return scriptParseKernel(scripthandle, data, length, callbacks);
+#endif
 }
 
 

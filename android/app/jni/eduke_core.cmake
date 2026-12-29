@@ -54,6 +54,8 @@ target_sources(eduke_core PRIVATE core_pragmas_memory.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/pragmas.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_PRAGMA_MEMORY=1)
 target_sources(eduke_core PRIVATE core_script_preparse.cpp)
+target_sources(eduke_core PRIVATE core_script_parse.cpp)
+set_property(SOURCE "${EDUKE_ROOT}/source/mact/src/scriplib.cpp" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_SCRIPT_PARSE=1)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/scriptfile.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_SCRIPT_PREPARSE=1)
 target_sources(eduke_core PRIVATE core_voxel_bitmap.cpp)
