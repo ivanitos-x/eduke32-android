@@ -40,8 +40,15 @@ with tempfile.TemporaryDirectory() as tmp:
  for owner in ('main','voidsw','nblood','legacy'):
   rec=row(oldrows,'main','engine.cpp') if owner=='legacy' else row(rows,owner,'nblood-engine.cpp' if owner=='nblood' else 'engine.cpp')
   original=old256/'source/build/src/engine.cpp' if owner=='legacy' else pathlib.Path(rec['file'])
-  # Main live source before integration retains exact region. Generated NBlood and legacy are exact pinned source.
-  candidate=t/(owner+'-engine.cpp');candidate.write_text(splice(original.read_text()),encoding='utf8')
+  # In an integrated checkout the live source already contains the candidate.
+  # Pin the original engine source, and compile the exact integrated candidate.
+  if owner in ('main','voidsw'):
+   original=t/(owner+'-baseline-engine.cpp')
+   original.write_bytes(subprocess.check_output(['git','show','d05f83ab66733764bae2639049ed53c57674ac0d:source/build/src/engine.cpp'],cwd=root))
+   assert pin==hashlib.sha256(original.read_text()[original.read_text().index('void calc_sector_reachability(void)'):original.read_text().index('static int32_t engineFinishLoadBoard')].encode()).hexdigest()
+   candidate=root/'source/build/src/engine.cpp'
+  else:
+   candidate=t/(owner+'-engine.cpp');candidate.write_text(splice(original.read_text()),encoding='utf8')
   old=t/(owner+'-old.o');new=t/(owner+'-new.o')
   compile(rec,original,old,owner,owner=='legacy')
   compile(rec,candidate,new,owner,owner=='legacy')
