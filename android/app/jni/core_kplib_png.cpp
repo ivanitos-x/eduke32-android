@@ -364,3 +364,136 @@ extern "C" void AndroidKpDeflateBuildTables(int32_t btype, const AndroidKpDeflat
     AndroidKpHuffman(&t.clen[hlit],hdist,t.ibuf1,t.nbuf1);
     AndroidKpQuickHuffman(t.ibuf1,t.nbuf1,t.qhufval1,t.qhufbit1,t.quickBits1);
 }
+
+extern "C" int32_t AndroidKpPngReadMetadata(const AndroidKpPngMetadataState *state,
+    int32_t (*divide)(int32_t,int32_t), void (*unexpectedTransparency)())
+{
+    const auto &s = *state;
+    auto &filptr = s.filptr;
+    auto &leng = s.leng, &xsiz = s.xsiz, &ysiz = s.ysiz, &intlac = s.intlac;
+    auto &paleng = s.paleng, &bakcol = s.bakcol, &bakr = s.bakr, &bakg = s.bakg, &bakb = s.bakb;
+    auto &trnsrgb = s.trnsrgb, &filter1st = s.filter1st, &filterest = s.filterest;
+    auto &bitdepth = s.bitdepth, &kcoltype = s.kcoltype;
+    auto *palcol = s.palcol;
+    int32_t i, j, k;
+    trnsrgb = 0; filter1st = -1; filterest = 0;
+
+    while (1)
+    {
+        leng = B_BIG32(B_UNBUF32(&filptr[0])); i = B_UNBUF32(&filptr[4]);
+        filptr = &filptr[8];
+
+        if (i == B_LITTLE32(0x52444849)) //IHDR (must be first)
+        {
+            xsiz = B_BIG32(B_UNBUF32(&filptr[0])); if (xsiz <= 0) return -1;
+            ysiz = B_BIG32(B_UNBUF32(&filptr[4])); if (ysiz <= 0) return -1;
+            bitdepth = filptr[8]; if (!((1<<bitdepth)&0x116)) return -1; //"Bit depth not supported"
+            kcoltype = filptr[9]; if (!((1<<kcoltype)&0x5d)) return -1; //"Color type not supported"
+            if (filptr[10]) return -1; //"Only *flate is supported"
+            if (filptr[11]) return -1; //"Filter not supported"
+            if (filptr[12] >= 2) return -1; //"Unsupported interlace type"
+            intlac = filptr[12]*7; //0=no interlace/1=Adam7 interlace
+
+            //Save code by making grayscale look like a palette color scheme
+            if ((!kcoltype) || (kcoltype == 4))
+            {
+                j = 0xff000000; k = (divide(255, ((1<<bitdepth)-1)))*0x10101;
+                paleng = (1<<bitdepth);
+                for (i=0; i<paleng; i++,j+=k) palcol[i] = B_LITTLE32(j);
+            }
+        }
+        else if (i == B_LITTLE32(0x45544c50)) //PLTE (must be before IDAT)
+        {
+            paleng = leng/3;
+            for (i=paleng-1; i>=0; i--) palcol[i] = B_LITTLE32((B_BIG32(B_UNBUF32(&filptr[i*3]))>>8)|0xff000000);
+        }
+        else if (i == B_LITTLE32(0x44474b62)) //bKGD (must be after PLTE and before IDAT)
+        {
+            switch (kcoltype)
+            {
+            case 0: case 4:
+                        bakcol = (((int32_t)filptr[0]<<8)+(int32_t)filptr[1])*divide(255, ((1<<bitdepth)-1));
+                bakcol = bakcol*0x10101+0xff000000; break;
+            case 2: case 6:
+                        if (bitdepth == 8)
+                            { bakcol = (((int32_t)filptr[1])<<16)+(((int32_t)filptr[3])<<8)+((int32_t)filptr[5])+0xff000000; }
+                        else
+                        {
+                            for (i=0,bakcol=0xff000000; i<3; i++)
+                                bakcol += divide(((((int32_t)filptr[i<<1])<<8)+((int32_t)filptr[(i<<1)+1])), 257)<<(16-(i<<3));
+                        }
+                break;
+            case 3:
+                    bakcol = palcol[filptr[0]]; break;
+            }
+            bakr = ((bakcol>>16)&255);
+            bakg = ((bakcol>>8)&255);
+            bakb = (bakcol&255);
+            bakcol = B_LITTLE32(bakcol);
+        }
+        else if (i == B_LITTLE32(0x534e5274)) //tRNS (must be after PLTE and before IDAT)
+        {
+            switch (kcoltype)
+            {
+            case 0:
+                    if (bitdepth <= 8)
+                        palcol[(int32_t)filptr[1]] &= B_LITTLE32(0xffffff);
+                //else {} // /c0 /d16 not yet supported
+                break;
+            case 2:
+                    if (bitdepth == 8)
+                        { trnsrgb = B_LITTLE32((((int32_t)filptr[1])<<16)+(((int32_t)filptr[3])<<8)+((int32_t)filptr[5])+0xff000000); }
+                //else {} //WARNING: PNG docs say: MUST compare all 48 bits :(
+                break;
+            case 3:
+                    for (i=min(leng,paleng)-1; i>=0; i--)
+                        palcol[i] &= B_LITTLE32((((int32_t)filptr[i])<<24)|0xffffff);
+                break;
+            default:;
+                unexpectedTransparency();
+            }
+        }
+        else if (i == B_LITTLE32(0x54414449)) { break; }  //IDAT
+
+        filptr = &filptr[leng+4]; //crc = B_BIG32(B_UNBUF32(&filptr[-4]));
+    }
+    return 0;
+}
+
+extern "C" int32_t AndroidKpPngPreset(int8_t kcoltype, int8_t bitdepth, int32_t xsiz,
+    int32_t *xmn, int32_t *palcol, int32_t *pitch, uintptr_t scanlineCapacity)
+{
+    int32_t i;
+    auto &xsizbpl = *pitch;
+    switch (kcoltype)
+    {
+    case 4: xmn[0] = 1; xmn[1] = 0; break;
+    case 2: xmn[0] = 1; xmn[1] = 2; xmn[2] = 0; break;
+    case 6: xmn[0] = 1; xmn[1] = 2; xmn[2] = 3; xmn[3] = 0; break;
+    default: xmn[0] = 0; break;
+    }
+    switch (bitdepth)
+    {
+    case 1: for (i=2; i<256; i++) palcol[i] = palcol[i&1]; break;
+    case 2: for (i=4; i<256; i++) palcol[i] = palcol[i&3]; break;
+    case 4: for (i=16; i<256; i++) palcol[i] = palcol[i&15]; break;
+    }
+
+    //coltype: bitdepth:  format:
+    //  0     1,2,4,8,16  I
+    //  2           8,16  RGB
+    //  3     1,2,4,8     P
+    //  4           8,16  IA
+    //  6           8,16  RGBA
+    xsizbpl = ((0x04021301>>(kcoltype<<2))&15)*xsiz;
+    switch (bitdepth)
+    {
+    case 1: xsizbpl = ((xsizbpl+7)>>3); break;
+    case 2: xsizbpl = ((xsizbpl+3)>>2); break;
+    case 4: xsizbpl = ((xsizbpl+1)>>1); break;
+    }
+    //Tests to see if xsiz > allocated space in olinbuf
+    //Note: xsizbpl gets re-written inside initpass()
+    if ((xsizbpl+1)*sizeof(uint8_t) > scanlineCapacity) return -1;
+    return 0;
+}

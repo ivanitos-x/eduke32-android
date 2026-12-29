@@ -731,6 +731,9 @@ static int32_t kpngrend(const char *kfilebuf, int32_t kfilength,
         return -1; //"Invalid PNG file signature"
     filptr = (uint8_t const *)&kfilebuf[8];
 
+#if defined(__ANDROID__) // shared PNG metadata
+    if (readPngMetadata(leng) < 0) return -1;
+#else
     trnsrgb = 0; filter1st = -1; filterest = 0;
 
     while (1)
@@ -812,6 +815,7 @@ static int32_t kpngrend(const char *kfilebuf, int32_t kfilength,
 
         filptr = &filptr[leng+4]; //crc = B_BIG32(B_UNBUF32(&filptr[-4]));
     }
+#endif
 
     //Initialize this for the getbits() function
     zipfilmode = 0;
@@ -822,6 +826,9 @@ static int32_t kpngrend(const char *kfilebuf, int32_t kfilength,
     kp_bytesperline = dakpbytesperline;
     kp_xres = daxres;
     kp_yres = dayres;
+#if defined(__ANDROID__) // shared PNG preset
+    if (presetPngMetadata() < 0) return -1;
+#else
     switch (kcoltype)
     {
     case 4: xmn[0] = 1; xmn[1] = 0; break;
@@ -852,6 +859,7 @@ static int32_t kpngrend(const char *kfilebuf, int32_t kfilength,
     //Tests to see if xsiz > allocated space in olinbuf
     //Note: xsizbpl gets re-written inside initpass()
     if ((xsizbpl+1)*sizeof(olinbuf[0]) > sizeof(olinbuf)) return -1;
+#endif
 
     initpass();
 

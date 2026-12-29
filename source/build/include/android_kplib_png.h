@@ -20,6 +20,23 @@ struct AndroidKpDeflateTables
 extern "C" void AndroidKpDeflateBuildTables(int32_t btype, const AndroidKpDeflateTables *state,
                                              int32_t (*readBits)(int32_t));
 
+// PNG chunk metadata and initial palette/pitch setup are non-hot paths.
+// References point to the original client's variables, including the input
+// cursor and current IDAT length. Division and invalid-color handling stay
+// client callbacks so neither division tables nor debug semantics are merged.
+struct AndroidKpPngMetadataState
+{
+    const uint8_t *&filptr;
+    int32_t &leng, &xsiz, &ysiz, &intlac, &paleng, &bakcol, &bakr, &bakg, &bakb;
+    int32_t &trnsrgb, &filter1st, &filterest;
+    int8_t &bitdepth, &kcoltype;
+    int32_t *palcol;
+};
+extern "C" int32_t AndroidKpPngReadMetadata(const AndroidKpPngMetadataState *state,
+    int32_t (*divide)(int32_t,int32_t), void (*unexpectedTransparency)());
+extern "C" int32_t AndroidKpPngPreset(int8_t kcoltype, int8_t bitdepth, int32_t xsiz,
+    int32_t *xmn, int32_t *palcol, int32_t *xsizbpl, uintptr_t scanlineCapacity);
+
 // The client supplies references to its existing variables, including the
 // exported PNG metadata. A const view cannot rebind pointers/references;
 // mutable members below explicitly refer to that client's scanline state.

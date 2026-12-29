@@ -34,8 +34,10 @@ def without_jpeg(text):
 expected=baseline[:start]+branch+baseline[start:end]+'#endif\n\n'+baseline[end:]
 # Keep the original full-block oracle under the Android alternatives.
 import re
+metadata_legacy, metadata_blocks = re.subn(r'#if defined\(__ANDROID__\) // shared PNG (?:metadata|preset)\n[^#]+#else\n(.*?)\n#endif',r'\1',current,flags=re.S)
+assert metadata_blocks == 2
 legacy_current, blocks = re.subn(r'#if defined\(__ANDROID__\) // shared DEFLATE block tables\n[^#]+#else\n(.*?)\n#endif',
-                             r'\1', current, flags=re.S)
+                             r'\1', metadata_legacy, flags=re.S)
 assert blocks == 2
 assert without_jpeg(legacy_current)==without_jpeg(expected)
 assert sha256(baseline[start:baseline.index('static int32_t initpass(',start)].encode()).hexdigest() == '835e34d037bc3a9297a0a834ee5d58c1c35f655a9e2fec56558d2b1fc015c9bd'
@@ -167,9 +169,24 @@ def cases(work):
 
 with tempfile.TemporaryDirectory(prefix='kplib-png-302-') as temp:
     work=Path(temp);n=cases(work)
+    # Direct legacy metadata oracle, extracted verbatim from baseline source.
+    ma=baseline.index('    trnsrgb = 0; filter1st = -1; filterest = 0;')
+    mb=baseline.index('    //Initialize this for the getbits() function',ma)
+    sa=baseline.index('    switch (kcoltype)',baseline.index('    kp_yres = dayres;',mb))
+    sb=baseline.index('    initpass();',sa)
+    (work/'metadata_oracle.inc').write_text('static int32_t legacyReadMetadata(int32_t &leng) { int32_t i,j,k;\n'+baseline[ma:mb]+'return 0; }\nstatic int32_t legacyPresetMetadata() { int32_t i;\n'+baseline[sa:sb]+'return 0; }\n',encoding='utf-8')
+    # Metadata-only images around the exact pitch/scratch-buffer limit. Never
+    # feed these intentionally tiny IDAT payloads to the full raster decoder.
+    boundaries=[]
+    for ctype,depth,multiple in [(6,8,4),(2,8,3),(0,1,0),(3,4,0)]:
+        limit=131071//multiple if multiple else 131071*(8//depth)
+        for width in (limit-1,limit,limit+1):
+            data=png(width,1,ctype,depth,False,compress(b'\0',0),False,False)
+            name=f'meta-{len(boundaries)}.png';(work/name).write_bytes(data+b'\0'*64);boundaries.append(name)
+    (work/'meta-only.txt').write_text('\n'.join(boundaries)+'\n',encoding='ascii')
     (work/'baseline_png.inc').write_text(png_fixture(baseline),encoding='utf-8')
     # Replace only the Android adapter condition in fixture, not real parser.
-    (work/'candidate_png.inc').write_text(png_fixture(current).replace('#if defined(__ANDROID__) // shared DEFLATE block tables','#if 1').replace('#if defined(__ANDROID__)\n#include "android_kplib_huffman_client.inc"','#if 1\n#include "android_kplib_huffman_client.inc"'),encoding='utf-8')
+    (work/'candidate_png.inc').write_text(png_fixture(current).replace('#if defined(__ANDROID__) // shared PNG','#if 1 // PNG').replace('#if defined(__ANDROID__) // shared DEFLATE block tables','#if 1').replace('#if defined(__ANDROID__)\n#include "android_kplib_huffman_client.inc"','#if 1\n#include "android_kplib_huffman_client.inc"'),encoding='utf-8')
     fixture=root/'android/tests/CommonKplibPngParityTest.cpp'
     support=[str(root/'source/build/src'/name) for name in ('smmalloc.cpp','smmalloc_generic.cpp','smmalloc_tls.cpp','pragmas.cpp')]
     for mode in ('baseline','candidate'):
@@ -181,3 +198,19 @@ with tempfile.TemporaryDirectory(prefix='kplib-png-302-') as temp:
     a=(work/'baseline.bin').read_bytes();b=(work/'candidate.bin').read_bytes()
     assert a==b,'PNG or Huffman output/state mismatch'
     print('PASS exact PNG/ZIP pixels, member bytes, seek/read state and Huffman scratch on',n,'images, 12 ZIP members plus 192 Huffman codebooks',sha256(a).hexdigest())
+
+    # Immediate predecessor (shared DEFLATE tables, unshared metadata).
+    import os, statistics
+    if os.environ.get('KPLIB_PNG_BENCHMARK')=='1':
+        previous=subprocess.check_output(['git','show','08eaa23a1:source/build/src/kplib.cpp'],cwd=root).decode('utf-8')
+        (work/'candidate_png.inc').write_text(png_fixture(previous).replace('#if defined(__ANDROID__) // shared DEFLATE block tables','#if 1').replace('#if defined(__ANDROID__)\n#include "android_kplib_huffman_client.inc"','#if 1\n#include "android_kplib_huffman_client.inc"'),encoding='utf-8')
+        cmd=['cl','/nologo','/O2','/EHsc','/std:c++17','/J','/DNOASM=1','/DKPLIB_PREVIOUS_METADATA=1','/I'+str(root/'source/build/include'),'/I'+str(work),str(fixture),str(root/'android/app/jni/core_kplib_png.cpp')]+support+['/Fe:'+str(work/'previous.exe')]
+        subprocess.run(cmd,cwd=work,check=True)
+        subprocess.run([str(work/'previous.exe'),'previous.bin'],cwd=work,check=True,timeout=120)
+        assert (work/'previous.bin').read_bytes()==b
+        timings={'previous':[],'candidate':[]}
+        for names in [('previous','candidate','previous'),('candidate','previous','candidate')]:
+            for name in names:
+                result=subprocess.check_output([str(work/(name+'.exe')),'--png-bench'],cwd=work,text=True,timeout=180)
+                samples=[int(line.split()[1]) for line in result.splitlines() if line.startswith('PNG_BENCH_NS ')];timings[name].extend(samples);print(name,'median',statistics.median(samples))
+        med={name:statistics.median(samples) for name,samples in timings.items()};print('PNG decode median ns (host only):',med,'ratio',med['candidate']/med['previous'])

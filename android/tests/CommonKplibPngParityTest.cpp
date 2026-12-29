@@ -4,6 +4,7 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <chrono>
 #include <fstream>
 #include <iterator>
 #include <random>
@@ -16,11 +17,34 @@
 #else
 #include "candidate_png.inc"
 #endif
+#include "metadata_oracle.inc"
 namespace loguru { [[noreturn]] void log_and_abort(int,const char*,const char*,unsigned,const char*,...) { std::abort(); } }
 
 template<typename T> static void record(FILE *output, const T &value)
 {
     assert(std::fwrite(&value, sizeof(value), 1, output)==1);
+}
+
+static void metadataRecord(FILE *output, const std::vector<char> &file, int seed)
+{
+    if (B_UNBUF32(file.data())!=B_LITTLE32(0x474e5089u) || B_UNBUF32(file.data()+4)!=B_LITTLE32(0x0a1a0a0du)) return;
+    filptr=(const uint8_t *)file.data()+8;
+    int32_t length=-1;
+    paleng=0;bakcol=0;bakr=seed+3;bakg=seed+7;bakb=seed+9;
+    xsiz=ysiz=seed+10;intlac=-1;xsizbpl=-2;kcoltype=0;bitdepth=8;
+    for(int i=0;i<256;++i) palcol[i]=seed*4093+i*37;
+    for(int i=0;i<4;++i) xmn[i]=seed*5+i;
+#if defined(KPLIB_BASELINE) || defined(KPLIB_PREVIOUS_METADATA)
+    int rc=legacyReadMetadata(length); int setup=rc<0 ? -2 : legacyPresetMetadata();
+#else
+    int rc=readPngMetadata(length); int setup=rc<0 ? -2 : presetPngMetadata();
+#endif
+    record(output,rc);record(output,setup);record(output,length);
+    record(output,intptr_t(filptr-(const uint8_t*)file.data()));
+    record(output,xsiz);record(output,ysiz);record(output,intlac);record(output,kcoltype);record(output,bitdepth);
+    record(output,paleng);record(output,bakcol);record(output,bakr);record(output,bakg);record(output,bakb);
+    record(output,trnsrgb);record(output,filter1st);record(output,filterest);record(output,palcol);
+    record(output,xmn);record(output,xsizbpl);
 }
 
 static void pngRecord(FILE *output, const std::vector<char> &file, int width, int height, int length, int seed)
@@ -36,7 +60,7 @@ static void pngRecord(FILE *output, const std::vector<char> &file, int width, in
     for (int y=0;y<height;++y)
         for (int x=width;x<width+3;++x)
             assert(pixels[8+y*(width+3)+x]==guard);
-    record(output,rc);record(output,paleng);record(output,bakcol);record(output,numhufblocks);record(output,zlibcompflags);
+    record(output,rc);record(output,paleng);record(output,bakcol);record(output,bakr);record(output,bakg);record(output,bakb);record(output,numhufblocks);record(output,zlibcompflags);
     record(output,filtype);record(output,kcoltype);record(output,bitdepth);record(output,palcol);
     record(output,filter1st);record(output,filterest);record(output,ixoff);record(output,iyoff);
     record(output,ixstp);record(output,iystp);record(output,ixsiz);record(output,intlac);record(output,xsizbpl);
@@ -162,6 +186,32 @@ struct Rows
             x==b.x&&y==b.y&&m==b.m&&filter==b.filter&&first==b.first&&est==b.est;
     }
 };
+struct MetadataOwner
+{
+    const uint8_t *cursor;
+    int32_t length=-1,xs=0,ys=0,it=-1,pc=0,bg=0,r=3,g=7,b=9,tr=0,first=-1,est=0,pitch=-2;
+    int8_t depth=8,ctype=0;
+    std::array<int32_t,256> pal{};
+    std::array<int32_t,4> channels{};
+    int rc=-99, setup=-99;
+    AndroidKpPngMetadataState state;
+    MetadataOwner(const std::vector<char> &file,int seed):cursor((const uint8_t*)file.data()+8),
+        state{cursor,length,xs,ys,it,pc,bg,r,g,b,tr,first,est,depth,ctype,pal.data()}
+    {for(int i=0;i<256;++i)pal[i]=seed*4093+i*37;for(int i=0;i<4;++i)channels[i]=seed*5+i;}
+    void parse(){rc=AndroidKpPngReadMetadata(&state,tabledivide32,unexpectedPngTransparency);}
+    void preset(){setup=rc<0 ? -2 : AndroidKpPngPreset(ctype,depth,xs,channels.data(),pal.data(),&pitch,131072);}
+    bool same(const MetadataOwner &x) const {
+        return cursor==x.cursor&&length==x.length&&xs==x.xs&&ys==x.ys&&it==x.it&&pc==x.pc&&bg==x.bg&&r==x.r&&g==x.g&&b==x.b&&tr==x.tr&&first==x.first&&est==x.est&&pitch==x.pitch&&depth==x.depth&&ctype==x.ctype&&pal==x.pal&&channels==x.channels&&rc==x.rc&&setup==x.setup;
+    }
+};
+static void independentMetadata()
+{
+    auto load=[](const char *name){std::ifstream f(name,std::ios::binary);return std::vector<char>((std::istreambuf_iterator<char>(f)),{});};
+    auto av=load("meta-0.png"),bv=load("meta-9.png");
+    MetadataOwner a(av,1),b(bv,19),aa(av,1),bb(bv,19);
+    a.parse();b.parse();a.preset();b.preset();aa.parse();aa.preset();bb.parse();bb.preset();
+    assert(a.same(aa)&&b.same(bb));std::puts("PASS two independent PNG metadata owner contexts");
+}
 static void independentRows()
 {
     Rows a(11,13,6,4),b(7,9,0,1),aa(11,13,6,4),bb(7,9,0,1);
@@ -181,6 +231,23 @@ int main(int argc,char **argv)
 {
     assert(argc==2);
     initdivtables();
+    if(std::string(argv[1])=="--png-bench") {
+        struct Image { std::vector<char> bytes; int w,h,len; };
+        std::vector<Image> images; std::ifstream manifest("manifest.txt");std::string filename;int w,h,len;
+        while(manifest>>filename>>w>>h>>len) {std::ifstream f(filename,std::ios::binary);images.push_back({std::vector<char>((std::istreambuf_iterator<char>(f)),{}),w,h,len});}
+        for(int round=0;round<7;++round) {
+            int64_t nanos=0;
+            for(auto &im:images) {
+                std::vector<uint32_t> pixels((im.w+3)*im.h,0);
+                paleng=0;bakcol=0;numhufblocks=zlibcompflags=0;filtype=-1;
+                auto start=std::chrono::steady_clock::now();
+                kpngrend(im.bytes.data(),im.len,(intptr_t)pixels.data(),(im.w+3)*4,im.w,im.h);
+                nanos+=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count();
+            }
+            if(round) std::printf("PNG_BENCH_NS %lld\n",(long long)nanos);
+        }
+        return 0;
+    }
     FILE *out=std::fopen(argv[1],"wb");assert(out);
     huffmanCases(out);
     std::ifstream manifest("manifest.txt");
@@ -189,12 +256,18 @@ int main(int argc,char **argv)
     {
         std::ifstream f(name,std::ios::binary);assert(f);
         std::vector<char> data((std::istreambuf_iterator<char>(f)),{});
+        metadataRecord(out,data,count);
         pngRecord(out,data,width,height,length,count++);
         if (count<=12) zipRecord(out,(count-1)/4,(count-1)%4);
     }
+    std::ifstream meta("meta-only.txt");int metadataCases=0;
+    while(meta>>name){std::ifstream f(name,std::ios::binary);std::vector<char> data((std::istreambuf_iterator<char>(f)),{});metadataRecord(out,data,metadataCases++);}
+    assert(metadataCases==12);
+    std::puts("PNG metadata cursor/state and exact pitch boundary fixtures: 12");
     std::fclose(out);
     std::printf("PNG/ZIP parity fixture: %d images, 12 ZIP members and 192 Huffman codebooks\n",count);
 #ifndef KPLIB_BASELINE
     independentRows();
+    independentMetadata();
 #endif
 }

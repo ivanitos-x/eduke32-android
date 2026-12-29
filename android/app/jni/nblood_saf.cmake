@@ -85,6 +85,11 @@ foreach(unit vfs kplib common)
             "\n        if (btype != 1) numhufblocks++;\n        buildDeflateTables(btype);")
         eduke_kplib_replace_region(body "\n            if (btype == 1) //Fixed Huffman" "\n\n            while (1)"
             "\n            buildDeflateTables(btype);")
+        # Retain cursor, VFS and decoder in the pinned client; only PNG setup moves.
+        eduke_kplib_replace_region(body "    trnsrgb = 0; filter1st = -1; filterest = 0;" "    //Initialize this for the getbits() function"
+            "    if (readPngMetadata(leng) < 0) return -1;\n\n")
+        eduke_kplib_replace_region(body "    kp_yres = dayres;\n    switch (kcoltype)" "    initpass();"
+            "    kp_yres = dayres;\n    if (presetPngMetadata() < 0) return -1;\n\n")
         set(kplib_client "${EDUKE_ROOT}/source/build/include/android_kplib_simple_client.inc")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${kplib_client}")
         string(FIND "${body}" "static int32_t ktgarend" kplib_begin)

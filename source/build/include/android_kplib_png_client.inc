@@ -11,3 +11,15 @@ static const AndroidKpPngState pngState{
 static int32_t initpass() { return AndroidKpPngInitPass(&pngState); }
 static void putbuf(const uint8_t *buf, int32_t length) { AndroidKpPngPutBuffer(&pngState, buf, length); }
 static void initpngtables() { AndroidKpPngInitTables(hxbit, abstab10); }
+
+static void unexpectedPngTransparency() { EDUKE32_UNREACHABLE_SECTION(); }
+static int32_t readPngMetadata(int32_t &leng)
+{
+    const AndroidKpPngMetadataState state{filptr, leng, xsiz, ysiz, intlac, paleng,
+        bakcol, bakr, bakg, bakb, trnsrgb, filter1st, filterest, bitdepth, kcoltype, palcol};
+    return AndroidKpPngReadMetadata(&state, tabledivide32, unexpectedPngTransparency);
+}
+static int32_t presetPngMetadata()
+{
+    return AndroidKpPngPreset(kcoltype, bitdepth, xsiz, xmn, palcol, &xsizbpl, sizeof(olinbuf));
+}
