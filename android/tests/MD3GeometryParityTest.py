@@ -31,7 +31,14 @@ def loaders(text):
     return text[md2:text.index(end, md3)+len(end)]
 
 
-assert loaders(baseline) == loaders(current), 'MD2 and MD3 VFS and file validation must match the baseline'
+# The MD2 corner conversion may call the shared CPU kernel; everything
+# else in both model loaders, including VFS reads, must remain byte-identical.
+client_loaders = loaders(current)
+begin = client_loaders.index('#ifdef EDUKE_SHARED_MD3_GEOMETRY\n')
+fallback = client_loaders.index('#else\n', begin) + len('#else\n')
+end = client_loaders.index('#endif\n', fallback)
+assert loaders(baseline) == client_loaders[:begin] + client_loaders[fallback:end] + client_loaders[end + len('#endif\n'):], 'MD2 and MD3 VFS and file validation must match the baseline'
+
 md3_loader = loaders(current).split('static md3model_t *md3load(', 1)[1]
 
 fixture = r'''

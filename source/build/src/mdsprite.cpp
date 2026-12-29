@@ -1044,6 +1044,10 @@ static void md2free(md2model_t *m)
     Xfree(m);
 }
 
+#ifdef EDUKE_SHARED_MD3_GEOMETRY
+#include "android_md3_geometry.h"
+#endif
+
 static md2model_t *md2load(buildvfs_kfd fil, const char *filnam)
 {
     md2model_t *m;
@@ -1220,6 +1224,12 @@ static md2model_t *md2load(buildvfs_kfd fil, const char *filnam)
     //OSD_Printf("Number of triangles : %i\n", head.numtris);
     //OSD_Printf("Number of vertices : %i\n", s->numverts);
 
+#ifdef EDUKE_SHARED_MD3_GEOMETRY
+    const AndroidMD2Geometry geometry{m->frames, m->tris, m->uv, s->tris, s->uv, s->xyzn,
+                                       m->framebytes, m->numframes, head.numtris, s->numverts,
+                                       head.skinxsiz, head.skinysiz};
+    EDukeMD2ConvertGeometry(&geometry);
+#else
     // triangle converting
     i = 0;
     while (i < head.numtris)
@@ -1251,6 +1261,7 @@ static md2model_t *md2load(buildvfs_kfd fil, const char *filnam)
         //OSD_Printf("End triangle.\n");
         i++;
     }
+#endif
     //OSD_Printf("Finished md3 conversion.\n");
 
     {

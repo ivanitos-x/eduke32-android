@@ -93,6 +93,24 @@ function(nblood_profiled_mdsprite)
        OR NOT types_hash STREQUAL "726cbb289fceca2e241b771273b1eb0f5354b264bc2671467ccf9cc9d27e643c")
         message(FATAL_ERROR "Revalidate NBlood MD3 geometry and element layouts before sharing")
     endif()
+    # Same pinned MD2 corner-expansion loop; retain NBlood's own VFS and
+    # lifecycle. The legacy format layouts are covered by types_hash above.
+    string(FIND "${skin_contents}" "    // triangle converting\n" md2_begin)
+    string(FIND "${skin_contents}" "    //OSD_Printf(\"Finished md3 conversion." md2_end)
+    if(md2_begin LESS 0 OR md2_end LESS_EQUAL md2_begin)
+        message(FATAL_ERROR "NBlood MD2 corner conversion not found")
+    endif()
+    math(EXPR md2_len "${md2_end}-${md2_begin}")
+    string(SUBSTRING "${skin_contents}" ${md2_begin} ${md2_len} md2_old)
+    string(SHA256 md2_hash "${md2_old}")
+    if(NOT md2_hash STREQUAL "6f449615b0c2d2c774250d6c4fd0e3563f373f28d8b684bcbd57a33ec16eca5d")
+        message(FATAL_ERROR "Revalidate NBlood MD2 corner and UV conversion before sharing")
+    endif()
+    string(REPLACE "static md2model_t *md2load(" "#include \"${EDUKE_ROOT}/source/build/include/android_md3_geometry.h\"\nstatic md2model_t *md2load("
+        skin_contents "${skin_contents}")
+    string(REPLACE "${md2_old}"
+        "    const AndroidMD2Geometry geometry{m->frames, m->tris, m->uv, s->tris, s->uv, s->xyzn,\n                                       m->framebytes, m->numframes, head.numtris, s->numverts,\n                                       head.skinxsiz, head.skinysiz};\n    EDukeMD2ConvertGeometry(&geometry);\n"
+        skin_contents "${skin_contents}")
     string(REPLACE "${math_old}" "#include \"${EDUKE_ROOT}/source/build/include/android_md3_geometry_client.inc\"\n"
         skin_contents "${skin_contents}")
     string(REPLACE "${geometry_old}"
