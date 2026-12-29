@@ -1078,6 +1078,9 @@ static md2model_t *md2load(buildvfs_kfd fil, const char *filnam)
 #endif
 
     if ((head.id != IDP2_MAGIC) || (head.vers != 8)) { Xfree(m); return 0; } //"IDP2"
+#ifdef EDUKE_SHARED_MD3_GEOMETRY
+    if (!EDukeMD2ValidateHeader(&head, kfilelength(fil))) { Xfree(m); return nullptr; }
+#endif
 
     ournumskins = head.numskins ? head.numskins : 1;
     ournumglcmds = head.numglcmds ? head.numglcmds : 1;
@@ -1138,6 +1141,10 @@ static md2model_t *md2load(buildvfs_kfd fil, const char *filnam)
             m->uv[i].v = B_LITTLE16(m->uv[i].v);
         }
     }
+#endif
+
+#ifdef EDUKE_SHARED_MD3_GEOMETRY
+    if (!EDukeMD2ValidateIndices(m->tris, head.numtris, head.numverts, head.numuv)) { md2free(m); return nullptr; }
 #endif
 
     Bstrcpy(st,filnam);

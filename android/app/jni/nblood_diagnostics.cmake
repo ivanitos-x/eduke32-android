@@ -93,6 +93,24 @@ function(nblood_profiled_mdsprite)
        OR NOT types_hash STREQUAL "726cbb289fceca2e241b771273b1eb0f5354b264bc2671467ccf9cc9d27e643c")
         message(FATAL_ERROR "Revalidate NBlood MD3 geometry and element layouts before sharing")
     endif()
+    # Guard the exact pinned pre-allocation/read span before adding bounds checks.
+    string(FIND "${skin_contents}" "static md2model_t *md2load(" md2_input_start)
+    string(FIND "${skin_contents}" "    Bstrcpy(st,filnam);" md2_input_end)
+    if(md2_input_start LESS 0 OR md2_input_end LESS_EQUAL md2_input_start)
+        message(FATAL_ERROR "NBlood MD2 input loader not found")
+    endif()
+    math(EXPR md2_input_len "${md2_input_end}-${md2_input_start}")
+    string(SUBSTRING "${skin_contents}" ${md2_input_start} ${md2_input_len} md2_input)
+    string(SHA256 md2_input_hash "${md2_input}")
+    if(NOT md2_input_hash STREQUAL "c9d8dfd1b4a929d245375dda0b33fdfced07614e15e5985df31a962dbd245b39")
+        message(FATAL_ERROR "Revalidate NBlood MD2 pre-allocation/read bounds before sharing")
+    endif()
+    string(REPLACE "    ournumskins = head.numskins ? head.numskins : 1;"
+        "    if (!EDukeMD2ValidateHeader(&head, kfilelength(fil))) { Xfree(m); return nullptr; }\n\n    ournumskins = head.numskins ? head.numskins : 1;"
+        skin_contents "${skin_contents}")
+    string(REPLACE "    Bstrcpy(st,filnam);"
+        "    if (!EDukeMD2ValidateIndices(m->tris, head.numtris, head.numverts, head.numuv)) { md2free(m); return nullptr; }\n\n    Bstrcpy(st,filnam);"
+        skin_contents "${skin_contents}")
     # Same pinned MD2 corner-expansion loop; retain NBlood's own VFS and
     # lifecycle. The legacy format layouts are covered by types_hash above.
     string(FIND "${skin_contents}" "    // triangle converting\n" md2_begin)

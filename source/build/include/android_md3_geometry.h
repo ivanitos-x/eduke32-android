@@ -40,3 +40,11 @@ struct AndroidMD2Geometry
 };
 
 extern "C" void EDukeMD2ConvertGeometry(const AndroidMD2Geometry *geometry);
+
+// Validate signed legacy count/stride products before allocation and reject
+// triangle indices outside the caller's loaded position and UV arrays.
+// A negative fileLength means that the VFS could not supply the size; the
+// caller's existing exact-length read checks still apply.
+extern "C" bool EDukeMD2ValidateHeader(const md2head_t *header, int64_t fileLength);
+extern "C" bool EDukeMD2ValidateIndices(const md2tri_t *triangles, int32_t triangleCount,
+                                        int32_t positionCount, int32_t texcoordCount);
