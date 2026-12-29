@@ -1,6 +1,19 @@
 set(saf_header "${EDUKE_ROOT}/source/build/include/android_saf_io.h")
 set(saf_resource "${EDUKE_ROOT}/source/build/include/android_saf_virtual_resource.inc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${saf_header}" "${saf_resource}")
+# KPLIB is checked by the pinned full-source hash below before these local
+# CPU-region replacements. The generated file retains NBlood's own parser.
+function(eduke_kplib_replace_region variable start_marker end_marker replacement)
+    set(text "${${variable}}")
+    string(FIND "${text}" "${start_marker}" first)
+    string(FIND "${text}" "${end_marker}" last)
+    if(first LESS 0 OR last LESS_EQUAL first)
+        message(FATAL_ERROR "NBlood JPEG kernel boundaries did not match pinned source")
+    endif()
+    string(SUBSTRING "${text}" 0 ${first} prefix)
+    string(SUBSTRING "${text}" ${last} -1 suffix)
+    set(${variable} "${prefix}${replacement}${suffix}" PARENT_SCOPE)
+endfunction()
 foreach(unit vfs kplib common)
     set(original "${blood_root}/build/src/${unit}.cpp")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
@@ -97,6 +110,19 @@ foreach(unit vfs kplib common)
         string(SUBSTRING "${body}" 0 ${jpeg_begin} jpeg_prefix)
         string(SUBSTRING "${body}" ${jpeg_end} -1 jpeg_suffix)
         set(body "${jpeg_prefix}#include \"${kplib_jpeg_client}\"\n\n${jpeg_suffix}")
+
+        set(jpeg_tables "${EDUKE_ROOT}/source/build/include/android_kplib_jpeg_tables_client.inc")
+        set(jpeg_raster "${EDUKE_ROOT}/source/build/include/android_kplib_jpeg_raster_client.inc")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${jpeg_tables}" "${jpeg_raster}")
+        eduke_kplib_replace_region(body "static void initkpeg()" "#include \"${kplib_jpeg_client}\""
+            "#include \"${jpeg_tables}\"\n\n")
+        eduke_kplib_replace_region(body "static void yrbrend(" "void (*kplib_yrbrend_func)"
+            "#include \"${jpeg_raster}\"\n\n")
+        eduke_kplib_replace_region(body "                    v = 0; hufcnt[index] = 0;"
+            "\n\n                }\n                while (leng > 0);" "                    jpegBuildHuffman(index, kfileptr, leng);\n")
+        eduke_kplib_replace_region(body "                    for (z=0; z<64; z++)\n                    {\n                        v = (int32_t)(*kfileptr++);"
+            "                    leng -= 64;" "                    jpegPrepareQuant(index, prec, kfileptr);\n")
+
 
 
         string(REPLACE "fil = buildvfs_fopen_read(filnam);" "fil = !strncmp(filnam,\"saf://\",6) ? fopenfrompath(filnam,\"rb\") : buildvfs_fopen_read(filnam);" body "${body}")

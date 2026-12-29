@@ -1039,6 +1039,9 @@ static int32_t cosqr16[8] =    //cosqr16[i] = ((cos(PI*i/16)*sqrt(2))<<24);
 {23726566,23270667,21920489,19727919,16777216,13181774,9079764,4628823};
 static int32_t crmul[4096], cbmul[4096];
 
+#if defined(__ANDROID__)
+#include "android_kplib_jpeg_tables_client.inc"
+#else
 static void initkpeg()
 {
     int32_t i, j, y;
@@ -1105,6 +1108,8 @@ static void huffgetval(int32_t index, int32_t curbits, int32_t num, int32_t *dav
     *dabits = 16; *daval = 0;
 }
 
+
+#endif
 #if defined(__ANDROID__)
 #include "android_kplib_jpeg_client.inc"
 #else
@@ -1157,6 +1162,9 @@ static void invdct8x8(int32_t *dc, uint8_t dcflag)
 
 #endif
 
+#if defined(__ANDROID__)
+#include "android_kplib_jpeg_raster_client.inc"
+#else
 static void yrbrend(int32_t x, int32_t y, int32_t *ldct)
 {
     int32_t i, j, ox, oy, xx, yy, xxx, yyy, xxxend, yyyend, yv, cr = 0, cb = 0, *odc, *dc, *dc2;
@@ -1246,6 +1254,8 @@ static void yrbrend(int32_t x, int32_t y, int32_t *ldct)
         }
     }
 }
+
+#endif
 void (*kplib_yrbrend_func)(int32_t,int32_t,int32_t *) = yrbrend;
 
 #define KPEG_GETBITS(curbits, minbits, num, kfileptr, kfileend)\
@@ -1331,6 +1341,9 @@ static int32_t kpegrend(const char *kfilebuf, int32_t kfilength,
                     Bmemcpy((void *)&hufnumatbit[index][1],(void const *)kfileptr,16); kfileptr += 16;
                     leng -= 16;
 
+#if defined(__ANDROID__)
+                    jpegBuildHuffman(index, kfileptr, leng);
+#else
                     v = 0; hufcnt[index] = 0;
                     hufquickcnt[index] = 0;
                     for (i=1; i<=16; i++)
@@ -1351,6 +1364,8 @@ static int32_t kpegrend(const char *kfilebuf, int32_t kfilength,
                         hufcnt[index] += hufnumatbit[index][i];
                         v = ((v+hufnumatbit[index][i])<<1);
                     }
+#endif
+
 
                 }
                 while (leng > 0);
@@ -1361,6 +1376,9 @@ static int32_t kpegrend(const char *kfilebuf, int32_t kfilength,
                     ch = *kfileptr++; leng--;
                     index = (ch&15);
                     prec = (ch>>4);
+#if defined(__ANDROID__)
+                    jpegPrepareQuant(index, prec, kfileptr);
+#else
                     for (z=0; z<64; z++)
                     {
                         v = (int32_t)(*kfileptr++);
@@ -1370,6 +1388,8 @@ static int32_t kpegrend(const char *kfilebuf, int32_t kfilength,
                         if (unzig[z]>>3) v = mulshr24(v,cosqr16[unzig[z]>>3]);
                         quantab[index][unzig[z]] = v;
                     }
+
+#endif
                     leng -= 64;
                     if (prec) leng -= 64;
                 }

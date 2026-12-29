@@ -25,7 +25,14 @@ branch = '''#if defined(__ANDROID__)
 #include "android_kplib_png_client.inc"
 #else
 '''
-assert current == baseline[:start]+branch+baseline[start:end]+'#endif\n\n'+baseline[end:]
+# JPEG now has its own pinned pipeline parity oracle. Do not invalidate
+# this PNG/ZIP oracle when independent JPEG kernels are refactored.
+def without_jpeg(text):
+    a=text.index('//============================ KPEGILIB begins')
+    b=text.index('//==============================  KPEGILIB ends',a)
+    return text[:a]+text[b:]
+expected=baseline[:start]+branch+baseline[start:end]+'#endif\n\n'+baseline[end:]
+assert without_jpeg(current)==without_jpeg(expected)
 assert sha256(baseline[start:baseline.index('static int32_t initpass(',start)].encode()).hexdigest() == '835e34d037bc3a9297a0a834ee5d58c1c35f655a9e2fec56558d2b1fc015c9bd'
 
 def png_fixture(source):
