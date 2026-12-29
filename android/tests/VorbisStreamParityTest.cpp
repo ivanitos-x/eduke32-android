@@ -16,6 +16,7 @@ static void *requireAllocation(void *memory)
 }
 
 static bool failFramingAllocation = false;
+static int mallocCalls = 0;
 
 static bool takeFramingFailure()
 {
@@ -28,7 +29,7 @@ static bool takeFramingFailure()
 #undef Xcalloc
 #undef Xrealloc
 #undef Xfree
-#define Xmalloc(n) (takeFramingFailure() ? nullptr : requireAllocation(std::malloc(n)))
+#define Xmalloc(n) (++mallocCalls, takeFramingFailure() ? nullptr : requireAllocation(std::malloc(n)))
 #define Xcalloc(n,s) requireAllocation(std::calloc(n,s))
 #define Xrealloc(p,n) (takeFramingFailure() ? nullptr : requireAllocation(std::realloc(p,n)))
 #define Xfree(p) std::free(p)
@@ -636,6 +637,8 @@ void psychoacousticScenario(std::ostream &out)
         v.max_curve_dB = 90.f;
         v.tone_abs_limit = -12.f;
         v.noisemaxsupp = -8.f;
+        v.tone_centerboost = context ? -2.f : 4.f;
+        v.tone_decay = context ? 0.22f : -0.35f;
         for (int band = 0; band < P_BANDS; ++band)
         {
             v.toneatt[band] = (band % 5) * 1.25f;
@@ -644,8 +647,21 @@ void psychoacousticScenario(std::ostream &out)
         }
         for (int i = 0; i < NOISE_COMPAND_LEVELS; ++i)
             v.noisecompand[i] = (i % 7) * 0.65f - 3.f;
+        int const before = mallocCalls;
         _vp_psy_init(&look[context], &v, &global, context ? 1024 : 128, context ? 48000 : 22050);
+        int const expected = 3 + 1 + P_BANDS * (1 + P_LEVELS) + 1 + P_NOISECURVES;
+        require(mallocCalls - before == expected, "all psychoacoustic allocations use the client allocator");
     }
+
+    require(look[0].tonecurves != look[1].tonecurves, "independent tone-curve contexts");
+    for (auto &p : look)
+        for (int band = 0; band < P_BANDS; ++band)
+            for (int level = 0; level < P_LEVELS; ++level)
+            {
+                auto const *curve = p.tonecurves[band][level];
+                if (level) require(curve != p.tonecurves[band][level - 1], "independent tone-curve levels");
+                out.write(reinterpret_cast<char const *>(curve), (EHMER_MAX + 2) * sizeof(float));
+            }
 
     for (int frame = 0; frame < 12; ++frame)
         for (auto &p : look)

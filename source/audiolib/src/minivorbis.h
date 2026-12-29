@@ -9558,6 +9558,17 @@ void _vi_psy_free(vorbis_info_psy *i){
   }
 }
 
+#if defined(EDUKE_SHARED_VORBIS_PSY) && defined(EDUKE_SHARED_VORBIS_TABLES)
+#include "vorbis_psy_api.h"
+
+static float ***setup_tone_curves(float curveatt_dB[P_BANDS], float binHz, int n,
+                                  float center_boost, float center_decay_rate)
+{
+    static_assert(P_BANDS == AndroidVorbis_ToneBands && EHMER_MAX == AndroidVorbis_ToneSamples);
+    return AndroidVorbis_SetupToneCurves(curveatt_dB, ATH, binHz, n, center_boost, center_decay_rate,
+                                         [](size_t bytes) -> void * { return _ogg_malloc(bytes); });
+}
+#else
 static void min_curve(float *c,
                        float *c2){
   int i;
@@ -9759,6 +9770,8 @@ static float ***setup_tone_curves(float curveatt_dB[P_BANDS],float binHz,int n,
 
   return(ret);
 }
+
+#endif
 
 void _vp_psy_init(vorbis_look_psy *p,vorbis_info_psy *vi,
                   vorbis_info_psy_global *gi,int n,long rate){

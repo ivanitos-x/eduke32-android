@@ -1,4 +1,10 @@
 #pragma once
+#include <stddef.h>
+
+// The client allocates and frees the result using its existing codec allocator.
+extern "C" float ***AndroidVorbis_SetupToneCurves(const float *curveatt, const float *ath,
+                                                 float binHz, int n, float centerBoost,
+                                                 float centerDecay, void *(*allocate)(size_t));
 
 // Fields have the same scalar types as minivorbis's caller-owned look and
 // tuning structs. Only tone masking needs the view; it owns no storage.
