@@ -7,6 +7,19 @@ extern "C" void AndroidKpQuickHuffman(const int32_t *hitab, const int32_t *hbmax
                                       int32_t *qhval, uint8_t *qhbit, int32_t numbits);
 extern "C" void AndroidKpPngInitTables(int32_t (*hxbit)[2], int32_t *abstab10);
 
+// Block-table state belongs to the calling decoder. The reader callback
+// uses its existing ZIP or PNG bit cursor and preserves refill semantics.
+struct AndroidKpDeflateTables
+{
+    int32_t *clen, *cclen, *ibuf0, *nbuf0, *ibuf1, *nbuf1;
+    int32_t *qhufval0, *qhufval1;
+    uint8_t *qhufbit0, *qhufbit1;
+    int32_t quickBits0, quickBits1;
+    const int32_t *ccind;
+};
+extern "C" void AndroidKpDeflateBuildTables(int32_t btype, const AndroidKpDeflateTables *state,
+                                             int32_t (*readBits)(int32_t));
+
 // The client supplies references to its existing variables, including the
 // exported PNG metadata. A const view cannot rebind pointers/references;
 // mutable members below explicitly refer to that client's scanline state.

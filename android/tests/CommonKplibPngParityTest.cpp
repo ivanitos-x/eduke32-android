@@ -1,4 +1,5 @@
 #include "compat.h"
+#include "kplib.h"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -43,12 +44,42 @@ static void pngRecord(FILE *output, const std::vector<char> &file, int width, in
     record(output,xm);record(output,filt);record(output,trnsrgb);record(output,opixbuf0);record(output,opixbuf1);
     record(output,hxbit);record(output,abstab10);record(output,ibuf0);record(output,ibuf1);record(output,nbuf0);record(output,nbuf1);
     record(output,qhufval0);record(output,qhufval1);record(output,qhufbit0);record(output,qhufbit1);
+    record(output,clen);record(output,cclen);record(output,bitpos);record(output,nbitpos);
     // All synthetic scanlines are at most 1028 bytes; the larger buffer is
     // intentionally sampled beyond the visible row to detect stray writes.
     assert(std::fwrite(olinbuf,1,4096,output)==4096);
     assert(std::fwrite(slidebuf,1,32768,output)==32768);
     assert(std::fwrite(pixels.data(),sizeof(uint32_t),pixels.size(),output)==pixels.size());
 }
+static void zipRecord(FILE *output, int fixture, int mode)
+{
+    std::string base="zip-"+std::to_string(fixture)+"-"+std::to_string(mode==3 ? 0 : mode);
+    std::ifstream expected(base+".expected",std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(expected)),{});
+    FILE *file=std::fopen((base+(mode==3 ? ".expected" : ".bin")).c_str(),"rb"); assert(file && !bytes.empty());
+    std::fseek(file,0,SEEK_END); int compressed=std::ftell(file); std::rewind(file);
+    kzfs={}; kzfs.fil=file; kzfs.comptyp=mode==3 ? 0 : 8; kzfs.compleng=compressed; kzfs.leng=int(bytes.size());
+    if (!pnginited) { pnginited=1; initpngtables(); }
+    gslidew=0x7fffffff;
+    auto read=[&](int length) {
+        int pos=kzfs.pos, want=std::min(length,kzfs.leng-pos);
+        std::vector<char> dst(size_t(length)+16, char(0x57));
+        int n=kzread(dst.data()+8,length); assert(n==want);
+        assert(std::equal(dst.begin()+8,dst.begin()+8+n,bytes.begin()+pos));
+        for(int i=0;i<8;++i) assert(dst[i]==char(0x57) && dst[size_t(length)+8+i]==char(0x57));
+        record(output,n);record(output,kzfs.pos);record(output,kzfs.comptell);record(output,kzfs.jmpplc);
+        record(output,gslidew);record(output,gslider);record(output,bitpos);
+        record(output,clen);record(output,cclen);record(output,ibuf0);record(output,ibuf1);
+        record(output,nbuf0);record(output,nbuf1);record(output,qhufval0);record(output,qhufval1);
+        record(output,qhufbit0);record(output,qhufbit1);
+    };
+    for(int length: {1,3,8191,8192,16383,5,32769,75000}) read(length);
+    kzseek(3,SEEK_SET);read(33); // restart from before the retained 32 KiB window
+    kzseek(32760,SEEK_SET);read(19);read(60000);
+    kzseek(-9,SEEK_END);read(21);read(1);read(0);
+    std::fclose(file);kzfs.fil=nullptr;
+}
+
 static void huffRecord(FILE *output, const std::vector<int32_t> &lengths, int quickBits)
 {
     auto saved=lengths;
@@ -159,9 +190,10 @@ int main(int argc,char **argv)
         std::ifstream f(name,std::ios::binary);assert(f);
         std::vector<char> data((std::istreambuf_iterator<char>(f)),{});
         pngRecord(out,data,width,height,length,count++);
+        if (count<=12) zipRecord(out,(count-1)/4,(count-1)%4);
     }
     std::fclose(out);
-    std::printf("PNG parity fixture: %d images and 192 Huffman codebooks\n",count);
+    std::printf("PNG/ZIP parity fixture: %d images, 12 ZIP members and 192 Huffman codebooks\n",count);
 #ifndef KPLIB_BASELINE
     independentRows();
 #endif

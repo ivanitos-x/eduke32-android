@@ -8,3 +8,10 @@ static void qhufgencode(const int32_t *hitab, const int32_t *hbmax, int32_t *qhv
 {
     AndroidKpQuickHuffman(hitab, hbmax, qhval, qhbit, numbits);
 }
+
+static void buildDeflateTables(int32_t btype)
+{
+    const AndroidKpDeflateTables tables{clen, cclen, ibuf0, nbuf0, ibuf1, nbuf1,
+        qhufval0, qhufval1, qhufbit0, qhufbit1, LOGQHUFSIZ0, LOGQHUFSIZ1, ccind};
+    AndroidKpDeflateBuildTables(btype, &tables, getbits);
+}

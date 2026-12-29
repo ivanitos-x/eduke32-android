@@ -32,19 +32,24 @@ def without_jpeg(text):
     b=text.index('//==============================  KPEGILIB ends',a)
     return text[:a]+text[b:]
 expected=baseline[:start]+branch+baseline[start:end]+'#endif\n\n'+baseline[end:]
-assert without_jpeg(current)==without_jpeg(expected)
+# Keep the original full-block oracle under the Android alternatives.
+import re
+legacy_current, blocks = re.subn(r'#if defined\(__ANDROID__\) // shared DEFLATE block tables\n[^#]+#else\n(.*?)\n#endif',
+                             r'\1', current, flags=re.S)
+assert blocks == 2
+assert without_jpeg(legacy_current)==without_jpeg(expected)
 assert sha256(baseline[start:baseline.index('static int32_t initpass(',start)].encode()).hexdigest() == '835e34d037bc3a9297a0a834ee5d58c1c35f655a9e2fec56558d2b1fc015c9bd'
 
 def png_fixture(source):
     a = source.index('static intptr_t kp_frameplace;')
     b = source.index('//============================= KPNGILIB ends',a)
-    text = source[a:b].replace('kzfilestate kzfs;', '')
-    # The PNG test has no filesystem. A ZIP refill in this synthetic prefix
-    # is a test failure; all real PNG chunk-crossing and bit reads are intact.
-    first = text.index('    if (zipfilmode)\n')
-    last = text.index('    if (nfilptr)\n',first)
-    text = text[:first]+'    if (zipfilmode) std::abort();\n\n'+text[last:]
-    return text
+    # Preserve the actual ZIP and PNG bit refill paths. The fixture supplies
+    # the usual FILE-backed VFS and initializes the synthetic member metadata.
+    text = source[a:b]
+    first = source.index('static char *gzbufptr;')
+    last = source.index('//====================== ZIP decompression code ends',first)
+    return text + source[first:last]
+
 
 def chunk(name, payload):
     return struct.pack('>I',len(payload))+name+payload+struct.pack('>I',binascii.crc32(name+payload)&0xffffffff)
@@ -143,6 +148,18 @@ def cases(work):
         save(png(5,4,2,8,False,z,False,False,struct.pack('>IIBBBBB',*vals)),6,5)
     broken=bytearray(z);broken[5]^=1
     save(png(5,4,2,8,False,bytes(broken),False,False),6,5)
+    # Raw DEFLATE members exercising input refill and 16/32 KiB output resume.
+    import random
+    rng=random.Random(842)
+    payloads=[bytes(rng.randrange(256) for _ in range(180000)),
+              bytes((i//17+i//113)%251 for i in range(220000)),
+              (b'ABCDEF'+bytes(range(50)))*4000]
+    for idx,data in enumerate(payloads):
+        for mode in range(3):
+            c=zlib.compressobj(0 if mode==0 else 6,zlib.DEFLATED,-15,8,zlib.Z_FIXED if mode==1 else zlib.Z_DEFAULT_STRATEGY)
+            raw=c.compress(data)+c.flush()
+            (work/f'zip-{idx}-{mode}.bin').write_bytes(raw)
+            (work/f'zip-{idx}-{mode}.expected').write_bytes(data)
     assert all(n>50 for n in modes.values()), modes
     (work/'manifest.txt').write_text('\n'.join(manifest)+'\n',encoding='ascii')
     print('PNG first DEFLATE blocks: stored/fixed/dynamic',modes,'cases',count,flush=True)
@@ -152,7 +169,7 @@ with tempfile.TemporaryDirectory(prefix='kplib-png-302-') as temp:
     work=Path(temp);n=cases(work)
     (work/'baseline_png.inc').write_text(png_fixture(baseline),encoding='utf-8')
     # Replace only the Android adapter condition in fixture, not real parser.
-    (work/'candidate_png.inc').write_text(png_fixture(current).replace('#if defined(__ANDROID__)\n#include "android_kplib_huffman_client.inc"','#if 1\n#include "android_kplib_huffman_client.inc"'),encoding='utf-8')
+    (work/'candidate_png.inc').write_text(png_fixture(current).replace('#if defined(__ANDROID__) // shared DEFLATE block tables','#if 1').replace('#if defined(__ANDROID__)\n#include "android_kplib_huffman_client.inc"','#if 1\n#include "android_kplib_huffman_client.inc"'),encoding='utf-8')
     fixture=root/'android/tests/CommonKplibPngParityTest.cpp'
     support=[str(root/'source/build/src'/name) for name in ('smmalloc.cpp','smmalloc_generic.cpp','smmalloc_tls.cpp','pragmas.cpp')]
     for mode in ('baseline','candidate'):
@@ -163,4 +180,4 @@ with tempfile.TemporaryDirectory(prefix='kplib-png-302-') as temp:
         subprocess.run([str(work/(mode+'.exe')),mode+'.bin'],cwd=work,check=True,timeout=120)
     a=(work/'baseline.bin').read_bytes();b=(work/'candidate.bin').read_bytes()
     assert a==b,'PNG or Huffman output/state mismatch'
-    print('PASS exact PNG pixels, clipping, caller metadata and Huffman scratch on',n,'images plus 192 Huffman codebooks',sha256(a).hexdigest())
+    print('PASS exact PNG/ZIP pixels, member bytes, seek/read state and Huffman scratch on',n,'images, 12 ZIP members plus 192 Huffman codebooks',sha256(a).hexdigest())

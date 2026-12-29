@@ -878,6 +878,10 @@ static int32_t kpngrend(const char *kfilebuf, int32_t kfilength,
         }
         if (btype == 3) continue;
 
+#if defined(__ANDROID__) // shared DEFLATE block tables
+        if (btype != 1) numhufblocks++;
+        buildDeflateTables(btype);
+#else
         if (btype == 1) //Fixed Huffman
         {
             hlit = 288; hdist = 32; i = 0;
@@ -917,6 +921,7 @@ static int32_t kpngrend(const char *kfilebuf, int32_t kfilength,
         hufgencode(&clen[hlit],hdist,ibuf1,nbuf1);
         //qhuf1v = //hufgetsym_skipb related code
         qhufgencode(ibuf1,nbuf1,qhufval1,qhufbit1,LOGQHUFSIZ1);
+#endif
 
         while (1)
         {
@@ -2988,6 +2993,9 @@ int32_t kzread(void *buffer, int32_t leng)
             }
             if (btype == 3) continue;
 
+#if defined(__ANDROID__) // shared DEFLATE block tables
+            buildDeflateTables(btype);
+#else
             if (btype == 1) //Fixed Huffman
             {
                 hlit = 288; hdist = 32; i = 0;
@@ -3024,6 +3032,7 @@ int32_t kzread(void *buffer, int32_t leng)
 
             hufgencode(&clen[hlit],hdist,ibuf1,nbuf1);
             qhufgencode(ibuf1,nbuf1,qhufval1,qhufbit1,LOGQHUFSIZ1);
+#endif
 
             while (1)
             {

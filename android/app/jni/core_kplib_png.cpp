@@ -321,3 +321,46 @@ extern "C" void AndroidKpPngInitTables(int32_t (*hxbit)[2], int32_t *abstab10)
     for (i=0; i<512; i++) abstab10[512+i] = abstab10[512-i] = i;
 }
 
+
+extern "C" void AndroidKpDeflateBuildTables(int32_t btype, const AndroidKpDeflateTables *state,
+                                             int32_t (*readBits)(int32_t))
+{
+    auto const &t = *state;
+    int32_t i, j, k, hlit, hdist;
+    if (btype == 1)
+    {
+        hlit = 288; hdist = 32; i = 0;
+        for (; i<144; i++) t.clen[i] = 8;
+        for (; i<256; i++) t.clen[i] = 9;
+        for (; i<280; i++) t.clen[i] = 7;
+        for (; i<288; i++) t.clen[i] = 8;
+        for (; i<320; i++) t.clen[i] = 5;
+    }
+    else
+    {
+        hlit = readBits(5)+257; hdist = readBits(5)+1; j = readBits(4)+4;
+        for (i=0; i<j; i++) t.cclen[t.ccind[i]] = readBits(3);
+        for (; i<19; i++) t.cclen[t.ccind[i]] = 0;
+        AndroidKpHuffman(t.cclen,19,t.ibuf0,t.nbuf0);
+
+        j = 0; k = hlit+hdist;
+        while (j < k)
+        {
+            int32_t v = 0, n = 0;
+            do { v = (v<<1)+readBits(1)+t.nbuf0[n]-t.nbuf0[n+1]; n++; } while (v >= 0);
+            i = t.ibuf0[t.nbuf0[n]+v];
+            if (i < 16) { t.clen[j++] = i; continue; }
+            if (i == 16)
+                { for (i=readBits(2)+3; i; i--) { t.clen[j] = t.clen[j-1]; j++; } }
+            else
+            {
+                if (i == 17) i = readBits(3)+3; else i = readBits(7)+11;
+                for (; i; i--) t.clen[j++] = 0;
+            }
+        }
+    }
+    AndroidKpHuffman(t.clen,hlit,t.ibuf0,t.nbuf0);
+    AndroidKpQuickHuffman(t.ibuf0,t.nbuf0,t.qhufval0,t.qhufbit0,t.quickBits0);
+    AndroidKpHuffman(&t.clen[hlit],hdist,t.ibuf1,t.nbuf1);
+    AndroidKpQuickHuffman(t.ibuf1,t.nbuf1,t.qhufval1,t.qhufbit1,t.quickBits1);
+}

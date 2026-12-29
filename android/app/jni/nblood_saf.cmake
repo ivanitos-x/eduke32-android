@@ -80,6 +80,11 @@ foreach(unit vfs kplib common)
         string(SUBSTRING "${body}" 0 ${png_begin} png_prefix)
         string(SUBSTRING "${body}" ${png_end} -1 png_suffix)
         set(body "${png_prefix}#include \"${huffman_client}\"\n#include \"${png_client}\"\n\n${png_suffix}")
+        # Full pinned KPLIB hash above proves these PNG/ZIP parser blocks.
+        eduke_kplib_replace_region(body "\n        if (btype == 1) //Fixed Huffman" "\n\n        while (1)"
+            "\n        if (btype != 1) numhufblocks++;\n        buildDeflateTables(btype);")
+        eduke_kplib_replace_region(body "\n            if (btype == 1) //Fixed Huffman" "\n\n            while (1)"
+            "\n            buildDeflateTables(btype);")
         set(kplib_client "${EDUKE_ROOT}/source/build/include/android_kplib_simple_client.inc")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${kplib_client}")
         string(FIND "${body}" "static int32_t ktgarend" kplib_begin)
