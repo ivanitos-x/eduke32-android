@@ -36,7 +36,6 @@ import java.util.zip.CRC32;
 
 public class LauncherActivity extends Activity {
     private static final int PICK_GAME_FOLDER = 1002;
-    private static final int PICK_SAVE_FOLDER = 1003;
     private File gameData;
     private File gameDirMarker;
     private GamePreset preset;
@@ -2217,24 +2216,13 @@ public class LauncherActivity extends Activity {
         }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        if (requestCode == PICK_GAME_FOLDER || requestCode == PICK_SAVE_FOLDER) {
-            int flags = requestCode == PICK_GAME_FOLDER && preset == GamePreset.SHADOWWARRIOR
+        if (requestCode == PICK_GAME_FOLDER) {
+            int flags = preset == GamePreset.SHADOWWARRIOR
                     ? Intent.FLAG_GRANT_READ_URI_PERMISSION
                     : Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
             try {getContentResolver().takePersistableUriPermission(uri,data.getFlags() & flags);}
             catch(Exception error) {Toast.makeText(this,"Cannot retain folder access: "+error.getMessage(),Toast.LENGTH_LONG).show();return;}
-            if(requestCode==PICK_GAME_FOLDER) importGameFolder(uri);
-            else {
-                final String selected=preset.id;
-                new Thread(()->{
-                    try {
-                        SaveFolderSync.bind(this,selected,uri,"");SaveFolderSync.restore(this,selected);
-                        SaveFolderSync.schedule(this,selected);
-                        runOnUiThread(()->{showLauncher();Toast.makeText(this,"Save folder selected; existing backup restored if present",Toast.LENGTH_LONG).show();});
-                    } catch(Exception error) {DiagnosticApp.stage("Save folder selection failed: "+error);
-                        runOnUiThread(()->Toast.makeText(this,"Save folder error: "+error.getMessage(),Toast.LENGTH_LONG).show());}
-                },"save-folder-select").start();
-            }
+            importGameFolder(uri);
         }
     }
 
@@ -2258,12 +2246,6 @@ public class LauncherActivity extends Activity {
                 output.write(gameRoot.getAbsolutePath().getBytes("UTF-8"));
             }
             DirectGameStorage.marker(this,preset).delete();
-            if (preset != GamePreset.SHADOWWARRIOR) {
-                String relative=importRoot.toURI().relativize(gameRoot.toURI()).getPath();
-                SaveFolderSync.bind(this,preset.id,treeUri,relative);
-                SaveFolderSync.restore(this,preset.id);
-                SaveFolderSync.schedule(this,preset.id);
-            }
             showLauncher();
             Toast.makeText(this, "Game files copied. Using folder: " + gameRoot.getName(), Toast.LENGTH_LONG).show();
         } catch (Exception error) {

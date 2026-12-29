@@ -747,7 +747,8 @@ public final class GameActivity extends SDLActivity {
         nativeSetSwapProbe(diagnosticsEnabled);
         DiagnosticApp.phase(attempt,"GameActivity.registering");
         session = new GameSession(this);
-        if(safResources!=null)SaveFolderSync.start(this,getIntent().getStringExtra("game_preset"));
+        if(safResources!=null)SaveFolderSync.start(this,getIntent().getStringExtra("game_preset"),
+                getIntent().getStringExtra("saf_tree"),getIntent().getStringExtra("saf_profile"));
         hideGameSystemBars();
         DiagnosticApp.stage("SDL Java initialization complete");
         displayManager = (DisplayManager)getSystemService(Context.DISPLAY_SERVICE);
@@ -886,7 +887,7 @@ public final class GameActivity extends SDLActivity {
             }, "GameExitDeadline").start();
         }
         super.onDestroy();
-        if(safResources!=null&&isFinishing()&&!isChangingConfigurations())try{SaveFolderSync.flush(this,getIntent().getStringExtra("game_preset"));}catch(Exception error){DiagnosticApp.stage("Scoped progress backup: "+error);}
+        if(safResources!=null&&isFinishing()&&!isChangingConfigurations())SaveFolderSync.flush();
         // Native game engines leave process-wide state behind after SDL exits.
         // This Activity runs in :game, so the launcher remains alive.
         if (isFinishing() && !isChangingConfigurations()) {

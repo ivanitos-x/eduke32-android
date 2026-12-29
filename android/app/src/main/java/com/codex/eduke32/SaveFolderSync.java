@@ -1,343 +1,401 @@
 package com.codex.eduke32;
 
+import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.FileObserver;
 import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
+import android.util.AtomicFile;
 import java.io.*;
+import java.nio.channels.FileLock;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.zip.*;
 
-/** Versioned, app-owned snapshots in the user-selected game folder (SAF). */
+/** Copies ordinary game saves between the active private profile and its SAF folder. */
 final class SaveFolderSync {
-    private static final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
-    private static final List<FileObserver> observers=new ArrayList<>();
+    private static final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    private static final String SAVE_ROOT = "eduke32-saves";
+    private static FileObserver observer;
     private static ScheduledFuture<?> pending;
-    private static final String PREFIX="eduke32-state-";
-    private static final long LIMIT=256L*1024*1024;
+    private static Binding active;
+    private static String lastWarning;
 
-    private static File profile(Context c,String preset) {
-        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){
-            String location=readLocation(c,preset).getProperty("profile","");
-            if(location.isEmpty())throw new IllegalStateException("No scoped save profile bound");
-            return new File(location);
-        }
-        File direct=DirectGameStorage.selected(c,GamePreset.fromId(preset));
-        if(direct!=null)return direct;
-        return new File(c.getFilesDir(),".config/eduke32"+("bloodcm".equals(preset)?"/presets/bloodcm":""));
-    }
-    private static boolean allowed(String n) {
-        return n.matches("save[0-9A-Za-z_-]*\\.(esv|sav)") || n.equals("settings.cfg")
-                || n.equals("eduke32.cfg") || n.equals("bloodcm-android.cfg")
-                || n.equals("bloodcm-android_settings.cfg") || n.equals("eduke32_settings.cfg");
-    }
-    private static boolean allowed(String preset,String name) {
-        if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT)return allowed(name);
-        String n=name.toLowerCase(Locale.ROOT);
-        if(n.contains("/")||n.contains("\\"))return false;
-        if(n.matches("nblood-(blood|cryptic)-0[0-9][.]sav"))return GamePreset.NBLOOD.id.equals(preset);
-        return allowed(n)||n.matches("game[0-9]+[.]sav")||n.equals("savgamea.sav")
-            ||n.equals("nblood.cfg")||n.equals("nblood_cvars.cfg")||n.equals("voidsw.cfg")
-            ||n.equals("rednukem.cfg")||n.equals("pcexhumed.cfg")
-            ||n.matches("(nblood|voidsw|sw|rednukem|pcexhumed)_(settings|cvars)[.]cfg");
-    }
-    /** Import only game-generated progress/configuration, not data archives or mods. */
-    static synchronized void prepareScoped(Context c,GamePreset game,Uri selected,File profile,boolean importRoot)throws Exception{
-        if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT)return;
-        File base=new File(c.getFilesDir(),".config/eduke32/saf-profiles");
-        if(!profile.getCanonicalPath().startsWith(base.getCanonicalPath()+File.separator))
-            throw new IOException("Invalid scoped game profile");
-        if(!profile.isDirectory()&&!profile.mkdirs())throw new IOException("Cannot create profile");
-        Properties values=new Properties();values.setProperty("tree",selected.toString());
-        values.setProperty("root",DocumentsContract.getTreeDocumentId(selected));
-        values.setProperty("profile",profile.getCanonicalPath());
-        values.setProperty("profile_id",profile.getName());
-        File f=location(c,game.id);android.util.AtomicFile mapping=new android.util.AtomicFile(f);
-        FileOutputStream out=mapping.startWrite();
-        try{values.store(out,"Scoped game profile");mapping.finishWrite(out);}
-        catch(Exception error){mapping.failWrite(out);throw error;}
-        File marker=new File(profile,"android-scoped-progress-imported");
-        if(marker.exists())return;
-        // Recover absent files only. A prior launch may already have newer local progress.
-        restore(c,game.id,true);
-        if(importRoot){
-            ResourceTree tree=new SafReadTree(c,selected).resourceTree();
-            long total=0;
-            java.util.List<String> names=new ArrayList<>();
-            java.util.Collections.addAll(names,tree.list(""));
-            if(game==GamePreset.NBLOOD&&tree.isDirectory("nblood-android"))
-                for(String name:tree.list("nblood-android"))names.add("nblood-android/"+name);
-            for(String path:names){
-                String name=path.substring(path.lastIndexOf('/')+1);
-                if(!allowed(game.id,name)||!tree.isFile(path))continue;
-                File dest=new File(profile,name.toLowerCase(Locale.ROOT));
-                if(dest.exists())continue;
-                long size=tree.length(path);
-                if(size<0||size>LIMIT||(total+=size)>LIMIT)throw new IOException("Existing progress exceeds backup limit");
-                android.util.AtomicFile target=new android.util.AtomicFile(dest);
-                FileOutputStream write=target.startWrite();
-                try(InputStream in=tree.open(path)){
-                    byte[] b=new byte[65536]; long copied=0;int n;
-                    while((n=in.read(b))!=-1){copied+=n;if(copied>size)throw new IOException("Progress changed during import");write.write(b,0,n);}
-                    if(copied!=size)throw new IOException("Progress changed during import");
-                    target.finishWrite(write);
-                }catch(Exception error){target.failWrite(write);throw error;}
-            }
-        }
-        importLegacyShadow(c,game,selected,profile,importRoot);
-        StorageText.write(marker,"done\\n");
-    }
-    /** On a direct-storage upgrade, import old private SW progress only into
-     * the same explicitly granted game folder. Never overwrite a newer save. */
-    private static void importLegacyShadow(Context c,GamePreset game,Uri selected,File profile,boolean original)throws IOException{
-        if(game!=GamePreset.SHADOWWARRIOR||!"com.android.externalstorage.documents".equals(selected.getAuthority()))return;
-        File prior=DirectGameStorage.selected(c,game);
-        if(prior==null || !Objects.equals(LegacySafPath.documentId(prior.getPath()),DocumentsContract.getTreeDocumentId(selected)))return;
-        File old=new File(c.getFilesDir(),".config/eduke32/presets/shadowwarrior");
-        if(!original){
-            String addon=profile.getName();
-            if(!("wanton".equals(addon)||"dragon".equals(addon))||!"addons".equals(profile.getParentFile().getName()))return;
-            old=new File(old,"addons/"+addon);
-        }
-        if(!old.isDirectory())return;
-        List<File> files=new ArrayList<>();collect(old,old,game.id,files);
-        long total=0;
-        for(File source:files){
-            String name=source.getName().toLowerCase(Locale.ROOT);
-            File dest=new File(profile,name);
-            if(dest.exists())continue;
-            long size=source.length();
-            if(size<0||size>LIMIT||(total+=size)>LIMIT)throw new IOException("Legacy SW progress exceeds backup limit");
-            android.util.AtomicFile f=new android.util.AtomicFile(dest);FileOutputStream out=f.startWrite();
-            try(InputStream in=new FileInputStream(source)){
-                byte[] b=new byte[65536];long copied=0;int n;
-                while((n=in.read(b))!=-1){copied+=n;if(copied>size)throw new IOException("Legacy progress changed during import");out.write(b,0,n);}
-                if(copied!=size)throw new IOException("Legacy progress changed during import");
-                f.finishWrite(out);
-            }catch(IOException | RuntimeException e){f.failWrite(out);throw e;}
-        }
-    }
-    static synchronized void flush(Context c,String preset)throws Exception{
-        for(FileObserver item:observers)item.stopWatching();observers.clear();
-        if(pending!=null)pending.cancel(false);
-        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT&&configured(c,preset))snapshot(c,preset);
-    }
-    private static void collect(File root,File dir,String preset,List<File> out) throws IOException {
-        File[] children=dir.listFiles();if(children==null)return;
-        String prefix=root.getCanonicalPath()+File.separator;
-        for(File file:children) {
-            String relative=file.getAbsolutePath().substring(root.getAbsolutePath().length()+1).replace(File.separatorChar,'/');
-            if(!file.isDirectory() && allowed(preset,relative)) {
-                if(!file.getCanonicalPath().startsWith(prefix))throw new IOException("Link outside save profile");
-                out.add(file);
-            }
-        }
-    }
-    static List<File> previousFiles(Context c,GamePreset p) throws IOException {
-        File root=previousRoot(c,p);
-        List<File> files=new ArrayList<>();
-        if(root.isDirectory())collect(root,root,p.id,files);
-        return files;
-    }
-    static File previousRoot(Context c,GamePreset p) {
-        return new File(c.getFilesDir(),
-                ".config/eduke32"+(p==GamePreset.BLOODCM?"/presets/bloodcm":""));
-    }
-    private static void watch(Context app,String preset,File root,File dir) {
-        FileObserver item=new FileObserver(dir.getAbsolutePath(),FileObserver.CLOSE_WRITE|FileObserver.MOVED_TO|FileObserver.CREATE|FileObserver.DELETE) {
-            @Override public void onEvent(int event,String path) {
-                if(path==null)return;
-                String relative=new File(dir,path).getAbsolutePath().substring(root.getAbsolutePath().length()+1).replace(File.separatorChar,'/');
-                if(allowed(preset,relative))schedule(app,preset);
-            }
-        };
-        observers.add(item);item.startWatching();
+    private static final class Binding {
+        final Context app;
+        final GamePreset game;
+        final Uri selected, grant, root;
+        final File profile;
+        final String addon;
 
-    }
-    private static File location(Context c,String preset) {
-        return new File(c.getFilesDir(),"save-folder-"+preset+".properties");
-    }
-    private static Properties readLocation(Context c,String preset) {
-        Properties values=new Properties();File f=location(c,preset);
-        if(f.isFile())try(InputStream in=new FileInputStream(f)) {values.load(in);}
-        catch(Exception e) {DiagnosticApp.stage("Cannot read save folder mapping: "+e);}
-        return values;
-    }
-    static boolean configured(Context c,String preset) {
-        Properties values=readLocation(c,preset);
-        return values.getProperty("tree")!=null &&
-                (!org.libsdl.app.BuildConfig.SAF_EXPERIMENT||!values.getProperty("profile","").isEmpty());
-    }
-    private static Uri tree(Context c,String preset) {
-        String value=readLocation(c,preset).getProperty("tree");
-        return value==null?null:Uri.parse(value);
-    }
-    private static List<Uri> children(Context c,Uri tree,String parent) throws IOException {
-        List<Uri> list=new ArrayList<>();
-        try(Cursor cursor=c.getContentResolver().query(DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent),
-                new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID},null,null,null)) {
-            if(cursor==null)throw new IOException("Folder provider unavailable");
-            while(cursor.moveToNext())list.add(DocumentsContract.buildDocumentUriUsingTree(tree,cursor.getString(0)));
-        }
-        return list;
-    }
-    private static String name(Context c,Uri doc) throws IOException {
-        try(Cursor cursor=c.getContentResolver().query(doc,new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},null,null,null)) {
-            if(cursor!=null && cursor.moveToFirst())return cursor.getString(0);
-        }
-        throw new IOException("Cannot read document name");
-    }
-    private static Uri find(Context c,Uri tree,String parent,String target) throws IOException {
-        for(Uri child:children(c,tree,parent))if(target.equals(name(c,child)))return child;
-        return null;
-    }
-    static void bind(Context c,String preset,Uri selected,String relative) throws Exception {
-        String id=DocumentsContract.getTreeDocumentId(selected);
-        for(String part:relative.replace('\\','/').split("/"))if(!part.isEmpty()) {
-            Uri child=find(c,selected,id,part);
-            if(child==null)throw new IOException("Cannot locate game subfolder");
-            id=DocumentsContract.getDocumentId(child);
-        }
-        Properties values=new Properties();values.setProperty("tree",selected.toString());values.setProperty("root",id);
-        File f=location(c,preset),tmp=new File(f.getPath()+".tmp");
-        try(FileOutputStream out=new FileOutputStream(tmp)) {values.store(out,"Selected game/save folder");out.getFD().sync();}
-        if(!tmp.renameTo(f))throw new IOException("Cannot retain save folder mapping");
-    }
-    private static Uri storage(Context c,String preset,Uri tree,boolean create) throws Exception {
-        String root=readLocation(c,preset).getProperty("root",DocumentsContract.getTreeDocumentId(tree));
-        String folder="eduke32-android-"+preset;
-        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT)folder+="-"+readLocation(c,preset).getProperty("profile_id","default");
-        Uri dir=find(c,tree,root,folder);
-        if(dir==null && create)dir=DocumentsContract.createDocument(c.getContentResolver(),
-                DocumentsContract.buildDocumentUriUsingTree(tree,root),DocumentsContract.Document.MIME_TYPE_DIR,folder);
-        if(dir==null && create)throw new IOException("Game folder is not writable");
-        return dir;
-    }
-    static synchronized void start(Context c,String preset) {
-        for(FileObserver item:observers)item.stopWatching();observers.clear();
-        if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT && DirectGameStorage.selected(c,GamePreset.fromId(preset))!=null)return;
-        if(!configured(c,preset))return;
-        Context app=c.getApplicationContext();File dir=profile(app,preset);dir.mkdirs();
-        watch(app,preset,dir,dir);
-    }
-    static synchronized void schedule(Context c,String preset) {
-        if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT && DirectGameStorage.selected(c,GamePreset.fromId(preset))!=null)return;
-        if(!configured(c,preset))return;
-        if(pending!=null)pending.cancel(false);
-        Context app=c.getApplicationContext();
-        pending=worker.schedule(()->{
-            try { snapshot(app,preset); }
-            catch(Exception e) {
-                DiagnosticApp.stage("Save folder sync failed: "+e);
-                new android.os.Handler(android.os.Looper.getMainLooper()).post(()->android.widget.Toast.makeText(app,
-                        "Save backup failed. Re-select a writable game folder; details in Send log.",android.widget.Toast.LENGTH_LONG).show());
-            }
-        },800,TimeUnit.MILLISECONDS);
-    }
-    private static synchronized void snapshot(Context c,String preset) throws Exception {
-        Uri tree=tree(c,preset);if(tree==null)return;
-        File root=profile(c,preset);List<File> files=new ArrayList<>();collect(root,root,preset,files);
-        if(files.isEmpty())return;
-        Map<String,String> before=fingerprint(root,preset);
-        File zip=File.createTempFile("save-snapshot-",".zip",c.getCacheDir());
-        try {
-            long total=0;
-            try(ZipOutputStream out=new ZipOutputStream(new FileOutputStream(zip))) {
-                byte[] buffer=new byte[65536];
-                for(File file:files)if(file.isFile()) {
-                    long size=file.length(),modified=file.lastModified();total+=size;
-                    if(total>LIMIT)throw new IOException("Save snapshot exceeds 256 MiB");
-                    out.putNextEntry(new ZipEntry(file.getAbsolutePath().substring(root.getAbsolutePath().length()+1).replace(File.separatorChar,'/')));
-                    try(InputStream in=new FileInputStream(file)) { int n;while((n=in.read(buffer))>0)out.write(buffer,0,n); }
-                    out.closeEntry();
-                    if(file.length()!=size || file.lastModified()!=modified)throw new IOException("File changed during snapshot; retry on next save");
+        Binding(Context context, GamePreset game, Uri selected, File profile) throws IOException {
+            app = context.getApplicationContext();
+            this.game = game;
+            this.selected = selected;
+            this.profile = profile.getCanonicalFile();
+            File base = new File(app.getFilesDir(), ".config/eduke32/saf-profiles/" + game.id).getCanonicalFile();
+            if (!this.profile.getPath().startsWith(base.getPath() + File.separator)) throw new IOException("Invalid save profile");
+            addon = NativeSaveFiles.addon(game, this.profile);
+            Uri access = SafReadTree.grantFor(app, selected);
+            for (android.content.UriPermission candidate : app.getContentResolver().getPersistedUriPermissions()) {
+                if (candidate.isReadPermission() && candidate.isWritePermission() && SafReadTree.covers(candidate.getUri(), selected)) {
+                    access = candidate.getUri();
+                    if (access.equals(selected)) break;
                 }
             }
-            if(!before.equals(fingerprint(root,preset)))throw new IOException("Progress changed during backup; retry after pausing the game");
-            Uri folder=storage(c,preset,tree,true);
-            String fileName=PREFIX+System.currentTimeMillis()+"-"+UUID.randomUUID()+".zip";
-            Uri target=DocumentsContract.createDocument(c.getContentResolver(),folder,"application/zip",fileName);
-            if(target==null)throw new IOException("Cannot create save archive");
-            try(InputStream in=new FileInputStream(zip);OutputStream out=c.getContentResolver().openOutputStream(target,"wt")) {
-                if(out==null)throw new IOException("Cannot open save archive");
-                byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))>0)out.write(buffer,0,n);
+            if (access == null) throw new IOException("Select the game folder again to restore access");
+            grant = access;
+            root = DocumentsContract.buildDocumentUriUsingTree(grant, DocumentsContract.getTreeDocumentId(selected));
+        }
+
+        AtomicFile stateFile() { return new AtomicFile(new File(profile, "android-save-sync.properties")); }
+        Properties readState() throws IOException {
+            Properties state = new Properties();
+            try (FileInputStream in = stateFile().openRead()) { state.load(in); }
+            catch (FileNotFoundException missing) { /* First use. */ }
+            return state;
+        }
+
+        void writeState(Properties state) throws IOException {
+            AtomicFile file = stateFile();
+            FileOutputStream out = file.startWrite();
+            try {
+                state.store(out, "SAF save copy state");
+                out.getFD().sync();
+                file.finishWrite(out);
+            } catch (IOException | RuntimeException error) {
+                file.failWrite(out);
+                throw error;
             }
-            // A separate completion marker prevents partial archives being restored after a crash.
-            Uri complete=DocumentsContract.createDocument(c.getContentResolver(),folder,"text/plain",fileName+".complete");
-            if(complete==null)throw new IOException("Cannot commit save archive");
-            DiagnosticApp.stage("Saves/settings synchronized to selected game folder: "+fileName);
-            // Keep three completed generations; operate only on our uniquely named archives.
-            List<Uri> all=children(c,tree,DocumentsContract.getDocumentId(folder));
-            List<String> good=new ArrayList<>();
-            for(Uri item:all) { String n=name(c,item);if(n.startsWith(PREFIX)&&n.endsWith(".zip.complete"))good.add(n.substring(0,n.length()-9)); }
-            Collections.sort(good,Collections.reverseOrder());
-            for(int i=3;i<good.size();i++)for(Uri item:all) {
-                String n=name(c,item);if(n.equals(good.get(i))||n.equals(good.get(i)+".complete"))DocumentsContract.deleteDocument(c.getContentResolver(),item);
-            }
-        } finally {zip.delete();}
+            if (!state.equals(readState())) throw new IOException("Could not persist the save transaction");
+        }
     }
-    private static Map<String,String> fingerprint(File root,String preset) throws Exception {
-        List<File> files=new ArrayList<>();collect(root,root,preset,files);
-        Map<String,String> result=new TreeMap<>();
-        for(File f:files) {
-            java.security.MessageDigest hash=java.security.MessageDigest.getInstance("SHA-256");
-            try(InputStream in=new FileInputStream(f)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)hash.update(b,0,n);}
-            result.put(f.getAbsolutePath().substring(root.getAbsolutePath().length()+1),android.util.Base64.encodeToString(hash.digest(),android.util.Base64.NO_WRAP));
+
+    private static final class Entry {
+        final Uri uri;
+        final String name;
+        final boolean directory;
+        final int flags;
+
+        Entry(Uri uri, Cursor row, int column) {
+            this.uri = uri;
+            name = row.getString(column);
+            directory = Document.MIME_TYPE_DIR.equals(row.getString(column + 1));
+            flags = row.getInt(column + 2);
+        }
+    }
+
+    private static final String[] INFO = {Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_FLAGS};
+
+    private static final class Documents implements SaveDocumentWriter.Folder<Uri> {
+        final ContentResolver resolver;
+        final Uri tree, directory;
+
+        Documents(Binding binding, Uri directory) {
+            resolver = binding.app.getContentResolver();
+            tree = binding.grant;
+            this.directory = directory;
+        }
+
+        List<Entry> children() throws IOException {
+            Uri list = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(directory));
+            String[] columns = {Document.COLUMN_DOCUMENT_ID, INFO[0], INFO[1], INFO[2]};
+            List<Entry> children = new ArrayList<>();
+            try (Cursor rows = resolver.query(list, columns, null, null, null)) {
+                if (rows == null) throw new IOException("Cannot list the selected save folder");
+                Set<String> ids = new HashSet<>();
+                while (rows.moveToNext()) {
+                    String id = rows.getString(0);
+                    if (id == null || !ids.add(id)) continue;
+                    Entry entry = new Entry(DocumentsContract.buildDocumentUriUsingTree(tree, id), rows, 1);
+                    if (entry.name != null) children.add(entry);
+                }
+            }
+            return children;
+        }
+
+        Entry info(Uri file) throws IOException {
+            try (Cursor rows = resolver.query(file, INFO, null, null, null)) {
+                if (rows == null || !rows.moveToFirst() || rows.isNull(0)) throw new IOException("Cannot read the save document name");
+                return new Entry(file, rows, 0);
+            }
+        }
+
+        Uri childDirectory(String name, boolean create) throws IOException {
+            Entry match = null;
+            for (Entry child : children()) {
+                if (!name.equalsIgnoreCase(child.name)) continue;
+                if (match != null || !child.directory) throw new IOException("Cannot use " + name + " as the save folder");
+                match = child;
+            }
+            if (match != null) return match.uri;
+            if (!create) return null;
+            Uri child = DocumentsContract.createDocument(resolver, directory, Document.MIME_TYPE_DIR, name);
+            if (child == null || !name.equals(info(child).name)) throw new IOException("The provider could not create the " + name + " folder");
+            return child;
+        }
+
+        @Override public Map<String,Uri> files() throws IOException {
+            Map<String,Uri> files = new LinkedHashMap<>();
+            for (Entry child : children()) if (!child.directory && files.put(child.name, child.uri) != null)
+                throw new IOException("Duplicate document name: " + child.name);
+            return files;
+        }
+
+        @Override public String name(Uri file) throws IOException { return info(file).name; }
+        @Override public boolean canRename(Uri file) throws IOException {
+            return (info(file).flags & Document.FLAG_SUPPORTS_RENAME) != 0;
+        }
+        @Override public Uri create(String name) throws IOException {
+            Uri file = DocumentsContract.createDocument(resolver, directory, "application/octet-stream", name);
+            if (file == null) throw new IOException("Cannot create a temporary save document");
+            return file;
+        }
+        @Override public Uri rename(Uri file, String name) throws IOException {
+            Uri renamed = DocumentsContract.renameDocument(resolver, file, name);
+            if (renamed == null) throw new IOException("The selected provider cannot rename " + name);
+            return renamed;
+        }
+        @Override public InputStream read(Uri file) throws IOException {
+            InputStream in = resolver.openInputStream(file);
+            if (in == null) throw new IOException("Cannot read a save document");
+            return in;
+        }
+        @Override public OutputStream write(Uri file) throws IOException {
+            OutputStream out = resolver.openOutputStream(file, "wt");
+            if (out == null) throw new IOException("Cannot write a save document");
+            return out;
+        }
+        @Override public void delete(Uri file) throws IOException {
+            if (!DocumentsContract.deleteDocument(resolver, file)) throw new IOException("Cannot remove a temporary save document");
+        }
+    }
+
+    private static Documents storage(Binding binding, boolean create) throws IOException {
+        Uri root = new Documents(binding, binding.root).childDirectory(SAVE_ROOT, create);
+        if (root == null) return null;
+        Uri game = new Documents(binding, root).childDirectory(binding.game.id, create);
+        if (game == null) return null;
+        if (!binding.addon.isEmpty()) game = new Documents(binding, game).childDirectory(binding.addon, create);
+        return game == null ? null : new Documents(binding, game);
+    }
+
+    static synchronized void prepareScoped(Context context, GamePreset game, Uri selected, File profile, boolean importRoot) throws IOException {
+        Binding binding = new Binding(context, game, selected, profile);
+        if (!profile.isDirectory() && !profile.mkdirs()) throw new IOException("Cannot create the save profile");
+        try (RandomAccessFile lock = profileLock(binding); FileLock ignored = lock.getChannel().lock()) {
+            Properties state = binding.readState();
+            Documents target = storage(binding, false);
+            if (target != null) new SaveDocumentWriter<>(target, state, binding::writeState).recover();
+            Set<String> occupied = new HashSet<>(localSaves(binding).keySet());
+            File staging = File.createTempFile("eduke-progress-", ".tmp", binding.app.getCacheDir());
+            try {
+                if (target != null) importRaw(binding, target, staging, occupied, state);
+                if (!"true".equals(state.getProperty("legacy-recovered"))) {
+                    Documents source = new Documents(binding, binding.root);
+                    if (importRoot) {
+                        if (game == GamePreset.NBLOOD) {
+                            Uri oldBlood = source.childDirectory("nblood-android", false);
+                            if (oldBlood != null) importRaw(binding, new Documents(binding, oldBlood), staging, occupied, null);
+                        }
+                        importRaw(binding, source, staging, occupied, null);
+                    }
+                    importPrivateShadow(binding, importRoot, occupied);
+                    recoverArchives(binding, source, staging, occupied);
+                    state.setProperty("legacy-recovered", "true");
+                }
+                binding.writeState(state);
+            } finally { staging.delete(); }
+        } catch (IOException | RuntimeException error) {
+            warn(binding.app, error);
+        }
+    }
+
+    private static RandomAccessFile profileLock(Binding binding) throws FileNotFoundException {
+        return new RandomAccessFile(new File(binding.profile, "android-save-sync.lock"), "rw");
+    }
+
+    private static List<File> files(File dir, GamePreset game) throws IOException {
+        List<File> result = new ArrayList<>();
+        File[] entries = dir.listFiles();
+        if (entries == null) return result;
+        File root = dir.getCanonicalFile();
+        for (File file : entries) if (file.isFile() && NativeSaveFiles.allowed(game, file.getName())) {
+            if (!root.equals(file.getCanonicalFile().getParentFile()) || !file.getCanonicalFile().getName().equals(file.getName()))
+                throw new IOException("A save file points outside its own path");
+            result.add(file);
         }
         return result;
     }
-    static synchronized void restore(Context c,String preset) throws Exception {
-        restore(c,preset,false);
+
+    private static Map<String,File> localSaves(Binding binding) throws IOException {
+        Map<String,File> result = new TreeMap<>();
+        for (File file : files(binding.profile, binding.game)) {
+            String name = NativeSaveFiles.checkedName(binding.game, file.getName(), file);
+            if (name == null) continue;
+            File prior = result.get(name);
+            if (prior == null || file.getName().equals(name)) result.put(name, file);
+            else if (!prior.getName().equals(name)) throw new IOException("Multiple local files match " + name);
+        }
+        return result;
     }
 
-    private static void restore(Context c,String preset,boolean missingOnly) throws Exception {
-        if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT && DirectGameStorage.selected(c,GamePreset.fromId(preset))!=null)
-            throw new IOException("Direct folder mode uses the game's own saves; archive restore is disabled");
+    private static boolean importMissing(Binding binding, String name, File source, Set<String> occupied) throws IOException {
+        if (occupied.contains(name)) return false;
+        File target = new File(binding.profile, name);
+        if (target.exists()) return false;
+        AtomicFile atomic = new AtomicFile(target);
+        FileOutputStream out = atomic.startWrite();
+        try (InputStream in = new FileInputStream(source)) {
+            SaveDocumentWriter.copy(in, out, NativeSaveFiles.LIMIT);
+            out.getFD().sync();
+            atomic.finishWrite(out);
+        } catch (IOException | RuntimeException error) {
+            atomic.failWrite(out);
+            throw error;
+        }
+        if (!target.isFile() || target.length() != source.length()) throw new IOException("Could not recover " + name);
+        occupied.add(name);
+        return true;
+    }
 
-        Uri tree=tree(c,preset);if(tree==null)return;
-        Uri folder=storage(c,preset,tree,false);if(folder==null)return;
-        List<Uri> all=children(c,tree,DocumentsContract.getDocumentId(folder));
-        Map<String,Uri> byName=new TreeMap<>(Collections.reverseOrder());
-        for(Uri item:all)byName.put(name(c,item),item);
-        Uri latest=null;
-        for(String n:byName.keySet())if(n.startsWith(PREFIX)&&n.endsWith(".zip")&&byName.containsKey(n+".complete")) {latest=byName.get(n);break;}
-        if(latest==null)return;
-        File staging=new File(c.getCacheDir(),"save-restore-"+UUID.randomUUID());
-        if(!staging.mkdirs())throw new IOException("Cannot stage save restore");
-        List<File> staged=new ArrayList<>();
+    private static void importRaw(Binding binding, Documents from, File staging, Set<String> occupied, Properties state) throws IOException {
+        Map<String,Uri> documents = from.files();
+        Set<String> names = new HashSet<>();
+        for (String name : documents.keySet()) {
+            String lower = NativeSaveFiles.name(name);
+            if (NativeSaveFiles.allowed(binding.game, lower) && !names.add(lower))
+                throw new IOException("Multiple save documents match " + lower);
+        }
+        for (Map.Entry<String,Uri> file : documents.entrySet()) {
+            String name = file.getKey();
+            if (!NativeSaveFiles.allowed(binding.game, name) || occupied.contains(NativeSaveFiles.name(name))) continue;
+            try (InputStream in = from.read(file.getValue()); OutputStream out = new FileOutputStream(staging)) {
+                SaveDocumentWriter.copy(in, out, NativeSaveFiles.LIMIT);
+            }
+            String checked = NativeSaveFiles.checkedName(binding.game, name, staging);
+            if (checked != null && importMissing(binding, checked, staging, occupied) && state != null && NativeSaveFiles.name(name).equals(checked)) {
+                try (InputStream in = new FileInputStream(staging)) { state.setProperty("last." + checked, SaveDocumentWriter.digest(in)); }
+            }
+        }
+    }
+
+    private static void importPrivateShadow(Binding binding, boolean original, Set<String> occupied) throws IOException {
+        if (binding.game != GamePreset.SHADOWWARRIOR || !"com.android.externalstorage.documents".equals(binding.selected.getAuthority())) return;
+        File prior = DirectGameStorage.selected(binding.app, binding.game);
+        if (prior == null || !Objects.equals(LegacySafPath.documentId(prior.getPath()), DocumentsContract.getTreeDocumentId(binding.selected))) return;
+        File old = new File(binding.app.getFilesDir(), ".config/eduke32/presets/shadowwarrior");
+        if (!original) old = new File(old, "addons/" + binding.addon);
+        for (File source : files(old, binding.game)) {
+            String name = NativeSaveFiles.checkedName(binding.game, source.getName(), source);
+            if (name != null) importMissing(binding, name, source, occupied);
+        }
+    }
+
+    private static void recoverArchives(Binding binding, Documents root, File stagedZip, Set<String> occupied) throws IOException {
+        Map<String,Uri> archives = new TreeMap<>(Collections.reverseOrder());
+        for (String folder : NativeSaveFiles.legacyFolders(binding.game, binding.profile, binding.addon)) {
+            Uri child = root.childDirectory(folder, false);
+            if (child == null) continue;
+            Map<String,Uri> entries = new Documents(binding, child).files();
+            for (String name : entries.keySet()) if (NativeSaveFiles.completedArchive(name, entries.keySet())) archives.putIfAbsent(name, entries.get(name));
+        }
+        for (Map.Entry<String,Uri> archive : archives.entrySet()) {
+            try (InputStream in = root.read(archive.getValue()); OutputStream out = new FileOutputStream(stagedZip)) {
+                SaveDocumentWriter.copy(in, out, NativeSaveFiles.LIMIT + 1024 * 1024);
+            }
+            File entries = new File(binding.app.getCacheDir(), "eduke-recover-" + UUID.randomUUID());
+            if (!entries.mkdir()) throw new IOException("Cannot stage legacy saves");
+            try {
+                Map<String,File> recovered;
+                try { recovered = LegacySaveArchive.stage(binding.game, stagedZip, entries, occupied); }
+                catch (IOException invalid) {
+                    DiagnosticApp.stage("Skipped invalid legacy save archive " + archive.getKey() + ": " + invalid.getMessage());
+                    continue;
+                }
+                for (Map.Entry<String,File> file : recovered.entrySet()) importMissing(binding, file.getKey(), file.getValue(), occupied);
+            } finally {
+                File[] local = entries.listFiles();
+                if (local != null) for (File file : local) file.delete();
+                entries.delete();
+            }
+        }
+    }
+
+    static synchronized void start(Context context, String preset, String tree, String profile) {
+        stop();
+        if (tree == null || profile == null) return;
         try {
-            long total=0;int entries=0;
-            try(InputStream raw=c.getContentResolver().openInputStream(latest);ZipInputStream in=new ZipInputStream(raw)) {
-                ZipEntry entry;byte[] buffer=new byte[65536];
-                while((entry=in.getNextEntry())!=null) {
-                    if(++entries>128 || !allowed(preset,entry.getName()))throw new IOException("Invalid save archive entry");
-                    File file=new File(staging,entry.getName());
-                    if(!file.getCanonicalPath().startsWith(staging.getCanonicalPath()+File.separator))throw new IOException("Unsafe save path");
-                    File parent=file.getParentFile();if(!parent.isDirectory()&&!parent.mkdirs())throw new IOException("Cannot stage save directory");
-                    try(OutputStream out=new FileOutputStream(file)) {int n;while((n=in.read(buffer))>0) {total+=n;if(total>LIMIT)throw new IOException("Save archive too large");out.write(buffer,0,n);}}
-                    staged.add(file);in.closeEntry();
+            Binding binding = new Binding(context, GamePreset.fromId(preset), Uri.parse(tree), new File(profile));
+            active = binding;
+            observer = new FileObserver(binding.profile.getPath(), FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO) {
+                @Override public void onEvent(int event, String path) {
+                    if (path != null && NativeSaveFiles.allowed(binding.game, path)) schedule(binding);
+                }
+            };
+            observer.startWatching();
+            schedule(binding);
+        } catch (IOException | RuntimeException error) { warn(context.getApplicationContext(), error); }
+    }
+
+    private static synchronized void schedule(Binding binding) {
+        if (active != binding) return;
+        if (pending != null) pending.cancel(false);
+        pending = worker.schedule(() -> sync(binding), 800, TimeUnit.MILLISECONDS);
+    }
+
+    private static void stop() {
+        if (observer != null) observer.stopWatching();
+        observer = null;
+        if (pending != null) pending.cancel(false);
+        pending = null;
+    }
+
+    static synchronized void flush() {
+        stop();
+        Binding binding = active;
+        active = null;
+        if (binding != null) sync(binding);
+    }
+
+    private static synchronized void sync(Binding binding) {
+        try (RandomAccessFile lock = profileLock(binding); FileLock ignored = lock.getChannel().lock()) {
+            Properties state = binding.readState();
+            Map<String,File> local = localSaves(binding);
+            Documents folder = storage(binding, !local.isEmpty());
+            if (folder == null) return;
+            SaveDocumentWriter<Uri> writer = new SaveDocumentWriter<>(folder, state, binding::writeState);
+            writer.recover();
+            boolean copied = false, failed = false;
+            for (Map.Entry<String,File> file : local.entrySet()) {
+                try { copied |= writer.publish(file.getValue(), file.getKey()); }
+                catch (IOException error) {
+                    failed = true;
+                    warn(binding.app, error);
+                    if (state.getProperty("pending.token") != null) break;
                 }
             }
-            File dest=profile(c,preset);
-
-            if(!dest.isDirectory()&&!dest.mkdirs())throw new IOException("Cannot create save restore directory");
-            for(File file:staged){
-                File target=new File(dest,file.getName());
-                if(missingOnly && target.exists())continue;
-                android.util.AtomicFile atomic=new android.util.AtomicFile(target);
-                FileOutputStream out=atomic.startWrite();
-                try(InputStream in=new FileInputStream(file)) {
-                    byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))>0)out.write(buffer,0,n);
-                    atomic.finishWrite(out);
-                }catch(IOException | RuntimeException error){atomic.failWrite(out);throw error;}
-            }
-            DiagnosticApp.stage("Restored saves/settings from selected game folder");
-        } finally {removeStaging(staging);}
+            if (copied) DiagnosticApp.stage("Saved game files copied to " + SAVE_ROOT + "/" + binding.game.id);
+            if (!failed) lastWarning = null;
+        } catch (IOException | RuntimeException error) { warn(binding.app, error); }
     }
-    private static void removeStaging(File dir) {
-        File[] children=dir.listFiles();if(children!=null)for(File f:children){if(f.isDirectory())removeStaging(f);else f.delete();}
-        dir.delete();
+
+    private static void warn(Context app, Exception error) {
+        String detail = error.getMessage();
+        DiagnosticApp.stage("Save files kept locally; SAF sync: " + error);
+        if (Objects.equals(lastWarning, detail)) return;
+        lastWarning = detail;
+        String action = detail != null && detail.contains("different copy")
+                ? "Move the other copy out of eduke32-saves before retrying."
+                : "Check folder access or select a writable on-device folder that supports renaming.";
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> android.widget.Toast.makeText(app,
+                "Saves kept on this device. " + (detail == null ? "Cannot copy to the game folder." : detail + ".") +
+                " " + action, android.widget.Toast.LENGTH_LONG).show());
+    }
+
+    static List<File> previousFiles(Context context, GamePreset game) throws IOException { return files(previousRoot(context, game), game); }
+    static File previousRoot(Context context, GamePreset game) {
+        return new File(context.getFilesDir(), ".config/eduke32" + (game == GamePreset.BLOODCM ? "/presets/bloodcm" : ""));
     }
 }

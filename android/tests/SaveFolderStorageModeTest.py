@@ -1,15 +1,27 @@
-"""Regression contracts for SAF profile selection and snapshot restore."""
+"""Run the native-save validation, ZIP recovery, and provider transaction fixtures."""
+
 from pathlib import Path
-java=Path(__file__).resolve().parents[1]/"app/src/main/java/com/codex/eduke32"
-source=(java/"SaveFolderSync.java").read_text(encoding="utf-8")
-launcher=(java/"LauncherActivity.java").read_text(encoding="utf-8")
-guard='if(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT && DirectGameStorage.selected(c,GamePreset.fromId(preset))!=null)'
-assert source.count(guard)==3
-assert 'if(DirectGameStorage.selected(c,GamePreset.fromId(preset))!=null)' not in source
-assert 'if(location.isEmpty())throw new IllegalStateException("No scoped save profile bound");' in source
-assert '(!org.libsdl.app.BuildConfig.SAF_EXPERIMENT||!values.getProperty("profile","").isEmpty())' in source
-assert 'restore(c,game.id,true);' in source and 'restore(c,preset,false);' in source
-assert source.index('if(missingOnly && target.exists())continue;') < source.index('atomic.startWrite();')
-assert 'if(n.matches("nblood-(blood|cryptic)-0[0-9][.]sav"))return GamePreset.NBLOOD.id.equals(preset);' in source
-assert 'plan.game==GamePreset.NBLOOD || plan.addon.id.equals("original")' in launcher
-print("SAF storage mode, campaign backup names and missing-only recovery guards verified")
+import os
+import subprocess
+import tempfile
+
+
+test = Path(__file__).with_name('NativeSaveSyncTest.java')
+java = test.parents[1] / 'app/src/main/java/com/codex/eduke32'
+folder = (java / 'SaveFolderSync.java').read_text(encoding='utf-8')
+launch = (java / 'LauncherActivity.java').read_text(encoding='utf-8')
+activity = (java / 'GameActivity.java').read_text(encoding='utf-8')
+assert 'ZipOutputStream' not in folder and 'application/zip' not in folder
+assert 'if (occupied.contains(name)) return false;' in folder and 'if (target.exists()) return false;' in folder
+assert 'plan.game==GamePreset.NBLOOD || plan.addon.id.equals("original")' in launch
+assert 'getIntent().getStringExtra("saf_tree"),getIntent().getStringExtra("saf_profile")' in activity
+assert 'SaveFolderSync.flush();' in activity
+
+jdk = Path(os.environ['JAVA_HOME']) / 'bin' if 'JAVA_HOME' in os.environ else None
+javac = str(jdk / 'javac') if jdk else 'javac'
+runtime = str(jdk / 'java') if jdk else 'java'
+with tempfile.TemporaryDirectory(prefix='eduke-save-sync-') as temp:
+    subprocess.run([javac, '-encoding', 'UTF-8', '-d', temp, str(test), *[
+        str(java / f'{name}.java') for name in ('GamePreset', 'NativeSaveFiles', 'LegacySaveArchive', 'SaveDocumentWriter')
+    ]], check=True)
+    subprocess.run([runtime, '-ea', '-cp', temp, 'com.codex.eduke32.NativeSaveSyncTest'], cwd=temp, check=True)
