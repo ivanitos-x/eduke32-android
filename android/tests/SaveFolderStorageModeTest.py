@@ -16,6 +16,12 @@ assert 'if (occupied.contains(name)) return false;' in folder and 'if (target.ex
 assert 'plan.game==GamePreset.NBLOOD || plan.addon.id.equals("original")' in launch
 assert 'getIntent().getStringExtra("saf_tree"),getIntent().getStringExtra("saf_profile")' in activity
 assert 'SaveFolderSync.flush();' in activity
+assert 'SAVE_ROOT = "saves"' in folder and 'PREVIOUS_SAVE_ROOT = "eduke32-saves"' in folder
+assert folder.count('storage(binding, PREVIOUS_SAVE_ROOT, false)') == 1
+assert folder.index('importRaw(binding, target, staging, occupied, state)') < folder.index('importRaw(binding, previous, staging, occupied, null)')
+assert 'storage(binding, SAVE_ROOT, !local.isEmpty())' in folder
+assert 'android-saves-sync.properties' in folder
+assert 'previous.getProperty("legacy-recovered")' in folder and 'state.putAll(previous)' not in folder
 
 jdk = Path(os.environ['JAVA_HOME']) / 'bin' if 'JAVA_HOME' in os.environ else None
 javac = str(jdk / 'javac') if jdk else 'javac'

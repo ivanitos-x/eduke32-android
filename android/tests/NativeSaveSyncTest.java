@@ -200,6 +200,21 @@ final class NativeSaveSyncTest {
                 .equals(List.of("eduke32-android-shadowwarrior-base", "eduke32-android-shadowwarrior", "eduke32-android-shadowwarrior-default"));
     }
 
+    static void layoutChange() throws IOException {
+        Provider oldFolder = new Provider(), newFolder = new Provider();
+        Journal oldJournal = new Journal(), newJournal = new Journal();
+        File oldLocal = Files.write(Path.of("old-layout"), FIRST).toFile();
+        assert oldJournal.restart(oldFolder).publish(oldLocal, SLOT);
+        File newLocal = Files.write(Path.of("new-layout"), SECOND).toFile();
+        assert newJournal.restart(newFolder).publish(newLocal, SLOT);
+        fails(() -> new Journal().restart(newFolder).publish(oldLocal, SLOT));
+        assert !newJournal.restart(newFolder).publish(newLocal, SLOT);
+        assert Arrays.equals(oldFolder.bytes(SLOT), FIRST);
+        assert Arrays.equals(newFolder.bytes(SLOT), SECOND);
+        oldFolder.assertClean();
+        newFolder.assertClean();
+    }
+
     static void zip(File file, Map<String,byte[]> entries) throws IOException {
         try (ZipOutputStream out = new ZipOutputStream(new FileOutputStream(file))) {
             for (Map.Entry<String,byte[]> entry : entries.entrySet()) {
@@ -238,6 +253,7 @@ final class NativeSaveSyncTest {
         formats();
         archives();
         transactions();
+        layoutChange();
         System.out.println("Six preset formats, legacy markers and ZIP validation, ordinary-file restart and provider failure tests passed");
     }
 }

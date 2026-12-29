@@ -16,7 +16,8 @@ import java.util.concurrent.*;
 /** Copies ordinary game saves between the active private profile and its SAF folder. */
 final class SaveFolderSync {
     private static final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
-    private static final String SAVE_ROOT = "eduke32-saves";
+    private static final String SAVE_ROOT = "saves";
+    private static final String PREVIOUS_SAVE_ROOT = "eduke32-saves";
     private static FileObserver observer;
     private static ScheduledFuture<?> pending;
     private static Binding active;
@@ -49,11 +50,18 @@ final class SaveFolderSync {
             root = DocumentsContract.buildDocumentUriUsingTree(grant, DocumentsContract.getTreeDocumentId(selected));
         }
 
-        AtomicFile stateFile() { return new AtomicFile(new File(profile, "android-save-sync.properties")); }
+        // A pending rename and its hashes are valid only in the folder where it started.
+        AtomicFile stateFile() { return new AtomicFile(new File(profile, "android-saves-sync.properties")); }
         Properties readState() throws IOException {
             Properties state = new Properties();
             try (FileInputStream in = stateFile().openRead()) { state.load(in); }
-            catch (FileNotFoundException missing) { /* First use. */ }
+            catch (FileNotFoundException missing) {
+                Properties previous = new Properties();
+                try (FileInputStream in = new FileInputStream(new File(profile, "android-save-sync.properties"))) {
+                    previous.load(in);
+                    if ("true".equals(previous.getProperty("legacy-recovered"))) state.setProperty("legacy-recovered", "true");
+                } catch (FileNotFoundException firstUse) { /* Neither layout has a record. */ }
+            }
             return state;
         }
 
@@ -172,8 +180,8 @@ final class SaveFolderSync {
         }
     }
 
-    private static Documents storage(Binding binding, boolean create) throws IOException {
-        Uri root = new Documents(binding, binding.root).childDirectory(SAVE_ROOT, create);
+    private static Documents storage(Binding binding, String folder, boolean create) throws IOException {
+        Uri root = new Documents(binding, binding.root).childDirectory(folder, create);
         if (root == null) return null;
         Uri game = new Documents(binding, root).childDirectory(binding.game.id, create);
         if (game == null) return null;
@@ -186,12 +194,14 @@ final class SaveFolderSync {
         if (!profile.isDirectory() && !profile.mkdirs()) throw new IOException("Cannot create the save profile");
         try (RandomAccessFile lock = profileLock(binding); FileLock ignored = lock.getChannel().lock()) {
             Properties state = binding.readState();
-            Documents target = storage(binding, false);
+            Documents target = storage(binding, SAVE_ROOT, false);
             if (target != null) new SaveDocumentWriter<>(target, state, binding::writeState).recover();
             Set<String> occupied = new HashSet<>(localSaves(binding).keySet());
             File staging = File.createTempFile("eduke-progress-", ".tmp", binding.app.getCacheDir());
             try {
                 if (target != null) importRaw(binding, target, staging, occupied, state);
+                Documents previous = storage(binding, PREVIOUS_SAVE_ROOT, false);
+                if (previous != null) importRaw(binding, previous, staging, occupied, null);
                 if (!"true".equals(state.getProperty("legacy-recovered"))) {
                     Documents source = new Documents(binding, binding.root);
                     if (importRoot) {
@@ -363,7 +373,7 @@ final class SaveFolderSync {
         try (RandomAccessFile lock = profileLock(binding); FileLock ignored = lock.getChannel().lock()) {
             Properties state = binding.readState();
             Map<String,File> local = localSaves(binding);
-            Documents folder = storage(binding, !local.isEmpty());
+            Documents folder = storage(binding, SAVE_ROOT, !local.isEmpty());
             if (folder == null) return;
             SaveDocumentWriter<Uri> writer = new SaveDocumentWriter<>(folder, state, binding::writeState);
             writer.recover();
@@ -387,7 +397,7 @@ final class SaveFolderSync {
         if (Objects.equals(lastWarning, detail)) return;
         lastWarning = detail;
         String action = detail != null && detail.contains("different copy")
-                ? "Move the other copy out of eduke32-saves before retrying."
+                ? "Move the other copy out of the saves folder before retrying."
                 : "Check folder access or select a writable on-device folder that supports renaming.";
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> android.widget.Toast.makeText(app,
                 "Saves kept on this device. " + (detail == null ? "Cannot copy to the game folder." : detail + ".") +
