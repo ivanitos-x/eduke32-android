@@ -22,3 +22,10 @@ int *AndroidVorbis_FloorInterpolate(void *block, VorbisFloorAlloc alloc, vorbis_
 {
     return vorbisFloorInterpolate(block, alloc, look, a, b, delta);
 }
+
+#include "vorbis_floor_prepare.inc"
+
+void AndroidVorbis_FloorPrepare(vorbis_look_floor1 *look, vorbis_info_floor1 *info)
+{
+    vorbisFloorPrepare(look, info);
+}

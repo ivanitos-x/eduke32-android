@@ -8,6 +8,7 @@ typedef void (*VorbisFloorError)(int code);
 #ifdef __cplusplus
 extern "C" {
 #endif
+void AndroidVorbis_FloorPrepare(vorbis_look_floor1 *, vorbis_info_floor1 *);
 int *AndroidVorbis_FloorFit(void *, VorbisFloorAlloc, VorbisFloorError, vorbis_look_floor1 *,
                             const float *mdct, const float *mask);
 int *AndroidVorbis_FloorInterpolate(void *, VorbisFloorAlloc, vorbis_look_floor1 *,

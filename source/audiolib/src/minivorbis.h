@@ -11558,16 +11558,19 @@ static vorbis_info_floor *floor1_unpack (vorbis_info *vi,oggpack_buffer *opb){
   return(NULL);
 }
 
+#include "vorbis_floor_api.h"
+
 static vorbis_look_floor *floor1_look(vorbis_dsp_state *vd,
                                       vorbis_info_floor *in){
 
-  int *sortpointer[VIF_POSIT+2];
   vorbis_info_floor1 *info=(vorbis_info_floor1 *)in;
   vorbis_look_floor1 *look=(vorbis_look_floor1 *)_ogg_calloc(1,sizeof(*look));
-  int i,j,n=0;
-
   (void)vd;
-
+#if defined(EDUKE_SHARED_VORBIS_FLOOR)
+  AndroidVorbis_FloorPrepare(look,info);
+#else
+  int *sortpointer[VIF_POSIT+2];
+  int i,j,n=0;
   look->vi=info;
   look->n=info->postlist[1];
 
@@ -11632,6 +11635,7 @@ static vorbis_look_floor *floor1_look(vorbis_dsp_state *vd,
     look->hineighbor[i]=hi;
   }
 
+#endif
   return(look);
 }
 
@@ -11763,7 +11767,6 @@ static void render_line0(int n, int x0,int x1,int y0,int y1,int *d){
   }
 }
 
-#include "vorbis_floor_api.h"
 #ifndef EDUKE_SHARED_VORBIS_FLOOR
 #include "vorbis_floor_fit.inc"
 #endif
