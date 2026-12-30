@@ -3,6 +3,7 @@
 #include "build.h"
 #include "baselayer.h"
 #include "scriptfile.h"
+#include "mhk_tokens.h"
 
 usermaphack_t g_loadedMapHack;  // used only for the MD4 part
 
@@ -48,64 +49,9 @@ void engineClearLightsFromMHK() {}
 //
 int32_t engineLoadMHK(const char *filename)
 {
-    enum
-    {
-        T_SPRITE = 0,
-        T_ANGOFF,
-        T_NOMODEL,
-        T_NOANIM,
-        T_PITCH,
-        T_ROLL,
-        T_MDPIVOTXOFF,
-        T_MDPIVOTYOFF,
-        T_MDPIVOTZOFF,
-        T_MDPOSITIONXOFF,
-        T_MDPOSITIONYOFF,
-        T_MDPOSITIONZOFF,
-        T_AWAY1,
-        T_AWAY2,
-        T_MHKRESET,
-        T_LIGHT,
-    };
-
-    static struct { const char *text; int32_t tokenid; } legaltokens [] =
-    {
-        { "sprite",         T_SPRITE },
-        { "angleoff",       T_ANGOFF },
-        { "angoff",         T_ANGOFF },
-        { "notmd2",         T_NOMODEL },
-        { "notmd3",         T_NOMODEL },
-        { "notmd",          T_NOMODEL },
-        { "nomd2anim",      T_NOANIM },
-        { "nomd3anim",      T_NOANIM },
-        { "nomdanim",       T_NOANIM },
-        { "pitch",          T_PITCH },
-        { "roll",           T_ROLL },
-        { "mdxoff",         T_MDPIVOTXOFF },
-        { "mdyoff",         T_MDPIVOTYOFF },
-        { "mdzoff",         T_MDPIVOTZOFF },
-        { "mdpivxoff",      T_MDPIVOTXOFF },
-        { "mdpivyoff",      T_MDPIVOTYOFF },
-        { "mdpivzoff",      T_MDPIVOTZOFF },
-        { "mdpivotxoff",    T_MDPIVOTXOFF },
-        { "mdpivotyoff",    T_MDPIVOTYOFF },
-        { "mdpivotzoff",    T_MDPIVOTZOFF },
-        { "mdposxoff",      T_MDPOSITIONXOFF },
-        { "mdposyoff",      T_MDPOSITIONYOFF },
-        { "mdposzoff",      T_MDPOSITIONZOFF },
-        { "mdpositionxoff", T_MDPOSITIONXOFF },
-        { "mdpositionyoff", T_MDPOSITIONYOFF },
-        { "mdpositionzoff", T_MDPOSITIONZOFF },
-        { "away1",          T_AWAY1 },
-        { "away2",          T_AWAY2 },
-        { "mhkreset",       T_MHKRESET },
-        { "light",          T_LIGHT },
-        { NULL,             -1 }
-    };
-
+    using namespace mhk;
     scriptfile *script = NULL;
     char *tok, *cmdtokptr;
-    int32_t i;
     int32_t whichsprite = -1;
     static char fn[BMAX_PATH];
 
@@ -139,7 +85,11 @@ int32_t engineLoadMHK(const char *filename)
     {
         tok = scriptfile_gettoken(script);
         if (!tok) break;
-        for (i=0; legaltokens[i].text; i++) if (!Bstrcasecmp(tok, legaltokens[i].text)) break;
+#ifdef EDUKE_SHARED_MHK_TOKENS
+        int32_t const token = AndroidMhkToken(tok);
+#else
+        int32_t const token = mhk::lookup(tok);
+#endif
         cmdtokptr = script->ltextptr;
 
         static auto ignoreThisShit = [&]()
@@ -148,11 +98,11 @@ int32_t engineLoadMHK(const char *filename)
                             script->filename, scriptfile_getlinum(script, cmdtokptr), cmdtokptr);
         };
 
-        if (!filename && legaltokens[i].tokenid != T_LIGHT) continue;
+        if (!filename && token != T_LIGHT) continue;
 
         int32_t read;
 
-        switch (legaltokens[i].tokenid)
+        switch (token)
         {
         case T_SPRITE:     // sprite <xx>
             if (scriptfile_getnumber(script, &whichsprite)) break;

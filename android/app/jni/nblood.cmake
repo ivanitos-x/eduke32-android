@@ -24,6 +24,16 @@ set_property(SOURCE "${blood_compat_generated}" APPEND PROPERTY COMPILE_DEFINITI
 set_property(SOURCE "${blood_compat_generated}" APPEND PROPERTY COMPILE_OPTIONS "-idirafter${EDUKE_ROOT}/source/build/include")
 list(REMOVE_ITEM blood_engine "${blood_compat}")
 list(APPEND blood_engine "${blood_compat_generated}")
+# The pinned loader matches the local pre-extraction source byte for byte.
+set(blood_mhk "${blood_root}/build/src/mhk.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${blood_mhk}")
+file(SHA256 "${blood_mhk}" blood_mhk_hash)
+if(NOT blood_mhk_hash STREQUAL "bbba9bee3e1e2d079823d7c3aaadfc375c6be21e8d251c060ca519ce9703ce6d")
+    message(FATAL_ERROR "Revalidate the pinned NBlood map hack loader before sharing its command lookup")
+endif()
+list(REMOVE_ITEM blood_engine "${blood_mhk}")
+list(APPEND blood_engine "${EDUKE_ROOT}/source/build/src/mhk.cpp")
+
 set(blood_klzw "${blood_root}/build/src/klzw.cpp")
 set(blood_klzw_header "${blood_root}/build/include/klzw.h")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${blood_klzw}" "${blood_klzw_header}")

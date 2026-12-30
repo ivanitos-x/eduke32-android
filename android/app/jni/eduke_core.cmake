@@ -53,6 +53,8 @@ set_property(SOURCE "${EDUKE_ROOT}/source/build/src/pngwrite.cpp" APPEND PROPERT
 target_sources(eduke_core PRIVATE core_klzw.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/klzw.cpp" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_KLZW=1)
 target_sources(eduke_core PRIVATE core_light_sort.cpp)
+target_sources(eduke_core PRIVATE core_mhk_tokens.cpp)
+set_property(SOURCE "${EDUKE_ROOT}/source/build/src/mhk.cpp" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_MHK_TOKENS=1)
 target_sources(eduke_core PRIVATE core_immutable_tables.cpp)
 target_sources(eduke_core PRIVATE core_polymer_shader_bits.cpp)
 target_sources(eduke_core PRIVATE core_polymer_frustum.cpp)
