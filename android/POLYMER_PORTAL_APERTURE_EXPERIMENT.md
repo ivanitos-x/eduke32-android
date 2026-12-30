@@ -1,0 +1,19 @@
+# Experimental conservative Polymer portal aperture helper
+
+Status: prototype only, NOT invoked by Polymer. Current 309 uses the shared main `polymer.cpp.o` for Redneck and Exhumed (their `core-309-combined-legacy/*-309.rsp` inputs), so a later change must include the recorded legacy relinks as well as Duke, SW and generated NBlood.
+
+## Why
+
+`polymer_androidPortalAngles` is conservative horizontal-only propagation (64 bins, budget, YAX disabled). `polymer_displayrooms` uses whole-view frustum tests before admitting a sector, not the inherited screen opening of its portal chain. Two apertures that overlap horizontally but have disjoint vertical opening can therefore admit a hidden sector. This is a plausible explanation, not proof of the specific Redneck report.
+
+Do **not** enable GL4ES's pseudo-occlusion query by force. The current `android/third_party/gl4es/src/gl/queries.c` resets the non-time query counter to zero and returns it; no sample counter producer is present in the translator. `baselayer.cpp` detects `GL_ARB_occlusion_query`; the translator does not advertise it. Faking the capability could reject visible rooms, not solve overdraw.
+
+## Contract and integration gate
+
+`polymer_portal_aperture.h` provides a pure, host-testable clip-space rectangle and a bounded fixed-point traversal. `project` encloses all convex combinations of supplied clip-space vertices when w is safely positive; caller-specified error intervals and directed rounding expand the result. Any nonfinite, invalid or near/eye-plane-unsafe geometry returns full screen; this deliberately sacrifices culling rather than clipping incorrectly. Tangent contact is retained. Unions across distinct paths can draw too much but cannot discard a ray traversing the supplied bounds. Graph validation or an exhausted check budget gives full screen for all sectors and returns false. This is not occlusion rasterization; screen bounds alone can miss occlusion by an intervening solid wall or distinct apertures within one union.
+
+Before integrating, debug-only bounded logging of Redneck's reproducible sector ~957 should establish the exact path, projection, current portal-angle admission and relevant GL capability. Use actual `localmodelviewmatrix` and `localprojectionmatrix` captured by `polymer_displayrooms`, including active projection shear/roll and matrix conventions. The engine adapter must provide a conservative bound for **all** traversable geometry: handle slope endpoints, sky/parallax and under/over opening flags; no stale `prwalls` before `polymer_pokesector`; don't treat masked/animated geometry or unknown openings as closed. If corner/precision bounds cannot be established, use full for that edge. The existing water aperture transform is useful evidence, not a drop-in replacement. Gate initial trial to ordinary top-level single-seed, non-YAX view; skip recursive mirror/shadow/linked room traversal and any exceptional geometry. Preserve original angle-mask fallback/queries and wall logic. Do not use arbitrary distance or FPS thresholds. A/B diagnostics before enabling rejection; all five exact ARM64 links, especially legacy RR/Ex, compare camera-matched fixture screenshots (same scene), portal/sky/water/reflection, sloped/animated door, and frame timing. Use rejection only when graph traversal succeeds and target bound is empty. Runtime precision, performance and actual map geometry are not yet verified.
+
+## Host test
+
+Compile `android/tests/PolymerPortalApertureTest.cpp` with C++17 and `source/build/include` on the include path. MSVC x64 VS 2026 18.11 `/O2 /W4 /WX` passed 120,000 projected convex-combination samples and 347,089 independent graph-ray reachability samples, plus explicit fail-open, tangent and vertical-disjoint cases. No engine integration or APK build performed.
