@@ -17,6 +17,7 @@
 #include "polymer_android_shear.h"
 #include "android_light_sort.h"
 #include "android_art_sky_projection.h"
+#include "android_engine_lookup.h"
 #include <algorithm>
 #endif
 
@@ -5686,53 +5687,40 @@ static bool androidDrawFlatArtSky(int16_t tilenum, char palnum, int8_t shade,
                                  int32_t dapskybits, int32_t skyYOffset, int32_t skyYScale,
                                  int16_t const *skyTiles, GLfloat const (*glcolors)[3])
 {
-    // Ordinary main/camera view only. Nested reflection/linked room passes
-    // retain their established sky matrix, cull direction, and clip state.
-    if (!r_flatsky || depth != 0 || linkedRoomSeeds || linkedRoomCapture >= 0 || viewingrange <= 0)
+    // Ordinary main view only. Nested reflections retain the established
+    // sky projection and clip state; true DEF cubemaps take a separate path.
+    if (depth != 0 || linkedRoomSeeds || linkedRoomCapture >= 0 || viewingrange <= 0)
         return false;
 
     int32_t horizfrac;
     getpsky(tilenum, &horizfrac, NULL, NULL, NULL);
     AndroidArtSkyInput in{};
-    in.width = xdimen;
-    in.height = ydimen;
-    in.halfX = xdimen >> 1;
-    in.halfY = ydimen >> 1;
-    in.viewingRange = viewingrange;
-    in.xdimScale = xdimscale;
-    in.yxAspect = yxaspect;
+    in.width = xdimen; in.height = ydimen;
+    in.halfX = xdimen >> 1; in.halfY = ydimen >> 1;
+    in.viewingRange = viewingrange; in.xdimScale = xdimscale;
     in.skyBits = dapskybits;
-    in.baseTileWidth = tilesiz[tilenum].x;
-    in.baseTileHeight = tilesiz[tilenum].y;
-    in.logTileWidth = picsiz[tilenum] & 15;
-    in.logTileHeight = picsiz[tilenum] >> 4;
-    in.horizonFraction = horizfrac;
-    in.yOffset = skyYOffset;
-    in.yScale = skyYScale;
-    in.xPanning = r_parallaxskypanning ? androidSkyXPanning : 0;
-    in.yPanning = r_parallaxskypanning ? androidSkyYPanning : 0;
-    in.yaw = fix16_to_float(qglobalang);
-    in.horizon = fix16_to_float(qglobalhoriz);
-    in.horizonCorrection = fix16_to_float((100-polymostcenterhoriz)*divscale16(xdimenscale,viewingrange));
-    // Match the Polymer camera roll used by its world modelview.
+    in.baseTileWidth = tilesiz[tilenum].x; in.baseTileHeight = tilesiz[tilenum].y;
+    in.logTileWidth = picsiz[tilenum] & 15; in.logTileHeight = picsiz[tilenum] >> 4;
+    in.horizonFraction = horizfrac; in.yOffset = skyYOffset; in.yScale = skyYScale;
+    in.xPanning = androidSkyXPanning; in.yPanning = androidSkyYPanning;
+    in.yawQ16 = qglobalang; in.horizon = fix16_to_int(qglobalhoriz);
+    in.parallaxType = parallaxtype;
+    in.modernNPOT = g_loadedMapVersion >= 10 || (picanm[tilenum].tileflags & TILEFLAGS_TRUENPOT);
     in.roll = gtang * (fPI/2.f);
-    // At the normal FOV this is exactly Polymost's native view scale.
-    // A custom Polymer FOV changes projected sky texels with the same
-    // tangent ratio as the world, rather than an artistic stretch factor.
-    const float defaultTan = tanf(polymer_verticalFov(512)*(fPI/2048.f));
-    const float currentTan = tanf(polymer_verticalFov(pr_fov)*(fPI/2048.f));
-    in.fovFactor = defaultTan > 0.f ? currentTan/defaultTan : 1.f;
-    in.yShearing = !!r_yshearing;
-    in.clampU = true;
-    in.clampV = false;
     for (int i=0; i<(1<<dapskybits); ++i)
     {
         in.panelWidth[i] = tilesiz[skyTiles[i]].x;
         in.panelHeight[i] = tilesiz[skyTiles[i]].y;
     }
-
-    AndroidArtSkyPlan plan{};
-    if (!androidPlanArtSky(in,plan))
+    struct ClassicAngleTables
+    {
+        int16_t sine[2048],radar[1280];
+        int32_t qradar[10240];
+        ClassicAngleTables() { AndroidInitAngleTables(sine,radar,qradar); }
+    };
+    static ClassicAngleTables angles;
+    static AndroidArtSkyPlan plan;
+    if (!androidPlanArtSky(in,plan,angles.qradar,angles.sine))
         return false;
 
     // ART parallax is an infinite screen-plane background, not world
@@ -5749,28 +5737,31 @@ static bool androidDrawFlatArtSky(int16_t tilenum, char palnum, int8_t shade,
     glLoadIdentity();
 
     int boundPanel=-1;
-    for (int i=0; i<plan.count; ++i)
+    for (size_t i=0; i<plan.quads.size();)
     {
-        auto const &q=plan.quads[i];
-        if (q.panel != boundPanel)
+        int const panel=plan.quads[i].panel;
+        if (panel != boundPanel)
         {
             if (boundPanel >= 0) polymer_postrotatesprite();
-            boundPanel=q.panel;
+            boundPanel=panel;
             polymer_inb4rotatesprite(skyTiles[boundPanel], palnum, shade, DAMETH_CLAMPED);
             glColor4f(glcolors[boundPanel][0], glcolors[boundPanel][1], glcolors[boundPanel][2], 1.0f);
         }
-        float x[4],y[4];
-        androidArtSkyClip(in,plan,q.x0,q.y0,x[0],y[0]);
-        androidArtSkyClip(in,plan,q.x0,q.y1,x[1],y[1]);
-        androidArtSkyClip(in,plan,q.x1,q.y1,x[2],y[2]);
-        androidArtSkyClip(in,plan,q.x1,q.y0,x[3],y[3]);
-        polymost_startBufferedDrawing(4);
-        // Keep the sky just inside clip space, with finite eye distance.
-        polymost_bufferVert({x[0],y[0],-.999f},{q.u0,q.v0});
-        polymost_bufferVert({x[1],y[1],-.999f},{q.u0,q.v1});
-        polymost_bufferVert({x[2],y[2],-.999f},{q.u1,q.v1});
-        polymost_bufferVert({x[3],y[3],-.999f},{q.u1,q.v0});
-        polymost_finishBufferedDrawing(GL_TRIANGLE_FAN);
+        size_t end=i+1;
+        while(end<plan.quads.size() && end-i<64 && plan.quads[end].panel==panel)++end;
+        polymost_startBufferedDrawing(int((end-i)*6));
+        for(;i<end;++i)
+        {
+            auto const &q=plan.quads[i];
+            float x[4],y[4];
+            androidArtSkyClip(in,plan,q.x0,q.y0,x[0],y[0]);
+            androidArtSkyClip(in,plan,q.x0,q.y1,x[1],y[1]);
+            androidArtSkyClip(in,plan,q.x1,q.y1,x[2],y[2]);
+            androidArtSkyClip(in,plan,q.x1,q.y0,x[3],y[3]);
+            const vec2f_t uv[4]={{q.u0,q.v0},{q.u0,q.v1},{q.u1,q.v1},{q.u1,q.v0}};
+            for(int v:{0,1,2,0,2,3}) polymost_bufferVert({x[v],y[v],-.999f},uv[v]);
+        }
+        polymost_finishBufferedDrawing(GL_TRIANGLES);
     }
     if (boundPanel>=0) polymer_postrotatesprite();
     glPopMatrix();
@@ -5803,6 +5794,9 @@ static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shad
     const int32_t numskytiles = 1<<dapskybits;
     const int32_t numskytilesm1 = numskytiles-1;
 
+#ifdef __ANDROID__
+    bool legacyArtSky = true;
+#endif
     i = 0;
     while (i < numskytiles)
     {
@@ -5815,6 +5809,9 @@ static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shad
             tileLoad(picnum);
         pth = texcache_fetch(picnum, palnum, 0, DAMETH_NOMASK);
         skyTiles[i] = picnum;
+#ifdef __ANDROID__
+        if (pth && (pth->flags & PTH_HIGHTILE)) legacyArtSky = false;
+#endif
 
         glcolors[i][0] = glcolors[i][1] = glcolors[i][2] = getshadefactor(shade);
 
@@ -5843,7 +5840,7 @@ static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shad
         i++;
     }
 #ifdef __ANDROID__
-    if (androidDrawFlatArtSky(tilenum, palnum, shade, dapskybits, skyYOffset, skyYScale, skyTiles, glcolors))
+    if (legacyArtSky && androidDrawFlatArtSky(tilenum, palnum, shade, dapskybits, skyYOffset, skyYScale, skyTiles, glcolors))
     {
         buildgl_bindSamplerObject(0, 0);
         buildgl_setDisabled(GL_TEXTURE_2D);
