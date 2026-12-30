@@ -24,6 +24,9 @@
 #include "android_polymer_frustum.h"
 #endif
 #include "android_engine_lookup.h"
+#ifdef YAX_ENABLE
+#include "polymer_yax_visibility.h"
+#endif
 #if DIAGNOSTICS && defined(EDUKE_PORTAL_APERTURE_PROBE)
 #include "polymer_portal_geometry.h"
 #endif
@@ -2588,6 +2591,30 @@ struct AndroidPortalApertureProbe
 static AndroidPortalApertureProbe androidPortalApertureProbe;
 #endif
 
+#if defined(__ANDROID__) && defined(YAX_ENABLE)
+static bool polymer_yaxPlaneInFrustum(int16_t target,bool ceiling,const float *frustum)
+{
+    if ((unsigned)target >= (unsigned)numsectors || !prsectors[target]) return false;
+    auto const *const mesh=prsectors[target];
+    auto const &plane=ceiling?mesh->ceil:mesh->floor;
+    if (mesh->flags.uptodate && !mesh->flags.empty && plane.buffer && plane.vertcount>=3)
+        return polymer_planeinfrustum(plane,frustum);
+
+    auto const &sec=sector[target];
+    int const first=sec.wallptr, count=sec.wallnum;
+    if (first<0 || count<3 || first>numwalls || count>numwalls-first) return true;
+    if (((sec.ceilingstat|sec.floorstat)&2) &&
+        (wall[first].point2<first || wall[first].point2>=first+count)) return true;
+
+    return polymer_yax_visibility::currentPlaneVisible(count,frustum,[&](int j){
+        auto const &w=wall[first+j];
+        int32_t cz,fz;
+        getzsofslope(target,w.x,w.y,&cz,&fz);
+        return polymer_yax_visibility::fromBuild(w.x,w.y,ceiling?cz:fz);
+    });
+}
+#endif
+
 static void         polymer_displayrooms(const int16_t dacursectnum)
 {
 #ifdef __ANDROID__
@@ -2946,7 +2973,11 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
             for (SECTORS_OF_BUNCH(bunchnum, YAX_CEILING, ns)) {
 
                 if (ns >= 0 && !bitmap_test(drawingstate, ns) &&
+#ifdef __ANDROID__
+                    polymer_yaxPlaneInFrustum(ns, true, frustum)) {
+#else
                     polymer_planeinfrustum(prsectors[ns]->ceil, frustum)) {
+#endif
 
                     sectorqueue[back++] = ns;
                     bitmap_set(drawingstate, ns);
@@ -2959,7 +2990,11 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
             for (SECTORS_OF_BUNCH(bunchnum, YAX_FLOOR, ns)) {
 
                 if (ns >= 0 && !bitmap_test(drawingstate, ns) &&
+#ifdef __ANDROID__
+                    polymer_yaxPlaneInFrustum(ns, false, frustum)) {
+#else
                     polymer_planeinfrustum(prsectors[ns]->floor, frustum)) {
+#endif
 
                     sectorqueue[back++] = ns;
                     bitmap_set(drawingstate, ns);
