@@ -390,6 +390,12 @@ static void destroy_window_resources()
             "${EDUKE_ROOT}/source/build/include/engine_lookup_angles.inc")
         include("${CMAKE_CURRENT_LIST_DIR}/engine_lookup_extract.cmake")
         eduke_share_engine_lookups(layer_contents)
+
+        get_filename_component(blood_engine_dir "${layer_source}" DIRECTORY)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${blood_engine_dir}/engine_oldmap.h" "${EDUKE_ROOT}/source/build/src/engine.cpp")
+        include("${CMAKE_CURRENT_LIST_DIR}/legacy_map_records_extract.cmake")
+        eduke_share_legacy_map_records(layer_contents "${blood_engine_dir}/engine_oldmap.h")
         # The pinned NBlood Polymer path uses the reflected transform only.
         # Its DrawMirrors returns early for Polymer and its native pass never consumes this flag.
         # Keep Classic/Polymost behavior and reject any unexpected upstream change.

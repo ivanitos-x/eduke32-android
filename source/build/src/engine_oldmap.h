@@ -79,15 +79,15 @@ struct spritetypev6
 };
 #pragma pack(pop)
 
-static int16_t sectorofwallv5(int16_t theline)
+static int16_t sectorofwallv5(int16_t theline, const sectortype *sectors, int sectorCount)
 {
     int16_t i, startwall, endwall, sucksect;
 
     sucksect = -1;
-    for (i=0; i<numsectors; i++)
+    for (i=0; i<sectorCount; i++)
     {
-        startwall = sector[i].wallptr;
-        endwall = startwall + sector[i].wallnum - 1;
+        startwall = sectors[i].wallptr;
+        endwall = startwall + sectors[i].wallnum - 1;
         if ((theline >= startwall) && (theline <= endwall))
         {
             sucksect = i;
@@ -123,7 +123,8 @@ static void convertv5sectv6(struct sectortypev5 *from, struct sectortypev6 *to)
     to->extra = from->extra;
 }
 
-static void convertv5wallv6(struct walltypev5 *from, struct walltypev6 *to, int32_t i)
+static void convertv5wallv6(struct walltypev5 *from, struct walltypev6 *to, int32_t i,
+                            const sectortype *sectors, int sectorCount)
 {
     to->x = from->x;
     to->y = from->y;
@@ -133,7 +134,7 @@ static void convertv5wallv6(struct walltypev5 *from, struct walltypev6 *to, int3
     to->picnum = from->picnum;
     to->overpicnum = from->overpicnum;
     to->shade = from->shade;
-    to->pal = sector[sectorofwallv5((int16_t)i)].floorpal;
+    to->pal = sectors[sectorofwallv5((int16_t)i, sectors, sectorCount)].floorpal;
     to->cstat = from->cstat;
     to->xrepeat = from->xrepeat;
     to->yrepeat = from->yrepeat;
@@ -144,7 +145,7 @@ static void convertv5wallv6(struct walltypev5 *from, struct walltypev6 *to, int3
     to->extra = from->extra;
 }
 
-static void convertv5sprv6(struct spritetypev5 *from, struct spritetypev6 *to)
+static void convertv5sprv6(struct spritetypev5 *from, struct spritetypev6 *to, const sectortype *sectors)
 {
     int16_t j;
     to->x = from->x;
@@ -154,10 +155,10 @@ static void convertv5sprv6(struct spritetypev5 *from, struct spritetypev6 *to)
     to->shade = from->shade;
 
     j = from->sectnum;
-    if ((sector[j].ceilingstat&1) > 0)
-        to->pal = sector[j].ceilingpal;
+    if ((sectors[j].ceilingstat&1) > 0)
+        to->pal = sectors[j].ceilingpal;
     else
-        to->pal = sector[j].floorpal;
+        to->pal = sectors[j].floorpal;
 
     to->clipdist = 32;
     to->xrepeat = from->xrepeat;
@@ -177,6 +178,8 @@ static void convertv5sprv6(struct spritetypev5 *from, struct spritetypev6 *to)
     to->extra = from->extra;
 }
 
+#ifndef EDUKE_LEGACY_MAP_RECORD_CORE
+// These assignments must use the owning engine's Polymer change counters.
 static void convertv6sectv7(struct sectortypev6 *from, sectortype *to)
 {
     to->ceilingz = from->ceilingz;
@@ -259,3 +262,4 @@ static void convertv6sprv7(struct spritetypev6 *from, spritetype *to)
     to->hitag = from->hitag;
     to->extra = from->extra;
 }
+#endif

@@ -289,6 +289,6 @@ set_property(SOURCE core_imgui_geometry.cpp
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_IMGUI_GEOMETRY=1)
 set_property(SOURCE "${EDUKE_ROOT}/source/imgui/src/imgui_draw.cpp" APPEND PROPERTY COMPILE_DEFINITIONS IMGUI_DISABLE_STB_TRUETYPE_IMPLEMENTATION)
 
-target_sources(eduke_core PRIVATE core_sector_graph.cpp core_engine_lookup.cpp)
+target_sources(eduke_core PRIVATE core_sector_graph.cpp core_engine_lookup.cpp core_legacy_map_records.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/engine.cpp"
-    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_ENGINE_LOOKUP=1)
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_ENGINE_LOOKUP=1 EDUKE_SHARED_LEGACY_MAP_RECORDS=1)
