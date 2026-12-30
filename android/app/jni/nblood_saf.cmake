@@ -35,6 +35,11 @@ foreach(unit vfs kplib common)
         if(NOT body MATCHES "android_grp_directory_client.inc" OR NOT body MATCHES "return loadGrpDirectory")
             message(FATAL_ERROR "NBlood GRP adaptation did not match pinned source")
         endif()
+        set(grp_unmount_client "${EDUKE_ROOT}/source/build/include/android_grp_unmount_client.inc")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${grp_unmount_client}")
+        eduke_kplib_replace_region(body "void uninitgroupfile(void)\n{\n    int32_t i;"
+            "#ifdef FILENAME_CASE_CHECK\n// See"
+            "#include \"${grp_unmount_client}\"\n\n")
         set(grp_cursor_client "${EDUKE_ROOT}/source/build/include/android_grp_cursor_client.inc")
         set(grp_cursor_header "${EDUKE_ROOT}/source/build/include/android_grp_cursor.h")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${grp_cursor_client}" "${grp_cursor_header}")

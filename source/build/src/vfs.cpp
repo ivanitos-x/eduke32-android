@@ -654,29 +654,7 @@ int initgroupfile(const char *filename)
     return -1;
 }
 
-void uninitgroupfile(void)
-{
-    int32_t i;
-
-    for (i=numgroupfiles-1; i>=0; i--)
-        if (groupfil[i] != -1)
-        {
-            DO_FREE_AND_NULL(gfilelist[i]);
-            DO_FREE_AND_NULL(gfileoffs[i]);
-            DO_FREE_AND_NULL(groupname[i]);
-
-            Bclose(groupfil[i]);
-            groupfil[i] = -1;
-        }
-    numgroupfiles = 0;
-
-    // JBF 20040111: "close" any files open in groups
-    for (i=0; i<MAXOPENFILES; i++)
-    {
-        if (filegrp[i] < GRP_RESERVED_ID_START)   // JBF 20040130: not external or ZIPped
-            filehan[i] = -1;
-    }
-}
+#include "android_grp_unmount_client.inc"
 
 #ifdef FILENAME_CASE_CHECK
 // See

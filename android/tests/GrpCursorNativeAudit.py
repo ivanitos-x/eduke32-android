@@ -22,6 +22,10 @@ for key,row in targets.items():
     candidate=root/'source/build/src/vfs.cpp'
     if key=='nblood':
         s=Path(row['file']).read_text()
+        a=s.index('void uninitgroupfile(void)\n{\n    int32_t i;')
+        b=s.index('#ifdef FILENAME_CASE_CHECK\n// See',a)
+        header=root/'source/build/include/android_grp_unmount_client.inc'
+        s=s[:a]+f'#include "{header.as_posix()}"\n\n'+s[b:]
         a=s.index('    if (EDUKE32_PREDICT_FALSE(groupfil[groupnum] == -1))')
         b=s.index('int32_t klseek_internal(',a)
         s=s[:a]+'    return readGrpMember(groupnum,filenum,arraypos[handle],buffer,leng);\n}\n\n'+s[b:]
