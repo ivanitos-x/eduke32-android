@@ -286,14 +286,14 @@
         "  vec2 mirrorCoords = gl_FragCoord.st;\n"
         "#ifdef PR_USE_NORMAL_MAP\n"
 #ifdef __ANDROID__
-        "  if (!linkedView) mirrorCoords += 100.0 * (normalTexel.rg - 0.5);\n"
+        "  if (linkedView == 0) mirrorCoords += 100.0 * (normalTexel.rg - 0.5);\n"
 #else
         "  mirrorCoords += 100.0 * (normalTexel.rg - 0.5);\n"
 #endif
         "#endif\n"
         PR_MIRROR_SAMPLE
 #ifdef __ANDROID__
-        "  if (!linkedView) result = vec4((result.rgb * -(specTexel.a - 1.0)) + (mirrorTexel.rgb * specTexel.rgb * specTexel.a), result.a);\n"
+        "  if (linkedView == 0) result = vec4((result.rgb * -(specTexel.a - 1.0)) + (mirrorTexel.rgb * specTexel.rgb * specTexel.a), result.a);\n"
 #else
         "  result = vec4((result.rgb * -(specTexel.a - 1.0)) + (mirrorTexel.rgb * specTexel.rgb * specTexel.a), result.a);\n"
 #endif
@@ -544,7 +544,8 @@
         "               result;\n"
 #ifdef __ANDROID__
         "#ifdef PR_LINKED_VIEW\n"
-        "  if (linkedView) gl_FragColor = vec4(mix(mirrorTexel.rgb, gl_FragColor.rgb, result.a), 1.0);\n"
+        "  if (linkedView == 2) gl_FragColor = vec4(mirrorTexel.rgb, 1.0);\n"
+        "  else if (linkedView == 1) gl_FragColor = vec4(mix(mirrorTexel.rgb, gl_FragColor.rgb, result.a), 1.0);\n"
         "#endif\n"
 #endif
         "}\n",

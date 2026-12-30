@@ -464,9 +464,9 @@ struct LinkedRoomTarget
     GLenum status;
     GLuint depthBuffer;
     uint32_t lastAllocation;
-    bool hasSurface, ready;
+    bool hasSurface, hasOpaque, ready;
 };
-struct LinkedRoomSurface { uint8_t target, alpha; }; // Target index plus one.
+struct LinkedRoomSurface { uint8_t target, alpha; bool opaque; }; // Target index plus one.
 static LinkedRoomTarget linkedRoomTargets[kPolymerLinkedWaterViews]{};
 static LinkedRoomSurface linkedRoomSurfaces[MAXSECTORS][2]{};
 static bool polymer_prepareLinkedTarget(LinkedRoomTarget &target);
@@ -475,21 +475,29 @@ static int linkedRoomSeedCount = 0;
 int32_t pr_linkedwater=0;
 static int linkedRoomCapture = -1;
 static GLint linkedRoomParent=0;
+static bool linkedRoomOpaqueCompose = false;
 
 void polymer_linkedViewReset()
 {
     if (linkedRoomCapture >= 0) glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, linkedRoomParent);
     linkedRoomCapture = -1;
-    for (auto &target : linkedRoomTargets) target.hasSurface = target.ready = false;
+    linkedRoomOpaqueCompose = false;
+    for (auto &target : linkedRoomTargets) target.hasSurface = target.hasOpaque = target.ready = false;
     Bmemset(linkedRoomSurfaces,0,sizeof(linkedRoomSurfaces));
     linkedRoomSeeds = nullptr;
     linkedRoomSeedCount = 0;
 }
 void polymer_linkedViewSurfaceAlpha(int slot, int sectorIndex, bool floor, uint8_t alpha)
 {
-    if ((unsigned)sectorIndex >= (unsigned)numsectors) return;
-    linkedRoomSurfaces[sectorIndex][floor ? 0 : 1] = { uint8_t(slot + 1), alpha };
+    if ((unsigned)slot >= kPolymerLinkedWaterViews || (unsigned)sectorIndex >= (unsigned)numsectors) return;
+    linkedRoomSurfaces[sectorIndex][floor ? 0 : 1] = { uint8_t(slot + 1), alpha, false };
     linkedRoomTargets[slot].hasSurface = true;
+}
+void polymer_linkedViewSurfaceOpaque(int slot, int sectorIndex, bool floor)
+{
+    if ((unsigned)slot >= kPolymerLinkedWaterViews || (unsigned)sectorIndex >= (unsigned)numsectors) return;
+    linkedRoomSurfaces[sectorIndex][floor ? 0 : 1] = { uint8_t(slot + 1), 0, true };
+    linkedRoomTargets[slot].hasSurface = linkedRoomTargets[slot].hasOpaque = true;
 }
 void polymer_linkedViewSurface(int sectorIndex, bool floor)
 {
@@ -535,6 +543,11 @@ static LinkedRoomTarget const *polymer_linkedSurfaceTarget(int sectorIndex, bool
     return target.ready ? &target : nullptr;
 }
 
+static bool polymer_opaqueLinkedSurface(int sectorIndex, bool floor)
+{
+    return linkedRoomSurfaces[sectorIndex][floor ? 0 : 1].opaque &&
+           polymer_linkedSurfaceTarget(sectorIndex, floor) != nullptr;
+}
 static LinkedRoomTarget const *polymer_linkedTextureTarget(GLuint texture)
 {
     if (linkedRoomCapture < 0)
@@ -1167,13 +1180,13 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
     if ((unsigned)dacursectnum < (unsigned)numsectors)
     {
         auto const &skySector = sector[dacursectnum];
-        if (skySector.ceilingstat & 1)
+        if ((skySector.ceilingstat & 1) && !polymer_opaqueLinkedSurface(dacursectnum,false))
         {
             androidSelectArtSky(skySector.ceilingpicnum, skySector.ceilingpal, skySector.ceilingshade,
                                 skySector.ceilingxpanning, skySector.ceilingypanning);
             androidHasCeilingSky = true;
         }
-        else if (!androidHasCeilingSky && (skySector.floorstat & 1))
+        else if (!androidHasCeilingSky && (skySector.floorstat & 1) && !polymer_opaqueLinkedSurface(dacursectnum,true))
             androidSelectArtSky(skySector.floorpicnum, skySector.floorpal, skySector.floorshade,
                                 skySector.floorxpanning, skySector.floorypanning);
     }
@@ -2589,6 +2602,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 #endif
     uint64_t portalAngles[MAXSECTORS]{};
     bool const usePortalAngles = depth == 0 && linkedRoomSeedCount <= 1 &&
+                                 !(linkedRoomCapture >= 0 && linkedRoomTargets[linkedRoomCapture].hasOpaque) &&
                                  polymer_androidPortalAngles(dacursectnum, portalAngles);
 #if DIAGNOSTICS && defined(EDUKE_PORTAL_APERTURE_PROBE)
     bool const samplePortalAperture=androidPortalApertureProbe.begin(dacursectnum);
@@ -2706,7 +2720,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 #ifdef __ANDROID__
     // Shadow and mirror views must not select the next main-view sky.
     // A sky chosen from the player sector also takes priority over traversal order.
-    prdidsky = depth != 0 || (sector[dacursectnum].ceilingstat & 1);
+    prdidsky = depth != 0 || ((sector[dacursectnum].ceilingstat & 1) && !polymer_opaqueLinkedSurface(dacursectnum,false));
 #else
     prdidsky = false;
 #endif
@@ -4338,12 +4352,45 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
         if(!linked){polymer_drawplane(&plane);return;}
         auto old=plane.material.mirrormap;
         auto oldAlpha=plane.material.diffusemodulation[3];
-        uint8_t const alpha = linkedRoomSurfaces[sectnum][floor ? 0 : 1].alpha;
+        auto const surface = linkedRoomSurfaces[sectnum][floor ? 0 : 1];
+        uint8_t const alpha = surface.alpha;
+        bool const opaque = surface.opaque;
+        bool const oldOpaque = linkedRoomOpaqueCompose;
+        int const oldOverride = overridematerial;
+        uint16_t const oldLights = plane.lightcount;
+        GLboolean depthWrite = GL_TRUE;
+        bool alphaTest = false, blend = false;
+        if (opaque)
+        {
+            // Capture already contains its own lighting and RGB; do not shade
+            // the connecting plane or discard it based on the marker texture.
+            linkedRoomOpaqueCompose = true;
+            overridematerial = (1 << PR_BIT_MIRROR_MAP) | (1 << PR_BIT_DIFFUSE_MODULATION);
+            plane.material.diffusemodulation[3] = 255;
+            plane.lightcount = 0;
+            alphaTest = glIsEnabled(GL_ALPHA_TEST);
+            blend = glIsEnabled(GL_BLEND);
+            glGetBooleanv(GL_DEPTH_WRITEMASK,&depthWrite);
+            buildgl_setDisabled(GL_ALPHA_TEST);
+            buildgl_setDisabled(GL_BLEND);
+            glDepthMask(GL_TRUE);
+        }
         if (alpha) plane.material.diffusemodulation[3]=alpha;
         int const bucket=prcanbucket;prcanbucket=0;
         plane.material.mirrormap = linked->texture.color;
         polymer_drawplane(&plane);
         plane.material.mirrormap=old;plane.material.diffusemodulation[3]=oldAlpha;prcanbucket=bucket;
+        if (opaque)
+        {
+            if (alphaTest) buildgl_setEnabled(GL_ALPHA_TEST);
+            else buildgl_setDisabled(GL_ALPHA_TEST);
+            if (blend) buildgl_setEnabled(GL_BLEND);
+            else buildgl_setDisabled(GL_BLEND);
+            glDepthMask(depthWrite);
+            plane.lightcount = oldLights;
+            overridematerial = oldOverride;
+            linkedRoomOpaqueCompose = oldOpaque;
+        }
     };
 #endif
 
@@ -4368,7 +4415,11 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
 #endif
 
     // Parallaxed
-    if (sec->floorstat & 1) {
+    if ((sec->floorstat & 1)
+#ifdef __ANDROID__
+        && !(linkedFloor && linkedRoomSurfaces[sectnum][0].opaque)
+#endif
+        ) {
         draw = FALSE;
 
 #ifdef __ANDROID__
@@ -4437,7 +4488,11 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
 #endif
 
     // Parallaxed
-    if (sec->ceilingstat & 1) {
+    if ((sec->ceilingstat & 1)
+#ifdef __ANDROID__
+        && !(linkedCeil && linkedRoomSurfaces[sectnum][1].opaque)
+#endif
+        ) {
         draw = FALSE;
 
         if (!prdidsky)
@@ -7500,7 +7555,7 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
         }
 #endif
         auto const &target = linked ? linked->texture : prrts[0];
-        glUniform1i(prprogram.uniform_linkedView, linked != nullptr);
+        glUniform1i(prprogram.uniform_linkedView, linked ? (linkedRoomOpaqueCompose ? 2 : 1) : 0);
         GLfloat const mirrorScale[2]={1.f/target.xdim,1.f/target.ydim};
         PR_SET_VEC2(prprogram.uniform_mirrorScale, androidMirrorScale, 256, mirrorScale);
 #if DIAGNOSTICS

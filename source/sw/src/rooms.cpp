@@ -29,6 +29,10 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "panel.h"
 #include "game.h"
 #include "warp.h"
+#if defined(EDUKE_ANDROID_VOIDSW)
+#include "android_linked_water.h"
+#include "android_sw_faf_portal.h"
+#endif
 
 //void _ErrMsg(const char *strFile, unsigned uLine, const char *format, ...);
 void FAF_DrawRooms(int posx, int posy, int posz, fix16_t q16ang, fix16_t q16horiz, short cursectnum);
@@ -1052,27 +1056,92 @@ FindFloorView(short match, int32_t* x, int32_t* y, int32_t z, int16_t* sectnum)
 }
 
 #ifdef EDUKE_ANDROID_VOIDSW
-// A SW adapter translates authentic FAF level/match tags and the map's
-// translucent floor/ceiling override into the generic renderer interface.
-static bool SW_LinkedWater(short match,short level,bool registerSurfaces)
+// Translate authentic FAF level/match tags into the generic renderer. Authored
+// translucent overrides are water; non-translucent overrides remain textured.
+static unsigned SW_LinkedSurfaces(short match, short level, bool registerSurfaces)
 {
-    bool any=false;
+    unsigned kinds = 0;
     int i,nexti,j,nextj;
     bool const floor=level==VIEW_LEVEL2;
     TRAVERSE_SPRITE_STAT(headspritestat[STAT_FAF],i,nexti){
         if(sprite[i].hitag!=level||sprite[i].lotag!=match)continue;
         int const sect=sprite[i].sectnum;
         if((unsigned)sect>=(unsigned)numsectors)continue;
-        if((floor?sector[sect].floorpicnum:sector[sect].ceilingpicnum)!=FAF_MIRROR_PIC)continue;
+        bool overrideFound=false, translucent=false;
         TRAVERSE_SPRITE_STAT(headspritestat[STAT_CEILING_FLOOR_PIC_OVERRIDE],j,nextj){
-            if(sprite[j].sectnum!=sect||SPRITE_TAG3(j)!=int(floor)||!(SPRITE_TAG6(j)&256))continue;
-            any=true;
-            if(registerSurfaces)polymer_linkedViewSurface(sect,floor);
-            break;
+            if(sprite[j].sectnum!=sect||SPRITE_TAG3(j)!=int(floor))continue;
+            overrideFound=true;
+            translucent |= (SPRITE_TAG6(j)&256)!=0;
         }
+        auto const kind=AndroidSWFAF::classify(
+            (floor?sector[sect].floorpicnum:sector[sect].ceilingpicnum)==FAF_MIRROR_PIC,
+            overrideFound,translucent);
+        kinds |= kind;
+        if(registerSurfaces && kind==AndroidSWFAF::Water)polymer_linkedViewSurface(sect,floor);
+        if(registerSurfaces && kind==AndroidSWFAF::Opaque)polymer_linkedViewSurfaceOpaque(0,sect,floor);
     }
-    return any;
+    return kinds;
 }
+
+static bool SW_ValidFAFMatch(short match, short reverseLevel)
+{
+    int i,nexti,count=0;
+    bool ceiling=false,floor=false;
+    TRAVERSE_SPRITE_STAT(headspritestat[STAT_FAF],i,nexti){
+        auto const &sp=sprite[i];
+        if(sp.lotag!=match)continue;
+        if((unsigned)sp.sectnum>=(unsigned)numsectors)return false;
+        ceiling |= sp.hitag==VIEW_THRU_CEILING;
+        floor |= sp.hitag==VIEW_THRU_FLOOR;
+        if(sp.hitag==reverseLevel && ++count>=ZMAX)return false;
+    }
+    return ceiling && floor;
+}
+static void SW_RestoreFAF(bool floor)
+{
+    // Reverse restoration also handles duplicate authored level markers.
+    while(save.zcount>0){
+        int const i=--save.zcount;
+        auto &sec=sector[save.sectnum[i]];
+        if(floor){sec.floorz=save.zval[i];sec.floorpicnum=save.pic[i];sec.floorheinum=save.slope[i];}
+        else{sec.ceilingz=save.zval[i];sec.ceilingpicnum=save.pic[i];sec.ceilingheinum=save.slope[i];}
+    }
+}
+static void SW_DrawPolymerFAF(int tx,int ty,int tz,fix16_t ang,fix16_t horiz,
+                             short source,short match,short level)
+{
+    bool const floor=level==VIEW_LEVEL2;
+    unsigned const kinds=SW_LinkedSurfaces(match,level,false);
+    if(!kinds || !SW_ValidFAFMatch(match,floor?VIEW_LEVEL1:VIEW_LEVEL2))return;
+    short dest=-1;
+    bool const found=floor?FindFloorView(match,&tx,&ty,tz,&dest):FindCeilingView(match,&tx,&ty,tz,&dest);
+    if(!found || (unsigned)dest>=(unsigned)numsectors){
+        SW_RestoreFAF(!floor);
+        return;
+    }
+    SW_LinkedSurfaces(match,level,true);
+    // Opaque captures require the resolved seed: updatesector(x,y) alone can
+    // select the wrong stacked room. Keep existing water-only capture route.
+    bool const linked=(kinds&AndroidSWFAF::Opaque)?
+        polymer_linkedViewBeginPortal(0,&dest,1):polymer_linkedViewBegin();
+#if DIAGNOSTICS
+    static unsigned reports=0;
+    if(reports<24){
+        ++reports;
+        LOG_F(INFO,"SW_FAF source=%d dest=%d match=%d floor=%d kinds=%u capture=%d",
+            source,dest,match,int(floor),kinds,int(linked));
+    }
+#endif
+    if(linked)renderDrawRoomsQ16(tx,ty,tz,ang,horiz,dest);
+    SW_RestoreFAF(!floor);
+    if(linked){
+        analyzesprites(tx,ty,tz,FALSE);
+        post_analyzesprites();
+        renderDrawMasks();
+        polymer_linkedViewEnd();
+    }
+}
+
 #endif
 
 short
@@ -1102,7 +1171,7 @@ ViewSectorInScene(short cursectnum, short level)
 #ifdef EDUKE_ANDROID_VOIDSW
                 // Polymer does not set the Classic/Polymost gotpic signal on
                 // the first frame. An actual tagged water portal is sufficient.
-                if(videoGetRenderMode()==REND_POLYMER && SW_LinkedWater(match,level,false))return match;
+                if(videoGetRenderMode()==REND_POLYMER && SW_LinkedSurfaces(match,level,false))return match;
 #endif
                 if (!PicInView(FAF_MIRROR_PIC, TRUE))
                     return -1;
@@ -1123,6 +1192,15 @@ DrawOverlapRoom(int tx, int ty, int tz, fix16_t tq16ang, fix16_t tq16horiz, shor
 
     save.zcount = 0;
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    if(videoGetRenderMode()==REND_POLYMER){
+        match=ViewSectorInScene(tsectnum,VIEW_LEVEL1);
+        if(match!=-1){SW_DrawPolymerFAF(tx,ty,tz,tq16ang,tq16horiz,tsectnum,match,VIEW_LEVEL1);return;}
+        match=ViewSectorInScene(tsectnum,VIEW_LEVEL2);
+        if(match!=-1)SW_DrawPolymerFAF(tx,ty,tz,tq16ang,tq16horiz,tsectnum,match,VIEW_LEVEL2);
+        return;
+    }
+#endif
     match = ViewSectorInScene(tsectnum, VIEW_LEVEL1);
     if (match != -1)
     {
@@ -1131,10 +1209,6 @@ DrawOverlapRoom(int tx, int ty, int tz, fix16_t tq16ang, fix16_t tq16horiz, shor
         if (tsectnum < 0)
             return;
 
-#ifdef EDUKE_ANDROID_VOIDSW
-        bool linked=false;
-        if(videoGetRenderMode()==REND_POLYMER && SW_LinkedWater(match,VIEW_LEVEL1,true))linked=polymer_linkedViewBegin();
-#endif
         renderDrawRoomsQ16(tx, ty, tz, tq16ang, tq16horiz, tsectnum);
         //FAF_DrawRooms(tx, ty, tz, tq16ang, tq16horiz, tsectnum);
 
@@ -1149,9 +1223,6 @@ DrawOverlapRoom(int tx, int ty, int tz, fix16_t tq16ang, fix16_t tq16horiz, shor
         analyzesprites(tx, ty, tz, FALSE);
         post_analyzesprites();
         renderDrawMasks();
-#ifdef EDUKE_ANDROID_VOIDSW
-        if(linked)polymer_linkedViewEnd();
-#endif
 
     }
     else
@@ -1164,10 +1235,6 @@ DrawOverlapRoom(int tx, int ty, int tz, fix16_t tq16ang, fix16_t tq16horiz, shor
             if (tsectnum < 0)
                 return;
 
-#ifdef EDUKE_ANDROID_VOIDSW
-            bool linked=false;
-            if(videoGetRenderMode()==REND_POLYMER && SW_LinkedWater(match,VIEW_LEVEL2,true))linked=polymer_linkedViewBegin();
-#endif
             renderDrawRoomsQ16(tx, ty, tz, tq16ang, tq16horiz, tsectnum);
             //FAF_DrawRooms(tx, ty, tz, tq16ang, tq16horiz, tsectnum);
 
@@ -1182,9 +1249,6 @@ DrawOverlapRoom(int tx, int ty, int tz, fix16_t tq16ang, fix16_t tq16horiz, shor
             analyzesprites(tx, ty, tz, FALSE);
             post_analyzesprites();
             renderDrawMasks();
-#ifdef EDUKE_ANDROID_VOIDSW
-            if(linked)polymer_linkedViewEnd();
-#endif
 
         }
     }

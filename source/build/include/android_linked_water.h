@@ -3,6 +3,7 @@
 #include <stdint.h>
 constexpr int kPolymerLinkedWaterViews = 2;
 void polymer_linkedViewSurfaceAlpha(int slot, int sectorIndex, bool floor, uint8_t alpha);
+void polymer_linkedViewSurfaceOpaque(int slot, int sectorIndex, bool floor);
 bool polymer_linkedViewBeginPortal(int slot, int16_t const *seeds, int seedCount);
 void polymer_linkedWaterVisibility(int sectorIndex, int32_t x, int32_t y, int32_t z, int32_t angle, int32_t horizon,
                                    uint8_t const *surfaces, float *coverage);

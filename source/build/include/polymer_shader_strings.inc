@@ -4,7 +4,7 @@
 # define PR_LOOKUP_SAMPLE "  float colorIndexNear = texture2D(lookupMap, vec2(colorIndex, floor(shadeLookup) + 0.5) * lookupScale).r;\n" \
                          "  float colorIndexFar = texture2D(lookupMap, vec2(colorIndex, floor(shadeLookup + 1.0) + 0.5) * lookupScale).r;\n" \
                          "  float colorIndexFullbright = texture2D(lookupMap, vec2(colorIndex, 0.5) * lookupScale).r;\n"
-# define PR_MIRROR_DECL "uniform sampler2D mirrorMap;\nuniform vec2 mirrorScale;\nuniform bool linkedView;\n#define PR_LINKED_VIEW\n"
+# define PR_MIRROR_DECL "uniform sampler2D mirrorMap;\nuniform vec2 mirrorScale;\nuniform int linkedView;\n#define PR_LINKED_VIEW\n"
 # define PR_MIRROR_SAMPLE "  vec4 mirrorTexel = texture2D(mirrorMap, mirrorCoords * mirrorScale);\n"
 #else
 # define PR_RECT_EXTENSION "#extension GL_ARB_texture_rectangle : enable\n"
