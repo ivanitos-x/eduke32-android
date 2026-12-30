@@ -846,11 +846,11 @@ int32_t baselayer_init(void)
         { "vid_contrast","contrast correction",(void *) &g_videoContrast, CVAR_FLOAT|CVAR_FUNCPTR, (int)floor(MIN_CONTRAST), (int)ceil(MAX_CONTRAST) },
         { "vid_saturation","saturation correction",(void *) &g_videoSaturation, CVAR_FLOAT|CVAR_FUNCPTR, (int)floor(MIN_SATURATION), (int)ceil(MAX_SATURATION) },
         { "screenshot_dir", "Screenshot save path",  (void*)screenshot_dir, CVAR_STRING, 0, sizeof(screenshot_dir) - 1 },
-#ifdef DEBUGGINGAIDS
+#if defined(DEBUGGINGAIDS) && (!defined(__ANDROID__) || (defined(DIAGNOSTICS) && DIAGNOSTICS))
         { "debug1","debug counter",(void *) &debug1, CVAR_FLOAT, -100000, 100000 },
         { "debug2","debug counter",(void *) &debug2, CVAR_FLOAT, -100000, 100000 },
 #endif
-#ifdef DEBUG_MASK_DRAWING
+#if defined(DEBUG_MASK_DRAWING) && (!defined(__ANDROID__) || (defined(DIAGNOSTICS) && DIAGNOSTICS))
         { "debug_maskdrawmode", "Show mask draw orders", (void *)&g_maskDrawMode, CVAR_BOOL, 0, 1 },
 #endif
     };
@@ -872,7 +872,7 @@ int32_t baselayer_init(void)
                          ,
                          osdfunc_setrendermode);
 
-# ifdef DEBUGGINGAIDS
+# if defined(DEBUGGINGAIDS) && (!defined(__ANDROID__) || (defined(DIAGNOSTICS) && DIAGNOSTICS))
     OSD_RegisterFunction("hicsetpalettetint","hicsetpalettetint: sets palette tinting values",osdcmd_hicsetpalettetint);
 # endif
 
