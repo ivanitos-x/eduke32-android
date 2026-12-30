@@ -102,6 +102,8 @@ foreach(unit vfs kplib common)
         if(NOT body MATCHES "android_grp_directory_client.inc" OR NOT body MATCHES "return loadGrpDirectory")
             message(FATAL_ERROR "NBlood GRP adaptation did not match pinned source")
         endif()
+        eduke_kplib_replace_region(body "    // check if SSI\n" "void uninitgroupfile(void)\n{\n    int32_t i;"
+            "    return loadSsiDirectory(filename);\n}\n")
         set(grp_unmount_client "${EDUKE_ROOT}/source/build/include/android_grp_unmount_client.inc")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${grp_unmount_client}")
         eduke_kplib_replace_region(body "void uninitgroupfile(void)\n{\n    int32_t i;"
