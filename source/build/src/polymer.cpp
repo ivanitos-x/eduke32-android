@@ -5736,34 +5736,57 @@ static bool androidDrawFlatArtSky(int16_t tilenum, char palnum, int8_t shade,
     glPushMatrix();
     glLoadIdentity();
 
+    // Polymost's nonpersistent staging array is only eight vertices. Give
+    // sky strips their own fixed-capacity client memory; never write into
+    // the shared stream. GL4ES arrays_to_renderlist copies client arrays,
+    // and the direct path consumes them at draw time. Alternate addresses
+    // so non-default-VAO cached vertex states cannot reuse a previous batch.
+    static AndroidArtSkyBatch batches[2];
+    static unsigned nextBatch=0;
     int boundPanel=-1;
     for (size_t i=0; i<plan.quads.size();)
     {
         int const panel=plan.quads[i].panel;
         if (panel != boundPanel)
         {
-            if (boundPanel >= 0) polymer_postrotatesprite();
+            if (boundPanel >= 0)
+            {
+                polymost_resetVertexPointers();
+                polymer_postrotatesprite();
+            }
             boundPanel=panel;
+            glClientActiveTexture(GL_TEXTURE0);
             polymer_inb4rotatesprite(skyTiles[boundPanel], palnum, shade, DAMETH_CLAMPED);
             glColor4f(glcolors[boundPanel][0], glcolors[boundPanel][1], glcolors[boundPanel][2], 1.0f);
         }
-        size_t end=i+1;
-        while(end<plan.quads.size() && end-i<64 && plan.quads[end].panel==panel)++end;
-        polymost_startBufferedDrawing(int((end-i)*6));
-        for(;i<end;++i)
+        auto &batch=batches[nextBatch++&1u];
+        batch.count=0;
+        while(i<plan.quads.size() && plan.quads[i].panel==panel &&
+              androidAppendArtSkyQuad(in,plan,plan.quads[i],batch))++i;
+        buildgl_bindBuffer(GL_ARRAY_BUFFER,0);
+        glClientActiveTexture(GL_TEXTURE0);
+        glVertexPointer(3,GL_FLOAT,5*sizeof(float),batch.vertices);
+        glTexCoordPointer(2,GL_FLOAT,5*sizeof(float),batch.vertices[0]+3);
+#ifdef USE_GLEXT
+        if (r_detailmapping)
         {
-            auto const &q=plan.quads[i];
-            float x[4],y[4];
-            androidArtSkyClip(in,plan,q.x0,q.y0,x[0],y[0]);
-            androidArtSkyClip(in,plan,q.x0,q.y1,x[1],y[1]);
-            androidArtSkyClip(in,plan,q.x1,q.y1,x[2],y[2]);
-            androidArtSkyClip(in,plan,q.x1,q.y0,x[3],y[3]);
-            const vec2f_t uv[4]={{q.u0,q.v0},{q.u0,q.v1},{q.u1,q.v1},{q.u1,q.v0}};
-            for(int v:{0,1,2,0,2,3}) polymost_bufferVert({x[v],y[v],-.999f},uv[v]);
+            glClientActiveTexture(GL_TEXTURE3);
+            glTexCoordPointer(2,GL_FLOAT,5*sizeof(float),batch.vertices[0]+3);
         }
-        polymost_finishBufferedDrawing(GL_TRIANGLES);
+        if (r_glowmapping)
+        {
+            glClientActiveTexture(GL_TEXTURE4);
+            glTexCoordPointer(2,GL_FLOAT,5*sizeof(float),batch.vertices[0]+3);
+        }
+        glClientActiveTexture(GL_TEXTURE0);
+#endif
+        glDrawArrays(GL_TRIANGLES,0,batch.count);
     }
-    if (boundPanel>=0) polymer_postrotatesprite();
+    if (boundPanel>=0)
+    {
+        polymost_resetVertexPointers();
+        polymer_postrotatesprite();
+    }
     glPopMatrix();
     glMatrixMode(GL_PROJECTION);
     glPopMatrix();

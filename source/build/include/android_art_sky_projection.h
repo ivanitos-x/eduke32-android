@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <vector>
 
+namespace {
+
 struct AndroidArtSkyInput
 {
     int width,height,halfX,halfY,viewingRange,xdimScale,skyBits;
@@ -156,3 +158,29 @@ static inline bool androidPlanArtSky(const AndroidArtSkyInput &in,AndroidArtSkyP
     }
     return !plan.quads.empty();
 }
+struct AndroidArtSkyBatch
+{
+    static constexpr int quadCapacity=64;
+    static constexpr int vertexCapacity=quadCapacity*6;
+    float vertices[vertexCapacity][5];
+    int count=0;
+};
+
+static inline bool androidAppendArtSkyQuad(const AndroidArtSkyInput &in,const AndroidArtSkyPlan &p,
+                                          const AndroidArtSkyQuad &q,AndroidArtSkyBatch &batch)
+{
+    if(batch.count<0 || batch.count>AndroidArtSkyBatch::vertexCapacity-6)return false;
+    float x[4],y[4];
+    androidArtSkyClip(in,p,q.x0,q.y0,x[0],y[0]);
+    androidArtSkyClip(in,p,q.x0,q.y1,x[1],y[1]);
+    androidArtSkyClip(in,p,q.x1,q.y1,x[2],y[2]);
+    androidArtSkyClip(in,p,q.x1,q.y0,x[3],y[3]);
+    float const u[4]={q.u0,q.u0,q.u1,q.u1},v[4]={q.v0,q.v1,q.v1,q.v0};
+    for(int index:{0,1,2,0,2,3})
+    {
+        float *out=batch.vertices[batch.count++];
+        out[0]=x[index];out[1]=y[index];out[2]=-.999f;out[3]=u[index];out[4]=v[index];
+    }
+    return true;
+}
+} // anonymous namespace

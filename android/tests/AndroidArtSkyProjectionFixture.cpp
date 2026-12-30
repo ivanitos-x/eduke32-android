@@ -143,5 +143,20 @@ int main()
         }
         ++views;
     }
+    // Independent bounded sky client memory must not overwrite neighboring
+    // data or append a 385th vertex. Exercise the real production helper.
+    struct GuardedBatch { uint64_t a=0x123456789abcdefULL; AndroidArtSkyBatch batch; uint64_t b=0xfedcba987654321ULL; } gb;
+    AndroidArtSkyInput clip{};clip.width=2408;clip.height=1080;clip.halfX=1204;clip.halfY=540;
+    AndroidArtSkyQuad q{0,0,100,100,.1f,.2f,.1f,.3f,0};
+    for(int i=0;i<64;++i)assert(androidAppendArtSkyQuad(clip,plan,q,gb.batch));
+    assert(gb.batch.count==384);
+    assert(!androidAppendArtSkyQuad(clip,plan,q,gb.batch));
+    assert(gb.batch.count==384 && gb.a==0x123456789abcdefULL && gb.b==0xfedcba987654321ULL);
+    for(int i=0;i<384;++i)
+        for(float value:gb.batch.vertices[i])assert(std::isfinite(value));
+    // Reuse the same buffer across frame batches; no data beyond count read.
+    gb.batch.count=0;assert(androidAppendArtSkyQuad(clip,plan,q,gb.batch)&&gb.batch.count==6);
+    assert(gb.a==0x123456789abcdefULL && gb.b==0xfedcba987654321ULL);
+    puts("PASS private 384-vertex batch capacity, guard bytes and reuse");
     printf("PASS Classic parascan: %u views, %llu exact column/tile/increment checks, %llu GPU strip samples (%llu boundary rounding), native viewport and types 0/1/2\n",views,(unsigned long long)columns,(unsigned long long)pixels,(unsigned long long)boundary);
 }
