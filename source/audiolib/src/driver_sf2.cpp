@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 
 #include "driver_sf2.h"
+#include "android_sf2_bank.h"
 
 #include "_multivc.h"
 #include "common.h"
@@ -90,52 +91,55 @@ const char *SF2Drv_ErrorString(int ErrorNumber)
 static int sf2_stream_read(void *handle, void *ptr, unsigned int size) { return kread(*(buildvfs_kfd *)handle, ptr, size); };
 static int sf2_stream_skip(void *handle, unsigned int size)            { return klseek(*(buildvfs_kfd *)handle, size, SEEK_CUR) >= 0; };
 
+static int SF2_LoadVfsBank(char const *filename)
+{
+    buildvfs_kfd fd = kopen4loadfrommod(filename, 0);
+    if (fd == buildvfs_kfd_invalid)
+        return SF2_VfsMissing;
+
+    tsf_stream stream = { &fd, &sf2_stream_read, &sf2_stream_skip };
+    tsf_close(sf2_synth);
+    sf2_synth = tsf_load(&stream);
+    kclose(fd);
+    if (!sf2_synth)
+        return SF2_VfsInvalid;
+
+    VLOG_F(LOG_ASS, "Loaded \"%s\"", filename);
+    return SF2_VfsLoaded;
+}
+
+#ifdef __ANDROID__
+static_assert(BMAX_PATH == SF2_PathCapacity, "SoundFont path limit changed");
+static int SF2_LoadFileBank(char const *filename)
+{
+    tsf *bank = tsf_load_filename(filename);
+    if (!bank)
+        return 0;
+
+    tsf_close(sf2_synth);
+    sf2_synth = bank;
+    return 1;
+}
+#endif
+
 static int SF2_LoadBank(char const *const filename)
 {
 #ifdef __ANDROID__
-    if (filename[0] == '/')
-        if (tsf *bank = tsf_load_filename(filename))
-        {
-            tsf_close(sf2_synth);
-            sf2_synth = bank;
+    switch (AndroidSF2_LoadBank(filename, SF2_LoadFileBank, SF2_LoadVfsBank))
+    {
+        case SF2_AbsoluteBank:
             VLOG_F(LOG_ASS, "Loaded Android SoundFont from an absolute path");
             return SF2_Ok;
-        }
-#endif
-    buildvfs_kfd sf2_kfd    = kopen4loadfrommod(filename, 0);
-#ifdef __ANDROID__
-    // A mod's working folder need not contain the application's bundled MIDI bank.
-    if (sf2_kfd == buildvfs_kfd_invalid
-        && (!Bstrcasecmp(filename, "GeneralUser GS SoftSynth v1.44.sf2")
-            || !Bstrcasecmp(filename, "generaluser.sf2")))
-        if (char const *home = getenv("HOME"))
-        {
-            char bundled[BMAX_PATH];
-            Bsnprintf(bundled, sizeof(bundled), "%s/.config/eduke32/GeneralUser GS SoftSynth v1.44.sf2", home);
-            if (tsf *bank = tsf_load_filename(bundled))
-            {
-                tsf_close(sf2_synth);
-                sf2_synth = bank;
-                VLOG_F(LOG_ASS, "Loaded bundled Android SoundFont");
-                return SF2_Ok;
-            }
-        }
-#endif
-
-    tsf_stream   sf2_stream = { &sf2_kfd, &sf2_stream_read, &sf2_stream_skip };
-
-    if (sf2_kfd != buildvfs_kfd_invalid)
-    {
-        tsf_close(sf2_synth);
-        sf2_synth = tsf_load(&sf2_stream);
-        kclose(sf2_kfd);
-
-        if (sf2_synth)
-        {
-            VLOG_F(LOG_ASS, "Loaded \"%s\"", filename);
+        case SF2_BundledBank:
+            VLOG_F(LOG_ASS, "Loaded bundled Android SoundFont");
             return SF2_Ok;
-        }
+        case SF2_ModBank:
+            return SF2_Ok;
     }
+#else
+    if (SF2_LoadVfsBank(filename) == SF2_VfsLoaded)
+        return SF2_Ok;
+#endif
 
     LOG_F(ERROR, "Unable to load \"%s\"!", filename);
     return SF2_Error;
