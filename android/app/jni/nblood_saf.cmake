@@ -28,6 +28,57 @@ foreach(unit vfs kplib common)
         if(NOT body MATCHES "GRP_ZIP && kzcurhand == handle")
             message(FATAL_ERROR "NBlood ZIP ownership adaptation did not match pinned source")
         endif()
+        set(zip_cursor_client "${EDUKE_ROOT}/source/build/include/android_zip_cursor_client.inc")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${zip_cursor_client}")
+        string(REPLACE "static int32_t kzcurhand = -1;"
+            "static int32_t kzcurhand = -1;\n#include \"${zip_cursor_client}\"" body "${body}")
+        string(REPLACE [=[        if ((kzcurhand != newhandle) && (kztell() >= 0))
+        {
+            if (kzcurhand >= 0) arraypos[kzcurhand] = kztell();
+            kzclose();
+            kzcurhand = -1;
+        }]=] "        detachZip(arraypos);" body "${body}")
+        string(REPLACE [=[        if (kzcurhand != handle)
+        {
+            if (kztell() >= 0) { arraypos[kzcurhand] = kztell(); kzclose(); }
+            kzcurhand = handle;
+            kzipopen(filenamsav[handle]);
+            kzseek(arraypos[handle],SEEK_SET);
+        }
+        return kzread(buffer,leng);]=] [=[        if (!selectZip(handle, arraypos)) return 0;
+        return kzread(buffer,leng);]=] body "${body}")
+        string(REPLACE [=[        if (kzcurhand != handle)
+        {
+            if (kztell() >= 0) { arraypos[kzcurhand] = kztell(); kzclose(); }
+            kzcurhand = handle;
+            kzipopen(filenamsav[handle]);
+            kzseek(arraypos[handle],SEEK_SET);
+        }
+        return kzseek(offset,whence);]=] [=[        if (!selectZip(handle, arraypos)) return -1;
+        return kzseek(offset,whence);]=] body "${body}")
+        string(REPLACE [=[        if (kzcurhand != handle)
+        {
+            if (kztell() >= 0) { arraypos[kzcurhand] = kztell(); kzclose(); }
+            kzcurhand = handle;
+            kzipopen(filenamsav[handle]);
+            kzseek(arraypos[handle],SEEK_SET);
+        }
+        return kzfilelength();]=] [=[        if (!selectZip(handle, arraypos)) return 0;
+        return kzfilelength();]=] body "${body}")
+        string(REPLACE [=[        if (kzcurhand != handle)
+        {
+            if (kztell() >= 0) { arraypos[kzcurhand] = kztell(); kzclose(); }
+            kzcurhand = handle;
+            kzipopen(filenamsav[handle]);
+            kzseek(arraypos[handle],SEEK_SET);
+        }
+        return kztell();]=] [=[        if (!selectZip(handle, arraypos)) return -1;
+        return kztell();]=] body "${body}")
+        string(FIND "${body}" "if (kzcurhand != handle)" stale_zip_selector)
+        string(FIND "${body}" "detachZip(arraypos)" zip_detach)
+        if(NOT body MATCHES "android_zip_cursor_client.inc" OR zip_detach LESS 0 OR NOT stale_zip_selector EQUAL -1)
+            message(FATAL_ERROR "NBlood ZIP cursor adaptation did not match pinned source")
+        endif()
         set(grp_client "${EDUKE_ROOT}/source/build/include/android_grp_directory_client.inc")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${grp_client}")
         string(REPLACE "static void kclose_grp(int32_t handle);" "static void kclose_grp(int32_t handle);\n#define EDUKE_SHARED_GRP_DIRECTORY 1\n#include \"${grp_client}\"" body "${body}")

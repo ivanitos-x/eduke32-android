@@ -487,6 +487,7 @@ static intptr_t filehan[MAXOPENFILES] =
 #ifdef WITHKPLIB
 static char filenamsav[MAXOPENFILES][260];
 static int32_t kzcurhand = -1;
+#include "android_zip_cursor_client.inc"
 
 int32_t cache1d_file_fromzip(buildvfs_kfd fil)
 {
@@ -752,12 +753,7 @@ static int32_t kopen_internal(const char *filename, char **lastpfn, char searchf
     if (tryzip)
     {
         intptr_t i;
-        if ((kzcurhand != newhandle) && (kztell() >= 0))
-        {
-            if (kzcurhand >= 0) arraypos[kzcurhand] = kztell();
-            kzclose();
-            kzcurhand = -1;
-        }
+        detachZip(arraypos);
         if (searchfirst != 1 && (i = kzipopen(filename)) != 0)
         {
             kzcurhand = newhandle;
@@ -885,13 +881,7 @@ int32_t kread_internal(int32_t handle, void *buffer, int32_t leng, const uint8_t
 #ifdef WITHKPLIB
     else if (groupnum == GRP_ZIP)
     {
-        if (kzcurhand != handle)
-        {
-            if (kztell() >= 0) { arraypos[kzcurhand] = kztell(); kzclose(); }
-            kzcurhand = handle;
-            kzipopen(filenamsav[handle]);
-            kzseek(arraypos[handle],SEEK_SET);
-        }
+        if (!selectZip(handle, arraypos)) return 0;
         return kzread(buffer,leng);
     }
 #endif
@@ -907,13 +897,7 @@ int32_t klseek_internal(int32_t handle, int32_t offset, int32_t whence, const ui
 #ifdef WITHKPLIB
     else if (groupnum == GRP_ZIP)
     {
-        if (kzcurhand != handle)
-        {
-            if (kztell() >= 0) { arraypos[kzcurhand] = kztell(); kzclose(); }
-            kzcurhand = handle;
-            kzipopen(filenamsav[handle]);
-            kzseek(arraypos[handle],SEEK_SET);
-        }
+        if (!selectZip(handle, arraypos)) return -1;
         return kzseek(offset,whence);
     }
 #endif
@@ -931,13 +915,7 @@ int32_t kfilelength_internal(int32_t handle, const uint8_t *arraygrp, intptr_t *
 #ifdef WITHKPLIB
     else if (groupnum == GRP_ZIP)
     {
-        if (kzcurhand != handle)
-        {
-            if (kztell() >= 0) { arraypos[kzcurhand] = kztell(); kzclose(); }
-            kzcurhand = handle;
-            kzipopen(filenamsav[handle]);
-            kzseek(arraypos[handle],SEEK_SET);
-        }
+        if (!selectZip(handle, arraypos)) return 0;
         return kzfilelength();
     }
 #endif
@@ -953,13 +931,7 @@ int32_t ktell_internal(int32_t handle, const uint8_t *arraygrp, intptr_t *arrayh
 #ifdef WITHKPLIB
     else if (groupnum == GRP_ZIP)
     {
-        if (kzcurhand != handle)
-        {
-            if (kztell() >= 0) { arraypos[kzcurhand] = kztell(); kzclose(); }
-            kzcurhand = handle;
-            kzipopen(filenamsav[handle]);
-            kzseek(arraypos[handle],SEEK_SET);
-        }
+        if (!selectZip(handle, arraypos)) return -1;
         return kztell();
     }
 #endif
