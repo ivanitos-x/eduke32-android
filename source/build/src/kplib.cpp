@@ -2501,113 +2501,7 @@ void kzuninit()
 
 //If file found, loads internal directory from ZIP/GRP into memory (hash) to allow faster access later
 //If file not found, assumes it's a directory and adds it to an internal list
-int32_t kzaddstack(const char *filnam)
-{
-    buildvfs_FILE fil;
-    int32_t i, j, k, leng, hashind, zipnamoffs, numfiles;
-    char tempbuf[260+46];
-
-    #if defined(__ANDROID__) && !defined(USE_PHYSFS)
-    fil = !strncmp(filnam,"saf://",6) ? fopenfrompath(filnam,"rb") : buildvfs_fopen_read(filnam);
-#else
-    fil = buildvfs_fopen_read(filnam);
-#endif
-    if (!fil) //if file not found, assume it's a directory
-    {
-        //Add directory name to internal list (using kzhashbuf for convenience of dynamic allocation)
-        i = strlen(filnam)+5; if (!kzcheckhashsiz(i)) return -1;
-        B_BUF32(&kzhashbuf[kzhashpos], kzdirnamhead); kzdirnamhead = kzhashpos;
-        strcpy(&kzhashbuf[kzhashpos+4],filnam);
-        kzhashpos += i;
-
-        return -1;
-    }
-
-    //Write ZIP/GRP filename to hash
-    i = strlen(filnam)+1; if (!kzcheckhashsiz(i)) { buildvfs_fclose(fil); return -1; }
-    strcpy(&kzhashbuf[kzhashpos],filnam);
-    zipnamoffs = kzhashpos; kzhashpos += i;
-
-    buildvfs_fread(&i,4,1,fil);
-    if (i == B_LITTLE32(0x04034b50)) //'PK\3\4' is ZIP file id
-    {
-        buildvfs_fseek_abs(fil,buildvfs_flength(fil)-22);
-        buildvfs_fread(tempbuf,22,1,fil);
-        if (B_UNBUF32(&tempbuf[0]) == B_LITTLE32(0x06054b50u)) //Fast way of finding dir info
-        {
-            numfiles = B_LITTLE16(B_UNBUF16(&tempbuf[10]));
-            buildvfs_fseek_abs(fil,B_LITTLE32(B_UNBUF32(&tempbuf[16])));
-        }
-        else //Slow way of finding dir info (used when ZIP has junk at end)
-        {
-            buildvfs_fseek_abs(fil,0); numfiles = 0;
-            while (1)
-            {
-                if (!buildvfs_fread(&j,4,1,fil)) { numfiles = -1; break; }
-                if (j == B_LITTLE32(0x02014b50)) break; //Found central file header :)
-                if (j != B_LITTLE32(0x04034b50)) { numfiles = -1; break; }
-                buildvfs_fread(tempbuf,26,1,fil);
-                buildvfs_fseek_rel(fil,B_LITTLE32(B_UNBUF32(&tempbuf[14])) + B_LITTLE16(B_UNBUF16(&tempbuf[24])) + B_LITTLE16(B_UNBUF16(&tempbuf[22])));
-                numfiles++;
-            }
-            if (numfiles < 0) { buildvfs_fclose(fil); return -1; }
-            buildvfs_fseek_rel(fil,-4);
-        }
-        for (i=0; i<numfiles; i++)
-        {
-            buildvfs_fread(tempbuf,46,1,fil);
-            if (B_UNBUF32(&tempbuf[0]) != B_LITTLE32(0x02014b50u)) { buildvfs_fclose(fil); return 0; }
-
-            j = B_LITTLE16(B_UNBUF16(&tempbuf[28])); //filename length
-            buildvfs_fread(&tempbuf[46],j,1,fil);
-            tempbuf[j+46] = 0;
-
-            //Write information into hash
-            j = strlen(&tempbuf[46])+22; if (!kzcheckhashsiz(j)) { buildvfs_fclose(fil); return -1; }
-            hashind = kzcalchash(&tempbuf[46]);
-            B_BUF32(&kzhashbuf[kzhashpos], kzhashead[hashind]);
-            B_BUF32(&kzhashbuf[kzhashpos+4], kzlastfnam);
-            B_BUF32(&kzhashbuf[kzhashpos+8], zipnamoffs);
-            B_BUF32(&kzhashbuf[kzhashpos+12], B_LITTLE32(B_UNBUF32(&tempbuf[42]))); //fileoffs
-            B_BUF32(&kzhashbuf[kzhashpos+16], 0); //fileleng not used for ZIPs (reserve space for simplicity)
-            kzhashbuf[kzhashpos+20] = 1; //iscomp
-            strcpy(&kzhashbuf[kzhashpos+21],&tempbuf[46]);
-            kzhashead[hashind] = kzhashpos; kzlastfnam = kzhashpos; kzhashpos += j;
-
-            j  = B_LITTLE16(B_UNBUF16(&tempbuf[30])); //extra field length
-            j += B_LITTLE16(B_UNBUF16(&tempbuf[32])); //file comment length
-            buildvfs_fseek_rel(fil,j);
-        }
-    }
-    else if (i == B_LITTLE32(0x536e654b)) //'KenS' is GRP file id
-    {
-        buildvfs_fread(tempbuf,12,1,fil);
-        if ((B_UNBUF32(&tempbuf[0]) != B_LITTLE32(0x65766c69u)) || //'ilve'
-                (B_UNBUF32(&tempbuf[4]) != B_LITTLE32(0x6e616d72u)))   //'rman'
-            { buildvfs_fclose(fil); return 0; }
-        numfiles = B_LITTLE32(B_UNBUF32(&tempbuf[8])); k = ((numfiles+1)<<4);
-        for (i=0; i<numfiles; i++,k+=leng)
-        {
-            buildvfs_fread(tempbuf,16,1,fil);
-            leng = B_LITTLE32(B_UNBUF32(&tempbuf[12])); //File length
-            tempbuf[12] = 0;
-
-            //Write information into hash
-            j = strlen(tempbuf)+22; if (!kzcheckhashsiz(j)) { buildvfs_fclose(fil); return -1; }
-            hashind = kzcalchash(tempbuf);
-            B_BUF32(&kzhashbuf[kzhashpos], kzhashead[hashind]);
-            B_BUF32(&kzhashbuf[kzhashpos+4], kzlastfnam);
-            B_BUF32(&kzhashbuf[kzhashpos+8], zipnamoffs);
-            B_BUF32(&kzhashbuf[kzhashpos+12], k); //fileoffs
-            B_BUF32(&kzhashbuf[kzhashpos+16], leng); //fileleng
-            kzhashbuf[kzhashpos+20] = 0; //iscomp
-            strcpy(&kzhashbuf[kzhashpos+21],tempbuf);
-            kzhashead[hashind] = kzhashpos; kzlastfnam = kzhashpos; kzhashpos += j;
-        }
-    }
-    buildvfs_fclose(fil);
-    return 0;
-}
+#include "android_kplib_zip_stack_client.inc"
 
 //this allows the use of kplib.c with a file that is already open
 void kzsetfil(buildvfs_FILE fil)
@@ -2839,7 +2733,8 @@ int32_t kzfindfile(char *filnam)
     while (srchstat == 2)
     {
         if (srchzoff < 0) { srchstat = 3; break; }
-        if (wildmatch(&kzhashbuf[srchzoff+21],newildst))
+        if (strlen(&kzhashbuf[srchzoff+21]) <= BMAX_PATH-2 &&
+            wildmatch(&kzhashbuf[srchzoff+21],newildst))
         {
             //strcpy(filnam,&kzhashbuf[srchzoff+21]);
             filnam[0] = '|'; strcpy(&filnam[1],&kzhashbuf[srchzoff+21]);

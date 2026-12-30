@@ -106,6 +106,14 @@ foreach(unit vfs kplib common)
             "    if (readPngMetadata(leng) < 0) return -1;\n\n")
         eduke_kplib_replace_region(body "    kp_yres = dayres;\n    switch (kcoltype)" "    initpass();"
             "    kp_yres = dayres;\n    if (presetPngMetadata() < 0) return -1;\n\n")
+        set(zip_stack_client "${EDUKE_ROOT}/source/build/include/android_kplib_zip_stack_client.inc")
+        set(zip_directory_header "${EDUKE_ROOT}/source/build/include/android_kplib_zip_directory.h")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${zip_stack_client}" "${zip_directory_header}")
+        eduke_kplib_replace_region(body "int32_t kzaddstack(" "//this allows the use of kplib.c"
+            "#include \"${zip_stack_client}\"\n\n")
+        string(REPLACE "if (wildmatch(&kzhashbuf[srchzoff+21],newildst))"
+            "if (strlen(&kzhashbuf[srchzoff+21]) <= BMAX_PATH-2 && wildmatch(&kzhashbuf[srchzoff+21],newildst))"
+            body "${body}")
         set(kplib_dim_client "${EDUKE_ROOT}/source/build/include/android_kplib_dim_client.inc")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${kplib_dim_client}")
         eduke_kplib_replace_region(body "void kpgetdim(" "int32_t kprender("
