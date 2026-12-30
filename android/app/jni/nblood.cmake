@@ -1739,11 +1739,12 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
     string(REPLACE "#include \"android_light_sort.h\"" "#include \"${EDUKE_ROOT}/source/build/include/android_light_sort.h\"" polymer_contents "${polymer_contents}")
     string(REPLACE "#include \"android_art_sky_projection.h\"" "#include \"${EDUKE_ROOT}/source/build/include/android_art_sky_projection.h\"" polymer_contents "${polymer_contents}")
     string(REPLACE "#include \"android_engine_lookup.h\"" "#include \"${EDUKE_ROOT}/source/build/include/android_engine_lookup.h\"" polymer_contents "${polymer_contents}")
+    string(REPLACE "#include \"android_polymer_frustum.h\"" "#include \"${EDUKE_ROOT}/source/build/include/android_polymer_frustum.h\"" polymer_contents "${polymer_contents}")
     nblood_diagnostics(polymer_contents)
     file(CONFIGURE OUTPUT "${polymer_generated}" CONTENT "${polymer_contents}" @ONLY)
     target_sources(nblood PRIVATE "${polymer_generated}")
     set_property(SOURCE "${polymer_generated}"
-        APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_POLYMER_SHADER_BITS=1)
+        APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_POLYMER_SHADER_BITS=1 EDUKE_SHARED_POLYMER_FRUSTUM=1)
     set(voxel_source "${blood_root}/build/src/voxmodel.cpp")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${voxel_source}")
     file(READ "${voxel_source}" voxel_contents)

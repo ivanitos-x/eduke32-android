@@ -17,6 +17,9 @@
 #include "polymer_android_shear.h"
 #include "android_light_sort.h"
 #include "android_art_sky_projection.h"
+#ifdef EDUKE_SHARED_POLYMER_FRUSTUM
+#include "android_polymer_frustum.h"
+#endif
 #include "android_engine_lookup.h"
 #include <algorithm>
 #endif
@@ -5080,6 +5083,9 @@ static inline void  polymer_pokesector(int16_t const sectnum)
 
 static void         polymer_extractfrustum(GLfloat* modelview, GLfloat* projection, float* frustum)
 {
+#if defined(__ANDROID__) && defined(EDUKE_SHARED_POLYMER_FRUSTUM)
+    EDukeExtractPolymerFrustum(modelview, projection, frustum);
+#else
     GLfloat         matrix[16];
     int32_t         i;
 
@@ -5113,6 +5119,7 @@ static void         polymer_extractfrustum(GLfloat* modelview, GLfloat* projecti
         frustum[i + 16] = matrix[iii] - matrix[ii + 2];    // far
     }
     while (++i < 4);
+#endif
 
     if (pr_verbosity >= 3) VLOG_F(LOG_PR, "Frustum extracted.");
 }
