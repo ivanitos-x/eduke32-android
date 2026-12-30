@@ -421,83 +421,20 @@ char const * SCRIPT_GetRaw(int32_t scripthandle, char const * sectionname, char 
     return e->value;
 }
 
-static char * SCRIPT_ParseString(char ** dest, char * p)
+#ifndef EDUKE_SHARED_SCRIPT_PARSE
+#include "script_string_kernel.inc"
+#endif
+
+static char *scriptAllocateZeroed(int32_t length) { return (char *)Xcalloc(length, sizeof(char)); }
+static char *scriptAllocate(int32_t length) { return (char *)Xmalloc(length); }
+
+static char * SCRIPT_ParseString(char **dest, char *p)
 {
-    int32_t c = 0;
-    char ch;
-
-    if (!(*dest))
-    {
-        // find length
-        char *q = p;
-
-        if (*q == '\"')
-        {
-            // quoted string
-            q++;
-            while ((ch = *(q++)) && ch != '\"')
-            {
-                if (ch == '\\')
-                {
-                    ch = *(q++);
-
-                    if (!ch)
-                        break;
-                }
-
-                c++;
-            }
-        }
-        else
-        {
-            while ((ch = *(q++)) && ch != ' ' && ch != '\t')
-                c++;
-        }
-
-        // allocate
-        *dest = (char*)Xcalloc(c+1,sizeof(char));
-        c = 0;
-    }
-
-    if (*p == '\"')
-    {
-        // quoted string
-        p++;
-        while ((ch = *(p++)))
-        {
-            switch (ch)
-            {
-            case '\\':
-                ch = *(p++);
-                switch (ch)
-                {
-                case 0:   return p;
-                case 'n': (*dest)[c++] = '\n'; break;
-                case 'r': (*dest)[c++] = '\r'; break;
-                case 't': (*dest)[c++] = '\t'; break;
-                default:  (*dest)[c++] = ch; break;
-                }
-                break;
-            case '\"':
-                (*dest)[c] = 0;
-                return p;
-            default:
-                (*dest)[c++] = ch;
-                break;
-            }
-        }
-        return p;
-    }
-    else
-    {
-        while ((ch = *(p++)))
-        {
-            if (ch == ' ' || ch == '\t') { (*dest)[c] = 0; break; }
-            else (*dest)[c++] = ch;
-        }
-    }
-
-    return p;
+#ifdef EDUKE_SHARED_SCRIPT_PARSE
+    return AndroidScript_DecodeString(dest, p, scriptAllocateZeroed);
+#else
+    return scriptDecodeString(dest, p, scriptAllocateZeroed);
+#endif
 }
 
 int32_t SCRIPT_GetStringPtr(int32_t scripthandle, char const * sectionname, char const * entryname, char ** dest)
@@ -645,86 +582,27 @@ void SCRIPT_PutRaw(int32_t scripthandle, char const *sectionname, char const *en
     SCRIPT_AddEntry(scripthandle, sectionname, entryname, raw);
 }
 
-void SCRIPT_PutString(int32_t scripthandle, char const *sectionname, char const *entryname, const char *string)
+static void scriptPutStrings(int32_t handle, char const *section, char const *entry,
+                             char const *first, char const *second)
 {
-    const char *q;
-    char *raw,*p;
-    int32_t len = 3;
-    if (!string) string = "";
-
-    for (q=string; *q; q++)
-    {
-        if (*q == '\r' || *q == '\n' || *q == '\t' || *q == '\\' || *q == '"') len+=2;
-        else if (*q >= ' ') len++;
-    }
-    p = raw = (char *)Xmalloc(len);
-    *(p++) = '"';
-    for (q=string; *q; q++)
-    {
-        if (*q == '\r') { *(p++) = '\\'; *(p++) = 'r'; }
-        else if (*q == '\n') { *(p++) = '\\'; *(p++) = 'n'; }
-        else if (*q == '\t') { *(p++) = '\\'; *(p++) = 't'; }
-        else if (*q == '\\' || *q == '"') { *(p++) = '\\'; *(p++) = *q; }
-        else if (*q >= ' ') *(p++) = *q;
-    }
-    *(p++) = '"';
-    *p=0;
-
-    SCRIPT_AddEntry(scripthandle, sectionname, entryname, raw);
+#ifdef EDUKE_SHARED_SCRIPT_PARSE
+    char *raw = AndroidScript_EncodeStrings(first, second, scriptAllocate);
+#else
+    char *raw = scriptEncodeStrings(first, second, scriptAllocate);
+#endif
+    SCRIPT_AddEntry(handle, section, entry, raw);
     Xfree(raw);
 }
 
-void SCRIPT_PutDoubleString
-(
-    int32_t scripthandle,
-    const char * sectionname,
-    const char * entryname,
-    const char * string1,
-    const char * string2
-)
+void SCRIPT_PutString(int32_t handle, char const *section, char const *entry, char const *value)
 {
-    const char *q;
-    char *raw,*p;
-    int32_t len = 6;
-    if (!string1) string1 = "";
-    if (!string2) string2 = "";
+    scriptPutStrings(handle, section, entry, value, nullptr);
+}
 
-    for (q=string1; *q; q++)
-    {
-        if (*q == '\r' || *q == '\n' || *q == '\t' || *q == '\\' || *q == '"') len+=2;
-        else if (*q >= ' ') len++;
-    }
-    for (q=string2; *q; q++)
-    {
-        if (*q == '\r' || *q == '\n' || *q == '\t' || *q == '\\' || *q == '"') len+=2;
-        else if (*q >= ' ') len++;
-    }
-    p = raw = (char *)Xmalloc(len);
-    *(p++) = '"';
-    for (q=string1; *q; q++)
-    {
-        if (*q == '\r') { *(p++) = '\\'; *(p++) = 'r'; }
-        else if (*q == '\n') { *(p++) = '\\'; *(p++) = 'n'; }
-        else if (*q == '\t') { *(p++) = '\\'; *(p++) = 't'; }
-        else if (*q == '\\' || *q == '"') { *(p++) = '\\'; *(p++) = *q; }
-        else if (*q >= ' ') *(p++) = *q;
-    }
-    *(p++) = '"';
-    *(p++) = ' ';
-    *(p++) = '"';
-    for (q=string2; *q; q++)
-    {
-        if (*q == '\r') { *(p++) = '\\'; *(p++) = 'r'; }
-        else if (*q == '\n') { *(p++) = '\\'; *(p++) = 'n'; }
-        else if (*q == '\t') { *(p++) = '\\'; *(p++) = 't'; }
-        else if (*q == '\\' || *q == '"') { *(p++) = '\\'; *(p++) = *q; }
-        else if (*q >= ' ') *(p++) = *q;
-    }
-    *(p++) = '"';
-    *p=0;
-
-    SCRIPT_AddEntry(scripthandle, sectionname, entryname, raw);
-    Xfree(raw);
+void SCRIPT_PutDoubleString(int32_t handle, char const *section, char const *entry,
+                            char const *first, char const *second)
+{
+    scriptPutStrings(handle, section, entry, first, second ? second : "");
 }
 
 void SCRIPT_PutNumber
