@@ -10,8 +10,7 @@ pose = (root / 'source/build/include/polymer_voxel_draw.inc').read_text(encoding
 cmake = (root / 'android/app/jni/nblood.cmake').read_text(encoding='utf-8')
 start = route.index('bool NBloodDrawPolymerVoxel(tspriteptr_t sprite)')
 body = route[start:route.index('\n#endif', start)]
-start = pose.index('static float swLegacyVoxelYaw')
-helpers = pose[start:pose.index('static bool polymer_voxdraw_impl', start)]
+helpers = (root / 'source/build/include/polymer_voxel_pose.h').read_text(encoding='utf-8')
 assert 'defined(NBLOOD_ANDROID_RENDER)' in pose
 assert 'polymer_voxdraw_nblood_legacy(voxmodel_t *model' in pose
 assert 'return polymer_voxdraw_impl(model, tspr, voxelId, true);' in pose
@@ -134,7 +133,7 @@ int main(){
 with tempfile.TemporaryDirectory(prefix='nblood-voxel-route-') as d:
     work = Path(d)
     source = work / 'route.cpp'
-    source.write_text(prefix + body + helpers + suffix, encoding='utf-8')
+    source.write_text(prefix + body + "\n" + helpers + "\n" + suffix, encoding='utf-8')
     exe = work / ('route.exe' if os.name == 'nt' else 'route')
     if os.name == 'nt':
         cmd = ['cl', '/nologo', '/std:c++17', '/EHsc', str(source), '/Fe:route.exe']

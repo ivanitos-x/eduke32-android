@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory(prefix='eduke-save-voxel-') as scratch:
     work = Path(scratch)
     (work / 'sw_slots.inc').write_text(sw_slots, encoding='utf-8')
     (work / 'sw_voxels.inc').write_text(sw_voxels, encoding='utf-8')
-    (work / 'sw_voxel_yaw.inc').write_text(pose[pose.index('static float swLegacyVoxelYaw'):pose.index('static bool polymer_voxdraw_impl')], encoding='utf-8')
+    (work / 'sw_voxel_yaw.inc').write_text((root / 'source/build/include/polymer_voxel_pose.h').read_text(encoding='utf-8'), encoding='utf-8')
     if os.name == 'nt':
         # The engine's atomic writer is POSIX. Use equivalent same-volume replacement on Windows.
         (work / 'unistd.h').write_text(r'''

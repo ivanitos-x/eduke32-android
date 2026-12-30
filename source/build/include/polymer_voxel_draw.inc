@@ -1,16 +1,6 @@
 #ifdef POLYMER
+#include "polymer_voxel_pose.h"
 #if defined(__ANDROID__) && (defined(EDUKE_ANDROID_VOIDSW) || defined(NBLOOD_ANDROID_RENDER))
-static float swLegacyVoxelYaw(int angle, int modelOffset)
-{
-    // Build XY yaw has the opposite sign around Polymer's world Y axis.
-    return -((angle + modelOffset) & 2047) * (360.f / 2048.f);
-}
-
-static int swLegacyVoxelXRepeat(int repeat, bool originalWall)
-{
-    return originalWall ? repeat * 5 / 4 : repeat;
-}
-
 static bool polymer_voxdraw_impl(voxmodel_t *model, tspriteptr_t tspr, int voxelId, bool legacyPose)
 #else
 bool polymer_voxdraw(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
@@ -36,35 +26,26 @@ bool polymer_voxdraw(voxmodel_t *model, tspriteptr_t tspr, int voxelId)
     glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
     glMatrixMode(GL_MODELVIEW);
     glPushMatrix();
-    float const yFlip = (tspr->cstat & 8) ? -1.f : 1.f;
-    float const offsetSign = yFlip < 0.f && (tspr->cstat & CSTAT_SPRITE_ALIGNMENT) != CSTAT_SPRITE_ALIGNMENT_FACING ? -1.f : 1.f;
-    float const worldZ = tspr->z + ext.mdposition_offset.z
-        - tspr->yoffset * tspr->yrepeat * 4.f * model->bscale * offsetSign;
-    glTranslatef(tspr->y + ext.mdposition_offset.y, -worldZ / 16.f,
-                 -(tspr->x + ext.mdposition_offset.x));
-    float yaw = (tspr->ang + ext.mdangoff) * (360.f / 2048.f);
-    int xrepeat = tspr->xrepeat;
+    bool originalWall = false;
 #if defined(__ANDROID__) && (defined(EDUKE_ANDROID_VOIDSW) || defined(NBLOOD_ANDROID_RENDER))
     if (legacyPose)
-    {
-        yaw = swLegacyVoxelYaw(tspr->ang, ext.mdangoff);
-        bool const originalWall = (sprite[tspr->owner].cstat & CSTAT_SPRITE_ALIGNMENT) == CSTAT_SPRITE_ALIGNMENT_WALL;
-        xrepeat = swLegacyVoxelXRepeat(xrepeat, originalWall);
-    }
+        originalWall = (sprite[tspr->owner].cstat & CSTAT_SPRITE_ALIGNMENT) == CSTAT_SPRITE_ALIGNMENT_WALL;
+#else
+    bool const legacyPose = false;
 #endif
-    glRotatef(yaw, 0.f, 1.f, 0.f);
-    float const xy = xrepeat * model->scale * model->bscale / 4.f;
-    float const z = tspr->yrepeat * model->scale * model->bscale / 4.f;
-    glScalef((tspr->cstat & 4) ? xy : -xy, (tspr->cstat & 8) ? z : -z, xy);
+    auto const pose = polymerVoxelPose({
+        tspr->x, tspr->y, tspr->z, ext.mdposition_offset.x, ext.mdposition_offset.y, ext.mdposition_offset.z,
+        tspr->ang, ext.mdangoff, tspr->xrepeat, tspr->yrepeat, tspr->yoffset, model->siz.z,
+        model->scale, model->bscale, model->piv.x, model->piv.y, model->piv.z,
+        bool(tspr->cstat & 4), bool(tspr->cstat & 8), bool(tspr->cstat & 128),
+        bool(tspr->clipdist & TSPR_FLAGS_SLAB),
+        (tspr->cstat & CSTAT_SPRITE_ALIGNMENT) == CSTAT_SPRITE_ALIGNMENT_FACING, legacyPose, originalWall});
+    glTranslatef(pose.translateX, pose.translateY, pose.translateZ);
+    glRotatef(pose.yaw, 0.f, 1.f, 0.f);
+    glScalef(pose.scaleX, pose.scaleY, pose.scaleZ);
     glRotatef(-90.f, 1.f, 0.f, 0.f);
-    float anchorZ = model->siz.z * .5f;
-    if (!(tspr->cstat & 128))
-        anchorZ += model->piv.z;
-    else if (!(tspr->clipdist & TSPR_FLAGS_SLAB))
-        anchorZ = model->piv.z;
-    if (yFlip < 0.f)
-        anchorZ = model->siz.z - anchorZ;
-    glTranslatef(-model->piv.x, -model->piv.y, -anchorZ);
+    glTranslatef(pose.pivotX, pose.pivotY, pose.pivotZ);
+
 
     float const shade = 1.f - clamp((tspr->shade * shadescale + model->shadeoff) / numshades, 0.f, 1.f);
     bool const translucent = (tspr->cstat & CSTAT_SPRITE_TRANSLUCENT)
