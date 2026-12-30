@@ -9873,6 +9873,7 @@ void _vp_psy_init(vorbis_look_psy *p,vorbis_info_psy *vi,
 
     for(j=0;j<P_NOISECURVES;j++)
       p->noiseoffset[j][i]=
+        (inthalfoc==P_BANDS-1) ? p->vi->noiseoff[j][inthalfoc] :
         p->vi->noiseoff[j][inthalfoc]*(1.-del) +
         p->vi->noiseoff[j][inthalfoc+1]*del;
 
