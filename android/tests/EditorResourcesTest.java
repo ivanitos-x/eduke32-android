@@ -38,6 +38,20 @@ public class EditorResourcesTest {
         check(complete("eduke32 -",9,"-map").equals("eduke32 -map "));
         check(complete("eduke32   -",11,"-d").equals("eduke32   -d "));
         check(hints("eduke32 -",DUKE).label("-d").contains("Play demo"));
+        for(GamePreset game:GamePreset.values()){
+            String prefix="eduke32 -";
+            ArgumentHints debug=new ArgumentHints(prefix,prefix.length(),root,game,true);
+            ArgumentHints release=new ArgumentHints(prefix,prefix.length(),root,game,false);
+            check(debug.items.contains("-debug"));
+            check(!release.items.contains("-debug"));
+            List<String> normal=new ArrayList<>(debug.items);
+            normal.remove("-debug");
+            check(normal.equals(release.items));
+            String saved="eduke32 -debug";
+            ArgumentHints old=new ArgumentHints(saved,saved.length(),root,game,false);
+            check(old.warning && !old.error && old.help.contains("-debug unavailable"));
+            check(BatchLaunch.read(saved,root,game).debug);
+        }
         byte[] d=header(117);
         ByteBuffer group=ByteBuffer.allocate(32+d.length).order(ByteOrder.LITTLE_ENDIAN);
         group.put(ascii("KenSilverman")).putInt(1).put(ascii("ARCH.DMO")).position(28);

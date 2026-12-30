@@ -78,7 +78,7 @@ final class ArgumentHints {
             }catch(java.io.IOException ignored){}
         }else if(prefix.trim().isEmpty())items.add("eduke32");
         else for(String option:command.flags)
-            if(option.startsWith(part))items.add(option);
+            if(option.startsWith(part) && (diagnostics || !option.equals("-debug")))items.add(option);
     }
     String label(String item){
         if(labels.containsKey(item))return labels.get(item);
