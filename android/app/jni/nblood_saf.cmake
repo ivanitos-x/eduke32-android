@@ -35,6 +35,17 @@ foreach(unit vfs kplib common)
         if(NOT body MATCHES "android_grp_directory_client.inc" OR NOT body MATCHES "return loadGrpDirectory")
             message(FATAL_ERROR "NBlood GRP adaptation did not match pinned source")
         endif()
+        set(grp_cursor_client "${EDUKE_ROOT}/source/build/include/android_grp_cursor_client.inc")
+        set(grp_cursor_header "${EDUKE_ROOT}/source/build/include/android_grp_cursor.h")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${grp_cursor_client}" "${grp_cursor_header}")
+        string(REPLACE "\nint32_t kread_internal("
+            "\n#include \"${grp_cursor_client}\"\n\nint32_t kread_internal(" body "${body}")
+        eduke_kplib_replace_region(body "    if (EDUKE32_PREDICT_FALSE(groupfil[groupnum] == -1))"
+            "int32_t klseek_internal("
+            "    return readGrpMember(groupnum,filenum,arraypos[handle],buffer,leng);\n}\n\n")
+        eduke_kplib_replace_region(body "    if (groupfil[groupnum] != -1)"
+            "int32_t kfilelength_internal("
+            "    return seekGrpMember(groupnum,arrayhan[handle],arraypos[handle],offset,whence);\n}\n\n")
         string(REPLACE [=[    if (findfrompath(fn, where) < 0)
         return -1;
 

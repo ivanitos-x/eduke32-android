@@ -882,6 +882,8 @@ buildvfs_kfd kopen4loadfrommod(const char *fileName, char searchfirst)
     return (kFile == buildvfs_kfd_invalid) ? kopen4load(fileName, searchfirst) : kFile;
 }
 
+#include "android_grp_cursor_client.inc"
+
 int32_t kread_internal(int32_t handle, void *buffer, int32_t leng, const uint8_t *arraygrp, const intptr_t *arrayhan, int32_t *arraypos)
 {
     int32_t filenum = arrayhan[handle];
@@ -916,32 +918,7 @@ int32_t kread_internal(int32_t handle, void *buffer, int32_t leng, const uint8_t
     }
 #endif
 
-    if (EDUKE32_PREDICT_FALSE(groupfil[groupnum] == -1))
-        return 0;
-
-    int32_t rootgroupnum = groupnum;
-    int32_t i = 0;
-    while (groupfilgrp[rootgroupnum] != GRP_FILESYSTEM)
-    {
-        i += gfileoffs[groupfilgrp[rootgroupnum]][groupfil[rootgroupnum]];
-        rootgroupnum = groupfilgrp[rootgroupnum];
-    }
-    if (EDUKE32_PREDICT_TRUE(groupfil[rootgroupnum] != -1))
-    {
-        i += gfileoffs[groupnum][filenum]+arraypos[handle];
-        if (i != groupfilpos[rootgroupnum])
-        {
-            Blseek(groupfil[rootgroupnum],i,BSEEK_SET);
-            groupfilpos[rootgroupnum] = i;
-        }
-        leng = min(leng,(gfileoffs[groupnum][filenum+1]-gfileoffs[groupnum][filenum])-arraypos[handle]);
-        leng = Bread(groupfil[rootgroupnum],buffer,leng);
-        arraypos[handle] += leng;
-        groupfilpos[rootgroupnum] += leng;
-        return leng;
-    }
-
-    return 0;
+    return readGrpMember(groupnum,filenum,arraypos[handle],buffer,leng);
 }
 
 int32_t klseek_internal(int32_t handle, int32_t offset, int32_t whence, const uint8_t *arraygrp, intptr_t *arrayhan, int32_t *arraypos)
@@ -963,24 +940,7 @@ int32_t klseek_internal(int32_t handle, int32_t offset, int32_t whence, const ui
     }
 #endif
 
-    if (groupfil[groupnum] != -1)
-    {
-        switch (whence)
-        {
-        case BSEEK_SET:
-            arraypos[handle] = offset; break;
-        case BSEEK_END:
-        {
-            int32_t const i = arrayhan[handle];
-            arraypos[handle] = (gfileoffs[groupnum][i+1]-gfileoffs[groupnum][i])+offset;
-            break;
-        }
-        case BSEEK_CUR:
-            arraypos[handle] += offset; break;
-        }
-        return arraypos[handle];
-    }
-    return -1;
+    return seekGrpMember(groupnum,arrayhan[handle],arraypos[handle],offset,whence);
 }
 
 int32_t kfilelength_internal(int32_t handle, const uint8_t *arraygrp, intptr_t *arrayhan, int32_t *arraypos)
