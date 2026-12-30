@@ -17,6 +17,9 @@
 #include "polymer_android_shear.h"
 #include "android_light_sort.h"
 #include "android_art_sky_projection.h"
+#if defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+#include "android_sw_sky_trace.h"
+#endif
 #ifdef EDUKE_SHARED_POLYMER_FRUSTUM
 #include "android_polymer_frustum.h"
 #endif
@@ -576,6 +579,10 @@ static int8_t   curskyshade;
 static bool androidSkyShadeSet;
 static bool androidHasCeilingSky;
 static uint8_t androidSkyXPanning, androidSkyYPanning;
+#if defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+static SWSkyTraceGate swSkyTraceGate[3];
+static SWSkyRoute swSkyFallbackRoute=SWSkyRoute::Planner;
+#endif
 
 // Extend the existing ART sky selection with the matching sector's panning.
 static inline void androidSelectArtSky(int16_t picnum, uint8_t pal, int8_t shade,
@@ -1010,6 +1017,9 @@ void                polymer_loadboard(void)
     androidSkyShadeSet = false;
     androidHasCeilingSky = false;
     androidSkyXPanning = androidSkyYPanning = 0;
+#if defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    for (auto &gate:swSkyTraceGate) gate=SWSkyTraceGate{};
+#endif
 #endif
     int32_t         i;
 
@@ -5690,6 +5700,53 @@ static inline void polymer_drawartskyquad(int32_t p1, int32_t p2, GLfloat top, G
 
 
 #ifdef __ANDROID__
+#if defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+// Diagnostic only, automatically bounded per loaded board. GL getters can
+// synchronize, so sample before one actual draw, never every strip. No
+// glGetError: reading it would consume the game's error state.
+static void swSkyTrace(SWSkyRoute route,int tile,int panel,int shade,int pal,
+                       int strips=0,int vertices=0,float const *first=nullptr)
+{
+    if ((unsigned)tile>=MAXTILES || (unsigned)panel>=MAXTILES)return;
+    const int lane=depth?2:((linkedRoomCapture>=0||linkedRoomSeeds)?1:0);
+    const uint32_t now=timerGetTicks();
+    SWSkyTraceKey key{route,tile,panel,qglobalang,qglobalhoriz,androidSkyXPanning,androidSkyYPanning,gtang};
+    if(!swSkyTraceGate[lane].accept(now,key,lane==2?8u:SWSkyTraceGate::maxSamples))return;
+
+    int32_t frac=0,bits=0,yoffs=0,yscale=0;
+    auto const *offsets=getpsky(tile,&frac,&bits,&yoffs,&yscale);
+    GLfloat p[16],m[16],mvp[16];
+    glGetFloatv(GL_PROJECTION_MATRIX,p);
+    glGetFloatv(GL_MODELVIEW_MATRIX,m);
+    swSkyMvp(p,m,mvp);
+    GLint mode=0,program=0,array=0,active=0,client=0,texture=0;
+    glGetIntegerv(GL_MATRIX_MODE,&mode);glGetIntegerv(GL_CURRENT_PROGRAM,&program);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&array);glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+    glGetIntegerv(GL_CLIENT_ACTIVE_TEXTURE,&client);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
+    LOG_F(INFO,"SW_SKY_TRACE %u lane=%d route=%s tile=%d %dx%d panel=%d %dx%d shade=%d pal=%d type=%d bits=%d offset0=%d frac=%d yoff=%d scale=%d pan=%u,%u range=%d xdimen=%d ydimen=%d yawQ16=%d horizQ16=%d gtang=%.7g roll=%.7g depth=%d linked=%d strips=%d verts=%d",
+          swSkyTraceGate[lane].samples,lane,swSkyRouteName(route),tile,int(tilesiz[tile].x),int(tilesiz[tile].y),
+          panel,int(tilesiz[panel].x),int(tilesiz[panel].y),shade,pal,int(parallaxtype),bits,int(offsets[0]),frac,yoffs,yscale,
+          unsigned(androidSkyXPanning),unsigned(androidSkyYPanning),viewingrange,xdimen,ydimen,qglobalang,qglobalhoriz,
+          double(gtang),double(gtang*(fPI/2.f)),depth,linkedRoomCapture,strips,vertices);
+    LOG_F(INFO,"SW_SKY_GL lane=%d mode=%x program=%d buffer=%d active=%x client=%x texture=%d PidentityErr=%.6g MidentityErr=%.6g MVPidentityErr=%.6g first=%g,%g,%g uv=%g,%g",
+          lane,mode,program,array,active,client,texture,double(swSkyIdentityError(p)),double(swSkyIdentityError(m)),
+          double(swSkyIdentityError(mvp)),first?double(first[0]):0.,first?double(first[1]):0.,first?double(first[2]):0.,
+          first?double(first[3]):0.,first?double(first[4]):0.);
+    char data[3][256]{};
+    float const *matrices[3]={p,m,mvp};
+    for(int a=0;a<3;++a)
+    {
+        size_t len=0;
+        for(int i=0;i<16&&len<sizeof(data[a]);++i)
+        {
+            int n=snprintf(data[a]+len,sizeof(data[a])-len,"%s%.6g",i?",":"",double(matrices[a][i]));
+            if(n<0)break;
+            len+=size_t(n);
+        }
+    }
+    LOG_F(INFO,"SW_SKY_MVP lane=%d P=[%s] M=[%s] MVP=[%s]",lane,data[0],data[1],data[2]);
+}
+#endif
 static bool androidDrawFlatArtSky(int16_t tilenum, char palnum, int8_t shade,
                                  int32_t dapskybits, int32_t skyYOffset, int32_t skyYScale,
                                  int16_t const *skyTiles, GLfloat const (*glcolors)[3])
@@ -5697,7 +5754,13 @@ static bool androidDrawFlatArtSky(int16_t tilenum, char palnum, int8_t shade,
     // Ordinary main view only. Nested reflections retain the established
     // sky projection and clip state; true DEF cubemaps take a separate path.
     if (depth != 0 || linkedRoomSeeds || linkedRoomCapture >= 0 || viewingrange <= 0)
+    {
+#if defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+        swSkyFallbackRoute=depth?SWSkyRoute::Nested:
+            ((linkedRoomSeeds||linkedRoomCapture>=0)?SWSkyRoute::Linked:SWSkyRoute::InvalidView);
+#endif
         return false;
+    }
 
     int32_t horizfrac;
     getpsky(tilenum, &horizfrac, NULL, NULL, NULL);
@@ -5728,7 +5791,17 @@ static bool androidDrawFlatArtSky(int16_t tilenum, char palnum, int8_t shade,
     static ClassicAngleTables angles;
     static AndroidArtSkyPlan plan;
     if (!androidPlanArtSky(in,plan,angles.qradar,angles.sine))
+    {
+#if defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+        swSkyFallbackRoute=SWSkyRoute::Planner;
+        if(plan.quads.size()>=AndroidArtSkyPlan::maxQuads)swSkyFallbackRoute=SWSkyRoute::Budget;
+        if(!in.modernNPOT && in.baseTileHeight<=512 && (1<<in.logTileHeight)!=in.baseTileHeight)
+            swSkyFallbackRoute=SWSkyRoute::LegacyNPOT;
+        for(int p=0;p<(1<<in.skyBits);++p)
+            if(in.panelHeight[p]!=in.baseTileHeight)swSkyFallbackRoute=SWSkyRoute::MixedHeight;
+#endif
         return false;
+    }
 
     // ART parallax is an infinite screen-plane background, not world
     // geometry. Restore both matrices immediately after the bounded draw.
@@ -5750,6 +5823,9 @@ static bool androidDrawFlatArtSky(int16_t tilenum, char palnum, int8_t shade,
     // so non-default-VAO cached vertex states cannot reuse a previous batch.
     static AndroidArtSkyBatch batches[2];
     static unsigned nextBatch=0;
+#if defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+    bool firstTraceBatch=true;
+#endif
     int boundPanel=-1;
     for (size_t i=0; i<plan.quads.size();)
     {
@@ -5786,6 +5862,14 @@ static bool androidDrawFlatArtSky(int16_t tilenum, char palnum, int8_t shade,
             glTexCoordPointer(2,GL_FLOAT,5*sizeof(float),batch.vertices[0]+3);
         }
         glClientActiveTexture(GL_TEXTURE0);
+#endif
+#if defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+        if(firstTraceBatch)
+        {
+            swSkyTrace(SWSkyRoute::Flat,tilenum,skyTiles[boundPanel],shade,palnum,int(plan.quads.size()),
+                       batch.count,batch.vertices[0]);
+            firstTraceBatch=false;
+        }
 #endif
         glDrawArrays(GL_TRIANGLES,0,batch.count);
     }
@@ -5898,6 +5982,10 @@ static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shad
 
         polymer_inb4rotatesprite(skyTiles[tileofs], palnum, shade, DAMETH_CLAMPED);
         glColor4f(glcolors[tileofs][0], glcolors[tileofs][1], glcolors[tileofs][2], 1.0f);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+        if(i==0) swSkyTrace(legacyArtSky?swSkyFallbackRoute:SWSkyRoute::HighTile,tilenum,skyTiles[tileofs],shade,palnum,
+                           PSKYOFF_MAX/increment,4);
+#endif
         polymer_drawartskyquad(i, (i + increment) & (PSKYOFF_MAX - 1), center + halfHeight, center - halfHeight, u0, u1);
         polymer_postrotatesprite();
 
@@ -5970,6 +6058,9 @@ static void         polymer_drawskybox(int16_t tilenum, char palnum, int8_t shad
         buildgl_bindTexture(GL_TEXTURE_2D, pth ? pth->glpic : 0);
         glVertexPointer(3, GL_FLOAT, 5 * sizeof(GLfloat), (GLfloat*)(4 * 5 * i * sizeof(GLfloat)));
         glTexCoordPointer(2, GL_FLOAT, 5 * sizeof(GLfloat), (GLfloat*)(((4 * 5 * i) + 3) * sizeof(GLfloat)));
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
+        if(i==0)swSkyTrace(SWSkyRoute::DefCube,tilenum,tilenum,shade,palnum,6,4);
+#endif
 #ifdef __ANDROID__
             glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
 #else
