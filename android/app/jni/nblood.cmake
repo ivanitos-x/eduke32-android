@@ -1667,6 +1667,7 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
         message(FATAL_ERROR "NBlood Polymer light order changed; revalidate shared sorting")
     endif()
     string(REPLACE "#include \"android_light_sort.h\"" "#include \"${EDUKE_ROOT}/source/build/include/android_light_sort.h\"" polymer_contents "${polymer_contents}")
+    string(REPLACE "#include \"android_art_sky_projection.h\"" "#include \"${EDUKE_ROOT}/source/build/include/android_art_sky_projection.h\"" polymer_contents "${polymer_contents}")
     nblood_diagnostics(polymer_contents)
     file(CONFIGURE OUTPUT "${polymer_generated}" CONTENT "${polymer_contents}" @ONLY)
     target_sources(nblood PRIVATE "${polymer_generated}")

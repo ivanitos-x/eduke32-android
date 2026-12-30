@@ -16,6 +16,7 @@
 #include "polymer_android_visibility.h"
 #include "polymer_android_shear.h"
 #include "android_light_sort.h"
+#include "android_art_sky_projection.h"
 #include <algorithm>
 #endif
 
@@ -570,6 +571,16 @@ static int8_t   curskyshade;
 #ifdef __ANDROID__
 static bool androidSkyShadeSet;
 static bool androidHasCeilingSky;
+static uint8_t androidSkyXPanning, androidSkyYPanning;
+
+// Extend the existing ART sky selection with the matching sector's panning.
+static inline void androidSelectArtSky(int16_t picnum, uint8_t pal, int8_t shade,
+                                      uint8_t xpanning, uint8_t ypanning)
+{
+    polymer_getsky(picnum, pal, shade);
+    androidSkyXPanning = xpanning;
+    androidSkyYPanning = ypanning;
+}
 #endif
 static float    curskyangmul = 1;
 
@@ -994,6 +1005,7 @@ void                polymer_loadboard(void)
 #endif
     androidSkyShadeSet = false;
     androidHasCeilingSky = false;
+    androidSkyXPanning = androidSkyYPanning = 0;
 #endif
     int32_t         i;
 
@@ -1140,11 +1152,13 @@ void polymer_drawrooms(int32_t daposx, int32_t daposy, int32_t daposz, fix16_t d
         auto const &skySector = sector[dacursectnum];
         if (skySector.ceilingstat & 1)
         {
-            polymer_getsky(skySector.ceilingpicnum, skySector.ceilingpal, skySector.ceilingshade);
+            androidSelectArtSky(skySector.ceilingpicnum, skySector.ceilingpal, skySector.ceilingshade,
+                                skySector.ceilingxpanning, skySector.ceilingypanning);
             androidHasCeilingSky = true;
         }
         else if (!androidHasCeilingSky && (skySector.floorstat & 1))
-            polymer_getsky(skySector.floorpicnum, skySector.floorpal, skySector.floorshade);
+            androidSelectArtSky(skySector.floorpicnum, skySector.floorpal, skySector.floorshade,
+                                skySector.floorxpanning, skySector.floorypanning);
     }
 #endif
 
@@ -4148,7 +4162,8 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
         // A parallax floor is only a fallback for maps with no ceiling sky.
         // Keep looking for a ceiling in the rest of the visible sectors.
         if (!prdidsky && !androidHasCeilingSky && !androidSkyShadeSet)
-            polymer_getsky(sec->floorpicnum, sec->floorpal, sec->floorshade);
+            androidSelectArtSky(sec->floorpicnum, sec->floorpal, sec->floorshade,
+                                sec->floorxpanning, sec->floorypanning);
 #else
         if (!prdidsky)
         {
@@ -4217,8 +4232,11 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
 #ifdef __ANDROID__
             androidHasCeilingSky = true;
             if (!androidSkyShadeSet || cursky != sec->ceilingpicnum || curskypal != sec->ceilingpal)
+                androidSelectArtSky(sec->ceilingpicnum, sec->ceilingpal, sec->ceilingshade,
+                                    sec->ceilingxpanning, sec->ceilingypanning);
+#else
+            polymer_getsky(sec->ceilingpicnum, sec->ceilingpal, sec->ceilingshade);
 #endif
-                polymer_getsky(sec->ceilingpicnum, sec->ceilingpal, sec->ceilingshade);
             prdidsky = true;
         }
     }
@@ -5662,6 +5680,108 @@ static inline void polymer_drawartskyquad(int32_t p1, int32_t p2, GLfloat top, G
 #endif
 }
 
+
+#ifdef __ANDROID__
+static bool androidDrawFlatArtSky(int16_t tilenum, char palnum, int8_t shade,
+                                 int32_t dapskybits, int32_t skyYOffset, int32_t skyYScale,
+                                 int16_t const *skyTiles, GLfloat const (*glcolors)[3])
+{
+    // Ordinary main/camera view only. Nested reflection/linked room passes
+    // retain their established sky matrix, cull direction, and clip state.
+    if (!r_flatsky || depth != 0 || linkedRoomSeeds || linkedRoomCapture >= 0 || viewingrange <= 0)
+        return false;
+
+    int32_t horizfrac;
+    getpsky(tilenum, &horizfrac, NULL, NULL, NULL);
+    AndroidArtSkyInput in{};
+    in.width = xdimen;
+    in.height = ydimen;
+    in.halfX = xdimen >> 1;
+    in.halfY = ydimen >> 1;
+    in.viewingRange = viewingrange;
+    in.xdimScale = xdimscale;
+    in.yxAspect = yxaspect;
+    in.skyBits = dapskybits;
+    in.baseTileWidth = tilesiz[tilenum].x;
+    in.baseTileHeight = tilesiz[tilenum].y;
+    in.logTileWidth = picsiz[tilenum] & 15;
+    in.logTileHeight = picsiz[tilenum] >> 4;
+    in.horizonFraction = horizfrac;
+    in.yOffset = skyYOffset;
+    in.yScale = skyYScale;
+    in.xPanning = r_parallaxskypanning ? androidSkyXPanning : 0;
+    in.yPanning = r_parallaxskypanning ? androidSkyYPanning : 0;
+    in.yaw = fix16_to_float(qglobalang);
+    in.horizon = fix16_to_float(qglobalhoriz);
+    in.horizonCorrection = fix16_to_float((100-polymostcenterhoriz)*divscale16(xdimenscale,viewingrange));
+    // Match the Polymer camera roll used by its world modelview.
+    in.roll = gtang * (fPI/2.f);
+    // At the normal FOV this is exactly Polymost's native view scale.
+    // A custom Polymer FOV changes projected sky texels with the same
+    // tangent ratio as the world, rather than an artistic stretch factor.
+    const float defaultTan = tanf(polymer_verticalFov(512)*(fPI/2048.f));
+    const float currentTan = tanf(polymer_verticalFov(pr_fov)*(fPI/2048.f));
+    in.fovFactor = defaultTan > 0.f ? currentTan/defaultTan : 1.f;
+    in.yShearing = !!r_yshearing;
+    in.clampU = true;
+    in.clampV = false;
+    for (int i=0; i<(1<<dapskybits); ++i)
+    {
+        in.panelWidth[i] = tilesiz[skyTiles[i]].x;
+        in.panelHeight[i] = tilesiz[skyTiles[i]].y;
+    }
+
+    AndroidArtSkyPlan plan{};
+    if (!androidPlanArtSky(in,plan))
+        return false;
+
+    // ART parallax is an infinite screen-plane background, not world
+    // geometry. Restore both matrices immediately after the bounded draw.
+    // Leave the original shader/material, depth and texture-cache path.
+    bool const flatSkyCull = glIsEnabled(GL_CULL_FACE);
+    buildgl_setDisabled(GL_CULL_FACE);
+    buildgl_setEnabled(GL_TEXTURE_2D);
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+
+    int boundPanel=-1;
+    for (int i=0; i<plan.count; ++i)
+    {
+        auto const &q=plan.quads[i];
+        if (q.panel != boundPanel)
+        {
+            if (boundPanel >= 0) polymer_postrotatesprite();
+            boundPanel=q.panel;
+            polymer_inb4rotatesprite(skyTiles[boundPanel], palnum, shade, DAMETH_CLAMPED);
+            glColor4f(glcolors[boundPanel][0], glcolors[boundPanel][1], glcolors[boundPanel][2], 1.0f);
+        }
+        float x[4],y[4];
+        androidArtSkyClip(in,plan,q.x0,q.y0,x[0],y[0]);
+        androidArtSkyClip(in,plan,q.x0,q.y1,x[1],y[1]);
+        androidArtSkyClip(in,plan,q.x1,q.y1,x[2],y[2]);
+        androidArtSkyClip(in,plan,q.x1,q.y0,x[3],y[3]);
+        polymost_startBufferedDrawing(4);
+        // Keep the sky just inside clip space, with finite eye distance.
+        polymost_bufferVert({x[0],y[0],-.999f},{q.u0,q.v0});
+        polymost_bufferVert({x[1],y[1],-.999f},{q.u0,q.v1});
+        polymost_bufferVert({x[2],y[2],-.999f},{q.u1,q.v1});
+        polymost_bufferVert({x[3],y[3],-.999f},{q.u1,q.v0});
+        polymost_finishBufferedDrawing(GL_TRIANGLE_FAN);
+    }
+    if (boundPanel>=0) polymer_postrotatesprite();
+    glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    if (flatSkyCull) buildgl_setEnabled(GL_CULL_FACE);
+    return true;
+}
+#endif
+
 static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shade)
 {
     pthtyp*         pth;
@@ -5722,6 +5842,14 @@ static void         polymer_drawartsky(int16_t tilenum, char palnum, int8_t shad
 
         i++;
     }
+#ifdef __ANDROID__
+    if (androidDrawFlatArtSky(tilenum, palnum, shade, dapskybits, skyYOffset, skyYScale, skyTiles, glcolors))
+    {
+        buildgl_bindSamplerObject(0, 0);
+        buildgl_setDisabled(GL_TEXTURE_2D);
+        return;
+    }
+#endif
     buildgl_setEnabled(GL_TEXTURE_2D);
     i = 0;
     j = 0;
