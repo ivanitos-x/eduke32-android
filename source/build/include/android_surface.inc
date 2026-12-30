@@ -1,5 +1,6 @@
 #include "android_runtime_options.h"
 #include "android_tile_inspector.h"
+#include "android_surface_lifecycle.h"
 // Shared SDL backends. Only touch GL after the event pump has restored the context.
 static bool androidSurfacePending = true; // Include cold start without a resize event.
 #ifdef USE_OPENGL
@@ -125,24 +126,19 @@ static void androidTracePresent()
 
 static void androidSurfaceEvent(Uint8 event)
 {
-    switch (event)
-    {
-        case SDL_WINDOWEVENT_MINIMIZED:
-        case SDL_WINDOWEVENT_FOCUS_LOST:
-            sdl_resize = {};
-            break;
-#ifndef EDUKE_ANDROID_DUKE_FRAME_GATE
-        case SDL_WINDOWEVENT_RESTORED:
-        case SDL_WINDOWEVENT_MAXIMIZED:
+    using namespace AndroidSurfaceLifecycle;
+#if defined(EDUKE_ANDROID_DUKE_FRAME_GATE)
+    constexpr auto policy = OnResizeOnly;
+#elif defined(EDUKE_ANDROID_VOIDSW)
+    constexpr auto policy = OnRestore;
+#else
+    constexpr auto policy = OnRestore | OnFocusGain;
 #endif
-#if !defined(EDUKE_ANDROID_VOIDSW) && !defined(EDUKE_ANDROID_DUKE_FRAME_GATE)
-        case SDL_WINDOWEVENT_FOCUS_GAINED:
-#endif
-        case SDL_WINDOWEVENT_SIZE_CHANGED:
-        case SDL_WINDOWEVENT_RESIZED:
-            androidSurfacePending = true;
-            break;
-    }
+    uint32_t const actions = AndroidSurfaceEventActions(event, policy);
+    if (actions & ClearResize)
+        sdl_resize = {};
+    if (actions & RequestRecovery)
+        androidSurfacePending = true;
 }
 
 #ifdef EDUKE_ANDROID_VOIDSW

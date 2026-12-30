@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 
 #include "android_atomic_file.h"
+#include "android_surface_lifecycle.h"
 
 static void AndroidConfigureSDLInput()
 {
@@ -65,8 +66,13 @@ extern "C" int AndroidRunRegisteredBlood(int argc, char **argv)
 
 extern "C" void AndroidUpdateMobileHalt(int *halted, Uint32 eventType)
 {
-    if (eventType == SDL_APP_WILLENTERBACKGROUND) *halted = 1;
-    else if (eventType == SDL_APP_DIDENTERFOREGROUND) *halted = 0;
+    int const action = AndroidSurfaceLifecycle::reduceMobileHalt(eventType);
+    if (action >= 0) *halted = action;
+}
+
+extern "C" uint32_t AndroidSurfaceEventActions(Uint8 event, uint32_t policy)
+{
+    return AndroidSurfaceLifecycle::reduceWindowEvent(event, policy);
 }
 
 extern "C" void AndroidOpenControlLayout()
