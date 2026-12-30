@@ -11,6 +11,9 @@
 #include "engine_priv.h"
 #include "baselayer.h"
 #include "colmatch.h"
+#ifdef EDUKE_SHARED_PALETTE_LOOKUP
+#include "android_palette_lookup.h"
+#endif
 #include "cache1d.h"
 #include "palette.h"
 #include "a.h"
@@ -583,6 +586,9 @@ void paletteMakeLookupTable(int32_t palnum, const char *remapbuf, uint8_t r, uin
 
     maybe_alloc_palookup(palnum);
 
+#ifdef EDUKE_SHARED_PALETTE_LOOKUP
+#include "android_palette_lookup_client.inc"
+#else
     if ((r|g|b) == 0)
     {
         // "black fog"/visibility case -- only remap color indices
@@ -613,6 +619,8 @@ void paletteMakeLookupTable(int32_t palnum, const char *remapbuf, uint8_t r, uin
             }
         }
     }
+
+#endif
 
 #if defined(USE_OPENGL)
     palookupfog[palnum].r = r;

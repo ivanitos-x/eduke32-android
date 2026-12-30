@@ -37,6 +37,9 @@ target_sources(eduke_core PRIVATE core_vorbis_lpc.cpp)
 target_sources(eduke_core PRIVATE core_ogg_framing.cpp)
 target_sources(eduke_core PRIVATE core_ogg_bitwriter.cpp)
 target_sources(eduke_core PRIVATE core_palette_surface_init.cpp)
+target_sources(eduke_core PRIVATE core_palette_lookup.cpp)
+set_property(SOURCE "${EDUKE_ROOT}/source/build/src/palette.cpp"
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_PALETTE_LOOKUP=1)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/glsurface.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_PALETTE_SURFACE_INIT=1)
 target_sources(eduke_core PRIVATE core_md3_bounds.cpp)

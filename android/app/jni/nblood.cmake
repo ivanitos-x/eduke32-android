@@ -506,6 +506,30 @@ foreach(source build/src/palette mact/src/control audiolib/src/driver_sdl audiol
         string(REPLACE "#include \"db.h\"" "#include \"db.h\"\n#include \"${EDUKE_ROOT}/source/build/include/android_runtime_options.h\"\n#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_emission.h\"" source_contents "${source_contents}")
     endif()
     if(source_name STREQUAL "palette")
+        # Share only the exact pinned CPU lookup loops, not palette state.
+        set(palette_lookup_path "${EDUKE_ROOT}/source/build/include")
+        set(palette_lookup_begin [=[    maybe_alloc_palookup(palnum);
+
+    if ((r|g|b) == 0)]=])
+        set(palette_lookup_end [=[#if defined(USE_OPENGL)
+    palookupfog[palnum].r = r;]=])
+        string(FIND "${source_contents}" "${palette_lookup_begin}" palette_lookup_start_index)
+        string(FIND "${source_contents}" "${palette_lookup_end}" palette_lookup_end_index)
+        if(palette_lookup_start_index LESS 0 OR palette_lookup_end_index LESS palette_lookup_start_index)
+            message(FATAL_ERROR "NBlood palette lookup loop changed; revalidate shared generation")
+        endif()
+        math(EXPR palette_lookup_length "${palette_lookup_end_index} - ${palette_lookup_start_index}")
+        string(SUBSTRING "${source_contents}" ${palette_lookup_start_index} ${palette_lookup_length} palette_lookup_original)
+        string(SHA256 palette_lookup_hash "${palette_lookup_original}")
+        if(NOT palette_lookup_hash STREQUAL "74bffd5462eb08735cf0cc8641c1ed5e31fa12e76906192a67841c15a12b9166")
+            message(FATAL_ERROR "NBlood palette lookup arithmetic changed")
+        endif()
+        string(REPLACE "#include \"colmatch.h\"" "#include \"colmatch.h\"\n#include \"${palette_lookup_path}/android_palette_lookup.h\""
+            source_contents "${source_contents}")
+        string(REPLACE "${palette_lookup_begin}" "    maybe_alloc_palookup(palnum);\n#include \"${palette_lookup_path}/android_palette_lookup_client.inc\"\n#if 0\n    if ((r|g|b) == 0)"
+            source_contents "${source_contents}")
+        string(REPLACE "${palette_lookup_end}" "#endif\n${palette_lookup_end}"
+            source_contents "${source_contents}")
         # GL4ES may batch glEnd across an equation change. Submit each signed
         # color pass before changing the equation so green/blue stay subtractive.
         foreach(eq GL_FUNC_REVERSE_SUBTRACT GL_FUNC_ADD)
