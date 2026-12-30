@@ -789,8 +789,75 @@ void linearPredictionScenario(std::ostream &out)
 }
 }
 
+// Build valid floor post trees in breadth-first order, including the 65-post limit.
+static void floorScenario(std::ostream &out)
+{
+    for (int intervals = 1; intervals <= 64; intervals *= 2)
+    {
+        vorbis_info_floor1 info{};
+        vorbis_look_floor1 look{};
+        look.vi = &info;
+        look.posts = intervals + 1;
+        look.n = info.postlist[1] = 256;
+        look.reverse_index[1] = intervals;
+        for (int i = 0; i <= intervals; ++i)
+            look.sorted_index[i] = 256 * i / intervals;
+        int next = 2;
+        for (int step = 128; step; step /= 2)
+            for (int x = step; x < 256 && next < look.posts; x += 2 * step, ++next)
+            {
+                info.postlist[next] = x;
+                look.reverse_index[next] = x * intervals / 256;
+                for (int j = 0; j < next; ++j)
+                {
+                    if (info.postlist[j] == x - step) look.loneighbor[next - 2] = j;
+                    if (info.postlist[j] == x + step) look.hineighbor[next - 2] = j;
+                }
+            }
+
+        for (int k = 0; k < 128; ++k)
+        {
+            vorbis_block block{};
+            float mask[256], mdct[256];
+            info.maxover = 1 + k % 32;
+            info.maxunder = 2 + k % 17;
+            info.maxerr = k * 3;
+            info.twofitweight = k % 11;
+            info.twofitatten = k % 8;
+            for (int i = 0; i < 256; ++i)
+            {
+                mask[i] = k == 0 ? -160.f : -float((i * k + i / 7) % 140);
+                mdct[i] = mask[i] + float((i + k) % 13 - 6);
+            }
+            auto record = [&](int *values) {
+                int count = values ? look.posts : 0;
+                out.write(reinterpret_cast<char *>(&count), sizeof(count));
+                out.write(reinterpret_cast<char *>(&block.localtop), sizeof(block.localtop));
+                if (values) out.write(reinterpret_cast<char *>(values), count * sizeof(int));
+            };
+            int *fit = floor1_fit(&block, &look, mdct, mask);
+            require((fit != nullptr) == (k != 0), "floor silence and activity");
+            record(fit);
+            int other[VIF_POSIT + 2];
+            for (int i = 0; i < look.posts; ++i)
+                other[i] = ((k + i * 23) & 1023) | ((i & 1) << 15);
+            for (int delta : {0, 1, 32768, 65535, 65536})
+                record(floor1_interpolate_fit(&block, &look, fit, other, delta));
+            record(floor1_interpolate_fit(&block, &look, other, nullptr, 0));
+            vorbis_block_clear(&block);
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && std::strcmp(argv[1], "floor") == 0)
+    {
+        std::ofstream trace(argv[2], std::ios::binary);
+        floorScenario(trace);
+        require(bool(trace), "floor trace");
+        return 0;
+    }
     if (argc == 3 && std::strcmp(argv[1], "lpc") == 0)
     {
         std::ofstream output(argv[2], std::ios::binary);

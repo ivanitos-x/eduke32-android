@@ -33,7 +33,7 @@ target_compile_options(eduke_core PRIVATE -funsigned-char -fno-strict-aliasing -
 include(vorbis_tables.cmake)
 target_sources(eduke_core PRIVATE core_vorbis_codebooks.cpp core_vorbis_staticbook.cpp)
 target_sources(eduke_core PRIVATE core_vorbis_synthesis.cpp core_vorbis_psy.cpp core_vorbis_tone_setup.cpp)
-target_sources(eduke_core PRIVATE core_vorbis_lpc.cpp)
+target_sources(eduke_core PRIVATE core_vorbis_lpc.cpp core_vorbis_floor.cpp)
 target_sources(eduke_core PRIVATE core_ogg_framing.cpp)
 target_sources(eduke_core PRIVATE core_ogg_bitwriter.cpp)
 target_sources(eduke_core PRIVATE core_palette_surface_init.cpp)

@@ -45,6 +45,7 @@ with tempfile.TemporaryDirectory() as directory:
                             '/DEDUKE_SHARED_VORBIS_PCM', str(jni / 'core_vorbis_synthesis.cpp'),
                             '/DEDUKE_SHARED_VORBIS_PSY', str(jni / 'core_vorbis_psy.cpp'),
                             str(jni / 'core_vorbis_tone_setup.cpp'), '/DEDUKE_SHARED_VORBIS_LPC',
+                            str(jni / 'core_vorbis_floor.cpp'), '/DEDUKE_SHARED_VORBIS_FLOOR',
                             str(jni / 'core_vorbis_lpc.cpp'), '/DEDUKE_SHARED_VORBIS_STATICBOOK',
                             str(jni / 'core_vorbis_staticbook.cpp')])
 
@@ -87,3 +88,14 @@ with tempfile.TemporaryDirectory() as directory:
     assert books[0] and books[0] == books[1], 'staticbook exact packet and cursor trace differs'
     print(f'PASS 405 staticbook headers, 1620 valid/truncated cursor checks, exact bytes and fields '
           f'({len(books[0])} bytes, SHA-256 {sha256(books[0]).hexdigest()})')
+
+    local = work / 'local'
+    local.mkdir()
+    compile_fixture(local, [*shipped, str(jni / 'core_ogg_framing.cpp')])
+    floors = []
+    for dest in (reference, stage, local):
+        trace = dest / 'floor.trace'
+        subprocess.run([str(dest / 'stream.exe'), 'floor', str(trace)], **opts)
+        floors.append(trace.read_bytes())
+    assert floors[0] and floors[0] == floors[1] == floors[2], 'floor values or block allocation offsets differ'
+    print(f'PASS 896 floor fits and 5376 interpolations including allocation offsets ({len(floors[0])} bytes)')
