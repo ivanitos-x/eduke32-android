@@ -12248,6 +12248,9 @@ void applyVoxelColorMap(char* davoxptr, uint8_t *bitmap)
 //
 // qloadkvx
 //
+#ifdef EDUKE_SHARED_KVX_DECODER
+#include "kvx_classic_client.inc"
+#else
 int32_t qloadkvx(int32_t voxindex, const char *filename)
 {
     if ((unsigned)voxindex >= MAXVOXELS || (paletteloaded & PALETTE_MAIN) != PALETTE_MAIN)
@@ -12327,6 +12330,8 @@ int32_t qloadkvx(int32_t voxindex, const char *filename)
 
     return 0;
 }
+
+#endif
 
 void vox_clearid(int32_t const voxindex)
 {

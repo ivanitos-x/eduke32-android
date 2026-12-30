@@ -10,6 +10,7 @@
 // walks packed columns in order, using only the XY-offset differences.
 enum class KVXColumnMode : uint8_t { ClassicOffsets, PackedGL };
 enum class KVXTail : uint8_t { End, Limit, LegacySmallMip, Truncated, InvalidMip };
+enum class KVXMipPolicy : uint8_t { LegacySmallTail, AllBounded };
 
 struct KVXMipView
 {
@@ -38,6 +39,10 @@ extern "C" bool EDukeKVXDecodeMip(uint8_t const *bytes, size_t length, KVXColumn
 // Limit 1 is appropriate for the original GL path, which only consumes mip 0.
 extern "C" bool EDukeKVXDecodeFile(uint8_t const *bytes, size_t length, KVXColumnMode mode,
                                    KVXMipView *mips, size_t limit, KVXFileView *out);
+ // NBlood RFF Classic did not use the Duke/SW legacy-small heuristic.
+extern "C" bool EDukeKVXDecodeFileWithPolicy(uint8_t const *bytes, size_t length, KVXColumnMode mode,
+                                             KVXMipView *mips, size_t limit, KVXFileView *out,
+                                             KVXMipPolicy policy);
 // Only use on a successfully decoded view whose underlying bytes remain unchanged.
 // Visit in x/y/z order, preserving native indices, flags and run boundaries.
 extern "C" bool EDukeKVXVisitSlabs(KVXMipView const *mip, void *opaque, KVXSlabVisitor visit);

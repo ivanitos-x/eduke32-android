@@ -46,7 +46,8 @@ bool walk(KVXMipView const &m, void *opaque, KVXSlabVisitor visit)
             size_t pos, end;
             if (m.mode == KVXColumnMode::ClassicOffsets)
             {
-                if (b > x1 - x0)
+                // Classic drawvox uses signed short column offsets.
+                if (b > INT16_MAX || b > x1 - x0)
                     return false;
                 pos = x0 + a;
                 end = x0 + b;
@@ -103,7 +104,8 @@ extern "C" bool EDukeKVXDecodeMip(uint8_t const *bytes, size_t length, KVXColumn
         return false;
     uint64_t const table = 24 + (uint64_t(result.size[0]) + 1) * 4;
     uint64_t const slab = table + uint64_t(result.size[0]) * (uint64_t(result.size[1]) + 1) * 2;
-    if (slab > length)
+    if (slab > length || (mode == KVXColumnMode::ClassicOffsets &&
+        (length > INT32_MAX - 15 || result.size[0] > (INT32_MAX >> 8) || result.size[1] > (INT32_MAX >> 8))))
         return false;
     result.xyTable = size_t(table);
     result.slabData = size_t(slab);
@@ -113,13 +115,15 @@ extern "C" bool EDukeKVXDecodeMip(uint8_t const *bytes, size_t length, KVXColumn
     return true;
 }
 
-extern "C" bool EDukeKVXDecodeFile(uint8_t const *bytes, size_t length, KVXColumnMode mode,
-                                  KVXMipView *mips, size_t limit, KVXFileView *out)
+extern "C" bool EDukeKVXDecodeFileWithPolicy(uint8_t const *bytes, size_t length, KVXColumnMode mode,
+                                            KVXMipView *mips, size_t limit, KVXFileView *out,
+                                            KVXMipPolicy policy)
 {
     if (!out)
         return false;
     *out = {};
-    if (!bytes || !mips || !limit || length < 768 + 4 || length > INT32_MAX)
+    if (!bytes || !mips || !limit || length < 768 + 4 || length > INT32_MAX ||
+        (policy != KVXMipPolicy::LegacySmallTail && policy != KVXMipPolicy::AllBounded))
         return false;
     size_t const payload = length - 768;
     size_t pos = 0, prev = 0;
@@ -139,7 +143,7 @@ extern "C" bool EDukeKVXDecodeFile(uint8_t const *bytes, size_t length, KVXColum
         uint32_t const mipLength = le32(bytes + pos);
         // Preserve the existing qloadkvx Ion Fury heuristic; a bad later
         // mip must not invalidate a valid primary mip and palette.
-        if (out->count && mipLength < (prev / 9) * 2)
+        if (policy == KVXMipPolicy::LegacySmallTail && out->count && mipLength < (prev / 9) * 2)
         {
             out->tail = KVXTail::LegacySmallMip;
             break;
@@ -167,6 +171,12 @@ extern "C" bool EDukeKVXDecodeFile(uint8_t const *bytes, size_t length, KVXColum
         return false;
     }
     return true;
+}
+
+extern "C" bool EDukeKVXDecodeFile(uint8_t const *bytes, size_t length, KVXColumnMode mode,
+                                   KVXMipView *mips, size_t limit, KVXFileView *out)
+{
+    return EDukeKVXDecodeFileWithPolicy(bytes, length, mode, mips, limit, out, KVXMipPolicy::LegacySmallTail);
 }
 
 extern "C" bool EDukeKVXVisitSlabs(KVXMipView const *mip, void *opaque, KVXSlabVisitor visit)

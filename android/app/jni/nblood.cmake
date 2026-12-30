@@ -136,6 +136,30 @@ list(FILTER blood_engine EXCLUDE REGEX "/(build|config|rawinput|winlayer|sdlayer
 include("${CMAKE_CURRENT_LIST_DIR}/nblood_saf.cmake")
 file(GLOB blood_game CONFIGURE_DEPENDS "${blood_root}/blood/src/*.cpp")
 list(FILTER blood_game EXCLUDE REGEX "/(m32[^/]*|mapedit|startgtk[.]game|startwin[.]game|winbits|config|controls|menu|gamemenu|mirrors|screen|sound|loadsave|levels|actor|demo|view|player|blood)[.]cpp$")
+# Keep NBlood's resource lookup/lock on the game side. Only the bounded
+# immutable mip boundaries are shared, with pinned source verification.
+set(blood_classic_voxel_tile "${blood_root}/blood/src/tile.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${blood_classic_voxel_tile}")
+file(READ "${blood_classic_voxel_tile}" blood_classic_voxel_contents)
+string(REPLACE "\r\n" "\n" blood_classic_voxel_contents "${blood_classic_voxel_contents}")
+string(FIND "${blood_classic_voxel_contents}" "void qloadvoxel(" classic_voxel_begin)
+string(FIND "${blood_classic_voxel_contents}" "void CalcPicsiz(" classic_voxel_end)
+if(classic_voxel_begin LESS 0 OR classic_voxel_end LESS_EQUAL classic_voxel_begin)
+    message(FATAL_ERROR "Missing NBlood Classic KVX resource loader")
+endif()
+math(EXPR classic_voxel_length "${classic_voxel_end}-${classic_voxel_begin}")
+string(SUBSTRING "${blood_classic_voxel_contents}" ${classic_voxel_begin} ${classic_voxel_length} classic_voxel)
+string(SHA256 classic_voxel_hash "${classic_voxel}")
+if(NOT classic_voxel_hash STREQUAL "85886f289b079290c913566e2004f702311fc9a7998e3074677b21eb1ff1148a")
+    message(FATAL_ERROR "Revalidate NBlood Classic KVX resource loader before sharing")
+endif()
+string(REPLACE "${classic_voxel}" "#include \"${EDUKE_ROOT}/source/build/include/kvx_nblood_classic_client.inc\"\n\n"
+    blood_classic_voxel_contents "${blood_classic_voxel_contents}")
+set(blood_classic_voxel_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-classic-voxel-tile.cpp")
+file(CONFIGURE OUTPUT "${blood_classic_voxel_generated}" CONTENT "${blood_classic_voxel_contents}" @ONLY)
+list(REMOVE_ITEM blood_game "${blood_classic_voxel_tile}")
+list(APPEND blood_game "${blood_classic_voxel_generated}")
+
 file(GLOB blood_audio CONFIGURE_DEPENDS "${blood_root}/audiolib/src/*.cpp")
 # Immutable table extraction: exact checked-in NBlood input, all voice state remains local.
 set(adlib_source "${blood_root}/audiolib/src/driver_adlib.cpp")
@@ -378,6 +402,22 @@ static void destroy_window_resources()
         set(layer_contents "#include \"${EDUKE_ROOT}/source/build/include/android_touch_input.h\"\nbool NBloodAndroidUsesTouchControls();\n${layer_contents}")
         string(REPLACE "int mobile_halted = 0;" "vec2_t g_nbloodMenuPress;\nbool g_nbloodMenuTouchPending;\nint mobile_halted = 0;" layer_contents "${layer_contents}")
     elseif(layer STREQUAL "engine")
+        # NBlood DEF-file KVX path is byte-identical to source-built Build;
+        # its native RFF path remains the separate provider above.
+        string(FIND "${layer_contents}" "int32_t qloadkvx(" nb_def_kvx_begin)
+        string(FIND "${layer_contents}" "void vox_clearid(" nb_def_kvx_end)
+        if(nb_def_kvx_begin LESS 0 OR nb_def_kvx_end LESS_EQUAL nb_def_kvx_begin)
+            message(FATAL_ERROR "Missing pinned NBlood DEF KVX loader")
+        endif()
+        math(EXPR nb_def_kvx_length "${nb_def_kvx_end}-${nb_def_kvx_begin}")
+        string(SUBSTRING "${layer_contents}" ${nb_def_kvx_begin} ${nb_def_kvx_length} nb_def_kvx)
+        string(SHA256 nb_def_kvx_hash "${nb_def_kvx}")
+        if(NOT nb_def_kvx_hash STREQUAL "554596742f9b7c035fb4e2d1abfdd85f7777bdbfcad6821430eb3edb96b5329b")
+            message(FATAL_ERROR "Revalidate pinned NBlood DEF KVX loader before sharing")
+        endif()
+        string(REPLACE "${nb_def_kvx}" "#include \"${EDUKE_ROOT}/source/build/include/kvx_classic_client.inc\"\n\n"
+            layer_contents "${layer_contents}")
+
         # The pinned Build cold generation is shared; all actual arrays and startup
         # CRC / diagnostics / reciprocal and slope fill remain with this engine.
         file(SHA256 "${layer_source}" blood_engine_lookup_hash)

@@ -211,6 +211,26 @@ int main()
     assert(!EDukeKVXDecodeMip(invalid.data(),invalid.size(),KVXColumnMode::ClassicOffsets,&view));
     // Packed GL ignores X offsets as the original did.
     checkMip(invalid,KVXColumnMode::PackedGL);
+    // Packed GL can use the full unsigned XY-offset field. The unchanged
+    // Classic renderer consumes signed int16 offsets, so reject that unsafe
+    // Classic case before exposing it to the renderer.
+    constexpr int yy=128, zz=255;
+    size_t const xyLarge=24+8, slabLarge=xyLarge+2*(yy+1);
+    Bytes large(slabLarge);
+    w32(large,0,1); w32(large,4,yy); w32(large,8,zz);
+    w32(large,12,uint32_t(-453)); w32(large,16,923); w32(large,20,uint32_t(-1237));
+    w32(large,24,uint32_t(slabLarge-24));
+    for(int y=0;y<yy;++y)
+    {
+        w16(large,xyLarge+2*y,uint16_t(large.size()-slabLarge));
+        large.push_back(0);large.push_back(255);large.push_back(63);
+        for(int z=0;z<zz;++z)large.push_back(uint8_t(z));
+    }
+    w16(large,xyLarge+2*yy,uint16_t(large.size()-slabLarge));
+    w32(large,28,uint32_t(large.size()-24));
+    assert(!EDukeKVXDecodeMip(large.data(),large.size(),KVXColumnMode::ClassicOffsets,&view));
+    checkMip(large,KVXColumnMode::PackedGL);
+
     std::printf("PASS KVX %u exact slab-stream checks, %u truncated mips, 2-mode multi-mip/palette/tails\n",parity,truncations);
     return 0;
 }
