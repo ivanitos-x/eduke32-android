@@ -176,3 +176,47 @@ static void vorbisFillDecodeTable(codebook *c,int n,int tabn){
     }
   }
 }
+// Cold decode setup; all arrays are allocated by and remain owned by the caller.
+static int vorbisSort32a(const void *a,const void *b){
+  return ( **(ogg_uint32_t * const *)a>**(ogg_uint32_t * const *)b)-
+    ( **(ogg_uint32_t * const *)a<**(ogg_uint32_t * const *)b);
+}
+
+static void vorbisSortDecodeWords(ogg_uint32_t *codes, ogg_uint32_t **codep, int n){
+  for(int i=0;i<n;i++){
+    codes[i]=bitreverse(codes[i]);
+    codep[i]=codes+i;
+  }
+  qsort(codep,n,sizeof(*codep),vorbisSort32a);
+}
+
+static void vorbisBuildDecodeOrder(ogg_uint32_t *codes, ogg_uint32_t **codep, int n,
+                                    int *sortindex, ogg_uint32_t *codelist){
+  for(int i=0;i<n;i++){
+    int position=codep[i]-codes;
+    sortindex[position]=i;
+  }
+  for(int i=0;i<n;i++)
+    codelist[sortindex[i]]=codes[i];
+}
+
+static int vorbisBuildDecodeIndex(const static_codebook *s,const int *sortindex,int *dec_index){
+  int n=0;
+  for(int i=0;i<s->entries;i++)
+    if(s->lengthlist[i]>0)
+      dec_index[sortindex[n++]]=i;
+  return n;
+}
+
+static int vorbisBuildDecodeLengths(const static_codebook *s,const int *sortindex,
+                                     char *dec_codelengths,int *dec_maxlength){
+  int n=0;
+  *dec_maxlength=0;
+  for(int i=0;i<s->entries;i++)
+    if(s->lengthlist[i]>0){
+      dec_codelengths[sortindex[n++]]=s->lengthlist[i];
+      if(s->lengthlist[i]>*dec_maxlength)
+        *dec_maxlength=s->lengthlist[i];
+    }
+  return n;
+}

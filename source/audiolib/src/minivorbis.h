@@ -14473,14 +14473,9 @@ int vorbis_book_init_encode(codebook *c,const static_codebook *s){
   return(0);
 }
 
-static int sort32a(const void *a,const void *b){
-  return ( **(ogg_uint32_t * const *)a>**(ogg_uint32_t * const *)b)-
-    ( **(ogg_uint32_t * const *)a<**(ogg_uint32_t * const *)b);
-}
-
 /* decode codebook arrangement is more heavily optimized than encode */
 int vorbis_book_init_decode(codebook *c,const static_codebook *s){
-  int i,j,n=0,tabn;
+  int i,n=0,tabn;
   int *sortindex;
 
   memset(c,0,sizeof(*c));
@@ -14511,40 +14506,34 @@ int vorbis_book_init_decode(codebook *c,const static_codebook *s){
 
     if(codes==NULL)goto err_out;
 
-    for(i=0;i<n;i++){
-      codes[i]=bitreverse(codes[i]);
-      codep[i]=codes+i;
-    }
-
-    qsort(codep,n,sizeof(*codep),sort32a);
-
+#ifdef EDUKE_SHARED_VORBIS_CODEBOOKS
+    AndroidVorbis_SortDecodeWords(codes,codep,n);
+#else
+    vorbisSortDecodeWords(codes,codep,n);
+#endif
     sortindex=(int *)alloca(n*sizeof(*sortindex));
     c->codelist=(ogg_uint32_t *)_ogg_malloc(n*sizeof(*c->codelist));
-    /* the index is a reverse index */
-    for(i=0;i<n;i++){
-      int position=codep[i]-codes;
-      sortindex[position]=i;
-    }
-
-    for(i=0;i<n;i++)
-      c->codelist[sortindex[i]]=codes[i];
+#ifdef EDUKE_SHARED_VORBIS_CODEBOOKS
+    AndroidVorbis_BuildDecodeOrder(codes,codep,n,sortindex,c->codelist);
+#else
+    vorbisBuildDecodeOrder(codes,codep,n,sortindex,c->codelist);
+#endif
     _ogg_free(codes);
 
     c->valuelist=_book_unquantize(s,n,sortindex);
     c->dec_index=(int *)_ogg_malloc(n*sizeof(*c->dec_index));
 
-    for(n=0,i=0;i<s->entries;i++)
-      if(s->lengthlist[i]>0)
-        c->dec_index[sortindex[n++]]=i;
-
+#ifdef EDUKE_SHARED_VORBIS_CODEBOOKS
+    n=AndroidVorbis_BuildDecodeIndex(s,sortindex,c->dec_index);
+#else
+    n=vorbisBuildDecodeIndex(s,sortindex,c->dec_index);
+#endif
     c->dec_codelengths=(char *)_ogg_malloc(n*sizeof(*c->dec_codelengths));
-    c->dec_maxlength=0;
-    for(n=0,i=0;i<s->entries;i++)
-      if(s->lengthlist[i]>0){
-        c->dec_codelengths[sortindex[n++]]=s->lengthlist[i];
-        if(s->lengthlist[i]>c->dec_maxlength)
-          c->dec_maxlength=s->lengthlist[i];
-      }
+#ifdef EDUKE_SHARED_VORBIS_CODEBOOKS
+    n=AndroidVorbis_BuildDecodeLengths(s,sortindex,c->dec_codelengths,&c->dec_maxlength);
+#else
+    n=vorbisBuildDecodeLengths(s,sortindex,c->dec_codelengths,&c->dec_maxlength);
+#endif
 
     if(n==1 && c->dec_maxlength==1){
       /* special case the 'single entry codebook' with a single bit

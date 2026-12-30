@@ -61,6 +61,10 @@ static inline ogg_uint32_t bitreverse(ogg_uint32_t x){
 extern "C" {
 #endif
 
+void AndroidVorbis_SortDecodeWords(ogg_uint32_t *,ogg_uint32_t **,int);
+void AndroidVorbis_BuildDecodeOrder(ogg_uint32_t *,ogg_uint32_t **,int,int *,ogg_uint32_t *);
+int AndroidVorbis_BuildDecodeIndex(const static_codebook *,const int *,int *);
+int AndroidVorbis_BuildDecodeLengths(const static_codebook *,const int *,char *,int *);
 int AndroidVorbis_MakeWords(const char *lengths,long count,long sparsecount,ogg_uint32_t *words);
 void AndroidVorbis_ExpandBook(const static_codebook *book,int quantvals,float minimum,float delta,
                              const int *sparsemap,float *values);
