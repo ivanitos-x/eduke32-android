@@ -130,6 +130,17 @@ int main()
     assert(propagate(3,0,offsets,edges,2,100,out,queued,queue));
     assert(same(out[1],Bounds::full()));
 
+    // Room 1 processed high first; room 2 later admits a low opening.
+    // Room 3 needs the expanded low route.
+    std::size_t twoOffsets[]={0,2,3,4,4};
+    Edge twoRoutes[]={{1,{-1.,.2,1.,.8}}, {2,{-1.,-.8,1.,-.2}},
+                      {3,{-1.,-.9,1.,-.1}}, {1,Bounds::full()}};
+    Bounds twoOut[4]; std::uint8_t twoQueued[4]; std::size_t twoQueue[4];
+    assert(propagate(4,0,twoOffsets,twoRoutes,4,100,twoOut,twoQueued,twoQueue));
+    assert(twoOut[3].contains(0.,-.5));
+    assert(!propagate(4,0,twoOffsets,twoRoutes,4,3,twoOut,twoQueued,twoQueue));
+    for (auto b:twoOut) assert(same(b,Bounds::full()));
+
     std::size_t rays=0;
     // Cycle, disjoint paths, diamond widening and back-propagation.
     rays+=checkGraph({0,2,4,5,6,7},

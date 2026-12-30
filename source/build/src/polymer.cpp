@@ -24,6 +24,9 @@
 #include "android_polymer_frustum.h"
 #endif
 #include "android_engine_lookup.h"
+#if DIAGNOSTICS && defined(EDUKE_PORTAL_APERTURE_PROBE)
+#include "polymer_portal_geometry.h"
+#endif
 #include <algorithm>
 #endif
 
@@ -2404,6 +2407,174 @@ static bool polymer_makeMirrorProjection(_prplane const &mirror, GLfloat const (
 }
 #endif
 
+#if defined(__ANDROID__) && DIAGNOSTICS && defined(EDUKE_PORTAL_APERTURE_PROBE)
+// Strictly opt-in Debug-only shadow evaluation. No change to sectorqueue,
+// original angle filter, GPU query, wall or sprite rendering decisions.
+struct AndroidPortalApertureProbe
+{
+    size_t offsets[MAXSECTORS+1];
+    portal_aperture::Edge edges[MAXWALLS];
+    portal_aperture::Bounds bounds[MAXSECTORS];
+    uint8_t queued[MAXSECTORS];
+    size_t queue[MAXSECTORS];
+    int parentSector[MAXSECTORS], parentWall[MAXSECTORS], wallEdge[MAXWALLS];
+    uint32_t lastTick=0;
+    unsigned samples=0;
+
+    bool begin(int start)
+    {
+        if (!AndroidProbeEnabled() || depth || linkedRoomSeeds ||
+            linkedRoomCapture>=0 || linkedRoomSeedCount>1 || pr_nullrender ||
+            searchit==2 || start<0 || start>=numsectors ||
+            numsectors>MAXSECTORS || numwalls<0 || numwalls>MAXWALLS ||
+            samples>=24)
+            return false;
+#ifdef YAX_ENABLE
+        if (numyaxbunches) return false;
+#endif
+        uint32_t const now=timerGetTicks();
+        if (samples && uint32_t(now-lastTick)<2000u) return false;
+        lastTick=now;
+        ++samples;
+        for (int i=0;i<numsectors;++i) parentSector[i]=parentWall[i]=-1;
+        for (int i=0;i<numwalls;++i) wallEdge[i]=-1;
+        return true;
+    }
+
+    static bool wallInSector(int w,int se)
+    {
+        if (w<0 || w>=numwalls || se<0 || se>=numsectors) return false;
+        auto const &sec=sector[se];
+        int const first=sec.wallptr, end=first+sec.wallnum;
+        return first>=0 && end>=first && end<=numwalls && w>=first && w<end;
+    }
+
+    enum class Reason { Projected, Unseen, Exceptional, Invalid, Mismatch };
+
+    static portal_aperture::Bounds aperture(int current,int next,int w,
+                    portal_aperture::ViewTransform const &view,Reason &reason)
+    {
+        using namespace portal_aperture;
+        reason=Reason::Unseen;
+        auto *const mesh=prwalls[w];
+        // Unvisited walls may be stale. Never use them as evidence; their
+        // graph edge remains completely open in this diagnostic.
+        if (!bitmap_test(drawingstate,current) || !mesh || !mesh->flags.uptodate ||
+            mesh->flags.empty || !mesh->mask.buffer || mesh->mask.vertcount!=4)
+            return Bounds::full();
+        auto const &a=wall[w];
+        auto const &sec=sector[current], &other=sector[next];
+        reason=Reason::Exceptional;
+        // Polymer suppresses under/over walls across continuous parallax.
+        // Masked/translucent and special underover bits are also uncertain.
+        if ((a.cstat&48) || ((sec.ceilingstat|sec.floorstat|other.ceilingstat|other.floorstat)&1) ||
+            (mesh->underover & ~3) || sec.floorz==sec.ceilingz ||
+            other.floorz==other.ceilingz)
+            return Bounds::full();
+        reason=Reason::Invalid;
+        if (!wallInSector(a.point2,current) || !wallInSector(a.nextwall,next))
+            return Bounds::full();
+        auto const &b=wall[a.point2], &rev=wall[a.nextwall];
+        if (rev.nextwall!=w || rev.nextsector!=current || !wallInSector(rev.point2,next))
+            return Bounds::full();
+        auto const &revPoint2=wall[rev.point2];
+        if (rev.x!=b.x || rev.y!=b.y || revPoint2.x!=a.x || revPoint2.y!=a.y)
+            return Bounds::full();
+
+        BuildEndpoint aa{a.x,a.y,0,0,0,0},bb{b.x,b.y,0,0,0,0};
+        getzsofslope(current,aa.x,aa.y,&aa.currentCeiling,&aa.currentFloor);
+        getzsofslope(next,aa.x,aa.y,&aa.nextCeiling,&aa.nextFloor);
+        getzsofslope(current,bb.x,bb.y,&bb.currentCeiling,&bb.currentFloor);
+        getzsofslope(next,bb.x,bb.y,&bb.nextCeiling,&bb.nextFloor);
+        WorldPoint q[4];
+        reconstructMask(aa,bb,q);
+        reason=Reason::Mismatch;
+        for (int i=0;i<4;++i)
+        {
+            auto const &v=mesh->mask.buffer[i];
+            if (q[i].x!=v.x || q[i].y!=v.y || q[i].z!=v.z)
+                return Bounds::full();
+        }
+        reason=Reason::Projected;
+        return view.aperture(q);
+    }
+
+    void finish(int start, const GLfloat (&model)[16], const GLfloat (&projection)[16],
+                bool useAngles,const uint64_t (&angles)[MAXSECTORS],int visited)
+    {
+        using namespace portal_aperture;
+        ViewTransform const view(model,projection);
+        size_t count=0;
+        int projected=0, unseen=0, exceptional=0, invalid=0, mismatch=0, full=0;
+        for (int s=0;s<numsectors;++s)
+        {
+            offsets[s]=count;
+            auto const &sec=sector[s];
+            int const first=sec.wallptr,end=first+sec.wallnum;
+            if (first<0 || end<first || end>numwalls)
+            {
+                LOG_F(INFO,"Polymer aperture probe: aborted invalid sector wall range");
+                return;
+            }
+            for (int w=first;w<end;++w)
+            {
+                auto const &wal=wall[w];
+                int const next=wal.nextsector;
+                if (next<0 || (wal.cstat&32)) continue;
+                if (next>=numsectors || count>=MAXWALLS)
+                {
+                    LOG_F(INFO,"Polymer aperture probe: aborted invalid portal topology");
+                    return;
+                }
+                Reason reason=Reason::Unseen;
+                Bounds const a=aperture(s,next,w,view,reason);
+                switch (reason)
+                {
+                    case Reason::Projected: ++projected; break;
+                    case Reason::Unseen: ++unseen; break;
+                    case Reason::Exceptional: ++exceptional; break;
+                    case Reason::Invalid: ++invalid; break;
+                    case Reason::Mismatch: ++mismatch; break;
+                }
+                if (a.left==-1. && a.bottom==-1. && a.right==1. && a.top==1.) ++full;
+                wallEdge[w]=int(count);
+                edges[count++]={size_t(next),a};
+            }
+        }
+        offsets[numsectors]=count;
+        bool const complete=propagate(size_t(numsectors),size_t(start),offsets,edges,count,
+                    size_t(numwalls)*3,bounds,queued,queue);
+        int wouldReject=0;
+        if (complete)
+            for (int s=0;s<numsectors;++s)
+                if (bitmap_test(drawingstate,s) && bounds[s].isEmpty()) ++wouldReject;
+        LOG_F(INFO,"Polymer aperture SHADOW sample=%u start=%d pos=%d,%d,%d visited=%d edges=%u projected=%d full=%d unseen=%d exceptional=%d invalid=%d mismatch=%d complete=%d wouldReject=%d angles=%d GLquery=%d",
+            samples,start,globalposx,globalposy,globalposz,visited,unsigned(count),
+            projected,full,unseen,exceptional,invalid,mismatch,int(complete),wouldReject,
+            int(useAngles),int(glinfo.occlusionqueries));
+        constexpr int target=957;
+        if (target>=numsectors || sector[target].floorpicnum!=3825) return;
+        Bounds const t=bounds[target];
+        LOG_F(INFO,"Polymer aperture SHADOW target=%d floor=%d drawn=%d oldAngle=%llx predicted=%d bounds=%g,%g,%g,%g",
+            target,int(sector[target].floorpicnum),int(bitmap_test(drawingstate,target)),
+            static_cast<unsigned long long>(useAngles?angles[target]:0),int(complete&&!t.isEmpty()),
+            t.left,t.bottom,t.right,t.top);
+        // Record the actual queue's parent chain (not a guessed traversal).
+        for (int hop=0,cur=target;hop<12 && cur>=0 && cur!=start;++hop)
+        {
+            int const w=parentWall[cur],prev=parentSector[cur];
+            if (w<0 || w>=numwalls || prev<0 || prev>=numsectors) break;
+            int const e=wallEdge[w];
+            Bounds const a=e>=0 && size_t(e)<count?edges[e].aperture:Bounds::full();
+            LOG_F(INFO,"Polymer aperture SHADOW targetPath=%d -> %d wall=%d bounds=%g,%g,%g,%g",
+                prev,cur,w,a.left,a.bottom,a.right,a.top);
+            cur=prev;
+        }
+    }
+};
+static AndroidPortalApertureProbe androidPortalApertureProbe;
+#endif
+
 static void         polymer_displayrooms(const int16_t dacursectnum)
 {
 #ifdef __ANDROID__
@@ -2419,6 +2590,9 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     uint64_t portalAngles[MAXSECTORS]{};
     bool const usePortalAngles = depth == 0 && linkedRoomSeedCount <= 1 &&
                                  polymer_androidPortalAngles(dacursectnum, portalAngles);
+#if DIAGNOSTICS && defined(EDUKE_PORTAL_APERTURE_PROBE)
+    bool const samplePortalAperture=androidPortalApertureProbe.begin(dacursectnum);
+#endif
 #endif
     usectorptr_t      sec;
     int32_t         i;
@@ -2496,6 +2670,11 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 
     buildgl_setDisabled(GL_DEPTH_TEST);
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+#if defined(__ANDROID__) && DIAGNOSTICS && defined(EDUKE_PORTAL_APERTURE_PROBE)
+    if (samplePortalAperture)
+        LOG_F(INFO,"Polymer aperture SHADOW drawSky tile=%d pal=%d shade=%d pan=%u,%u",
+              int(cursky),int(curskypal),int(curskyshade),unsigned(androidSkyXPanning),unsigned(androidSkyYPanning));
+#endif
     polymer_drawsky(cursky, curskypal, curskyshade);
     buildgl_setEnabled(GL_DEPTH_TEST);
 
@@ -2798,6 +2977,17 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
 #endif
                 if (result || !doquery)
                 {
+#if defined(__ANDROID__) && DIAGNOSTICS && defined(EDUKE_PORTAL_APERTURE_PROBE)
+                    if (samplePortalAperture)
+                    {
+                        int const w=sec->wallptr+i,next=wall[w].nextsector;
+                        if (next>=0 && next<numsectors)
+                        {
+                            androidPortalApertureProbe.parentWall[next]=w;
+                            androidPortalApertureProbe.parentSector[next]=sectorqueue[front];
+                        }
+                    }
+#endif
                     sectorqueue[back++] = wall[sec->wallptr + i].nextsector;
                     bitmap_set(drawingstate, wall[sec->wallptr + i].nextsector);
                 }
@@ -2813,6 +3003,15 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
         front++;
     }
 
+#if defined(__ANDROID__) && DIAGNOSTICS && defined(EDUKE_PORTAL_APERTURE_PROBE)
+    if (samplePortalAperture)
+    {
+        androidPortalApertureProbe.finish(dacursectnum,localmodelviewmatrix,
+                localprojectionmatrix,usePortalAngles,portalAngles,front);
+        LOG_F(INFO,"Polymer aperture SHADOW nextSky tile=%d pal=%d shade=%d pan=%u,%u",
+              int(cursky),int(curskypal),int(curskyshade),unsigned(androidSkyXPanning),unsigned(androidSkyYPanning));
+    }
+#endif
 #if defined(__ANDROID__) && DIAGNOSTICS
     if (measureView)
     {
