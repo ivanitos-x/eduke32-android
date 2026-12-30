@@ -23,6 +23,17 @@ foreach(unit vfs kplib common)
         if(NOT grp_vfs_hash STREQUAL "41f4c5fe164bdc48bf5d874fbf3025a8398653d17f7c9d61a2b491f66b83f20e")
             message(FATAL_ERROR "Revalidate pinned NBlood GRP directory source before sharing")
         endif()
+        # Return success only after the ZIP directory has been committed.
+        set(zip_mount_original [=[            kzaddstack(zfn);
+            Xfree(zfn);
+            return MAXGROUPFILES;]=])
+        string(FIND "${body}" "${zip_mount_original}" zip_mount_pos)
+        if(zip_mount_pos LESS 0)
+            message(FATAL_ERROR "NBlood ZIP mount result adaptation did not match pinned source")
+        endif()
+        string(REPLACE "${zip_mount_original}" [=[            int32_t const mountResult = kzaddstack(zfn);
+            Xfree(zfn);
+            return mountResult < 0 ? -1 : MAXGROUPFILES;]=] body "${body}")
         string(REPLACE "else if (arraygrp[handle] == GRP_ZIP)"
             "else if (arraygrp[handle] == GRP_ZIP && kzcurhand == handle)" body "${body}")
         if(NOT body MATCHES "GRP_ZIP && kzcurhand == handle")

@@ -531,9 +531,9 @@ int initgroupfile(const char *filename)
         {
             kclose_grp(numgroupfiles);
 
-            kzaddstack(zfn);
+            int32_t const mountResult = kzaddstack(zfn);
             Xfree(zfn);
-            return MAXGROUPFILES;
+            return mountResult < 0 ? -1 : MAXGROUPFILES;
         }
         klseek_grp(numgroupfiles,0,BSEEK_SET);
 
