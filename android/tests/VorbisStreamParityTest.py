@@ -12,7 +12,8 @@ build = root / 'source/build'
 jni = root / 'android/app/jni'
 tables = Path(sys.argv[1]).resolve(strict=True)
 compiler = sys.argv[2] if len(sys.argv) > 2 else 'cl'
-reference_commit = '0195583ad'
+reference_commit = sys.argv[3] if len(sys.argv) > 3 else '0195583ad'
+shared_reference = len(sys.argv) > 3
 fixture = Path(__file__).with_suffix('.cpp')
 
 with tempfile.TemporaryDirectory() as directory:
@@ -22,6 +23,8 @@ with tempfile.TemporaryDirectory() as directory:
     reference_files = ['source/audiolib/src/' + name for name in
                        ('minivorbis.h', 'ogg_framing_client.inc', 'ogg_framing_api.h')]
     reference_files.append('android/app/jni/core_ogg_framing.cpp')
+    if shared_reference:
+        reference_files.append('android/app/jni/core_vorbis_psy.cpp')
     for path in reference_files:
         data = subprocess.check_output(['git', 'show', f'{reference_commit}:{path}'], cwd=root)
         (reference / Path(path).name).write_bytes(data)
@@ -40,7 +43,16 @@ with tempfile.TemporaryDirectory() as directory:
                str(jni / 'core_ogg_crc.cpp'), '/DEDUKE_SHARED_VORBIS_CODEBOOKS',
                str(jni / 'core_vorbis_codebooks.cpp'), '/DEDUKE_SHARED_OGG_FRAMING',
                '/DEDUKE_SHARED_OGG_BITWRITER', str(jni / 'core_ogg_bitwriter.cpp')]
-    compile_fixture(reference, [*shipped, str(reference / 'core_ogg_framing.cpp')])
+    reference_args = [*shipped, str(reference / 'core_ogg_framing.cpp')]
+    if shared_reference:
+        reference_args += [
+            '/DEDUKE_SHARED_VORBIS_PCM', str(jni / 'core_vorbis_synthesis.cpp'),
+            '/DEDUKE_SHARED_VORBIS_PSY', str(reference / 'core_vorbis_psy.cpp'),
+            str(jni / 'core_vorbis_tone_setup.cpp'), '/DEDUKE_SHARED_VORBIS_LPC',
+            str(jni / 'core_vorbis_floor.cpp'), '/DEDUKE_SHARED_VORBIS_FLOOR',
+            str(jni / 'core_vorbis_lpc.cpp'), '/DEDUKE_SHARED_VORBIS_STATICBOOK',
+            str(jni / 'core_vorbis_staticbook.cpp')]
+    compile_fixture(reference, reference_args)
     compile_fixture(stage, [*shipped, str(jni / 'core_ogg_framing.cpp'),
                             '/DEDUKE_SHARED_VORBIS_PCM', str(jni / 'core_vorbis_synthesis.cpp'),
                             '/DEDUKE_SHARED_VORBIS_PSY', str(jni / 'core_vorbis_psy.cpp'),
