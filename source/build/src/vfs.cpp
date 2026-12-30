@@ -973,7 +973,7 @@ void kclose_internal(int32_t handle, const uint8_t *arraygrp, intptr_t *arrayhan
     if (handle < 0) return;
     if (arraygrp[handle] == GRP_FILESYSTEM) Bclose(arrayhan[handle]);
 #ifdef WITHKPLIB
-    else if (arraygrp[handle] == GRP_ZIP)
+    else if (arraygrp[handle] == GRP_ZIP && kzcurhand == handle)
     {
         kzclose();
         kzcurhand = -1;
