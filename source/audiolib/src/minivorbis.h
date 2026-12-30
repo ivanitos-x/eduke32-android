@@ -9777,11 +9777,6 @@ void _vp_psy_init(vorbis_look_psy *p,vorbis_info_psy *vi,
 
   /* set up the lookups for a given blocksize and sample rate */
 
-#ifdef EDUKE_SHARED_VORBIS_PSY
-  AndroidVorbis_FillPsyLookup(p->ath, p->bark, p->octave, ATH, n, rate, p->shiftoc,
-                             vi->noisewindowlomin, vi->noisewindowhimin,
-                             vi->noisewindowlo, vi->noisewindowhi);
-#else
   for(i=0,j=0;i<MAX_ATH-1;i++){
     int endpos=rint(fromOC((i+1)*.125-2.)*2*n/rate);
     float base=ATH[i];
@@ -9813,7 +9808,6 @@ void _vp_psy_init(vorbis_look_psy *p,vorbis_info_psy *vi,
 
   for(i=0;i<n;i++)
     p->octave[i]=toOC((i+.25f)*.5*rate/n)*(1<<(p->shiftoc+1))+.5f;
-#endif
 
   p->tonecurves=setup_tone_curves(vi->toneatt,rate*.5/n,n,
                                   vi->tone_centerboost,vi->tone_decay);

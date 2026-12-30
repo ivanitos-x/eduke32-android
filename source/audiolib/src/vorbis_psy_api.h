@@ -26,7 +26,3 @@ extern "C" void AndroidVorbis_ToneMask(const VorbisPsyToneView *p, float *logfft
 extern "C" void AndroidVorbis_PsyMix(int n, float *noise, float *tone, int offset_select,
                                      float *logmask, float *mdct, float *logmdct,
                                      float toneatt, float cx, const float *noiseoffset, float noisemaxsupp);
-
-extern "C" void AndroidVorbis_FillPsyLookup(float *ath, long *bark, long *octave,
-                                            const float *athTable, int n, long rate, long shiftoc,
-                                            int lowMin, int highMin, float lowWindow, float highWindow);
