@@ -1770,6 +1770,46 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
         voxel_contents "${voxel_contents}")
     string(REPLACE "int32_t polymost_voxdraw(" "#include \"${EDUKE_ROOT}/source/build/include/polymer_voxel_draw.inc\"\nint32_t polymost_voxdraw("
         voxel_contents "${voxel_contents}")
+    # NBlood has the same packed first-mip GL consumer as Build, as well as
+    # a separate RFF-backed buffer entry point. Preserve the latter's model
+    # construction and cleanup; only replace the duplicated raw KVX decode.
+    string(FIND "${voxel_contents}" "static int32_t loadkvx(" kvx_file_begin)
+    string(FIND "${voxel_contents}" "static int32_t loadkv6(" kvx_file_end)
+    string(FIND "${voxel_contents}" "voxmodel_t *loadkvxfrombuf(" kvx_buf_begin)
+    if(kvx_file_begin LESS 0 OR kvx_file_end LESS_EQUAL kvx_file_begin
+       OR kvx_buf_begin LESS 0)
+        message(FATAL_ERROR "Missing pinned NBlood KVX loader")
+    endif()
+    math(EXPR kvx_file_length "${kvx_file_end}-${kvx_file_begin}")
+    string(SUBSTRING "${voxel_contents}" ${kvx_file_begin} ${kvx_file_length} kvx_file)
+    string(SUBSTRING "${voxel_contents}" ${kvx_buf_begin} -1 kvx_buf_suffix)
+    string(FIND "${kvx_buf_suffix}" "    voxmodel_t *const vm = vox2poly();" kvx_buf_end)
+    string(FIND "${kvx_buf_suffix}" "    return vm;" kvx_cleanup_end)
+    if(kvx_buf_end LESS 0 OR kvx_cleanup_end LESS_EQUAL kvx_buf_end)
+        message(FATAL_ERROR "Missing pinned NBlood KVX buffer body")
+    endif()
+    string(SUBSTRING "${kvx_buf_suffix}" 0 ${kvx_buf_end} kvx_buf)
+    math(EXPR kvx_cleanup_length "${kvx_cleanup_end}+14-${kvx_buf_end}")
+    string(SUBSTRING "${kvx_buf_suffix}" ${kvx_buf_end} ${kvx_cleanup_length} kvx_cleanup)
+    string(SHA256 kvx_file_hash "${kvx_file}")
+    string(SHA256 kvx_buf_hash "${kvx_buf}")
+    string(SHA256 kvx_cleanup_hash "${kvx_cleanup}")
+    if(NOT kvx_file_hash STREQUAL "cbf004a1f5e8d6bf95840c260cfe172255bae0b4b27ecf3afcd970dafe8ec501"
+       OR NOT kvx_buf_hash STREQUAL "495efe17169911ff0dc2ae637896cb7fe5bd3a18723ca8677e9c56895c14a8eb"
+       OR NOT kvx_cleanup_hash STREQUAL "f214719b56360f291a3e041335c7907ba41652b51b0a31b32fe5111f2617befe")
+        message(FATAL_ERROR "Revalidate NBlood raw KVX loaders before sharing")
+    endif()
+    string(REPLACE "${kvx_file}" "#include \"${EDUKE_ROOT}/source/build/include/kvx_gl_client.inc\"\n\n"
+        voxel_contents "${voxel_contents}")
+    string(REPLACE "${kvx_buf}" [=[voxmodel_t *loadkvxfrombuf(const char *kvxbuffer, int32_t length)
+{
+    if (loadKVXMemoryForGL(reinterpret_cast<uint8_t const *>(kvxbuffer), length) != 0)
+        return NULL;
+
+]=] voxel_contents "${voxel_contents}")
+    string(REPLACE "    Xfree(buffer);\n" "" kvx_cleanup_shared "${kvx_cleanup}")
+    string(REPLACE "${kvx_cleanup}" "${kvx_cleanup_shared}" voxel_contents "${voxel_contents}")
+
     set(voxel_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-voxmodel.cpp")
     file(CONFIGURE OUTPUT "${voxel_generated}" CONTENT "${voxel_contents}" @ONLY)
     set_property(SOURCE "${voxel_generated}" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_VOXEL_BITMAP=1 EDUKE_SHARED_VOXEL_FACES=1 EDUKE_SHARED_VOXEL_MESH=1)

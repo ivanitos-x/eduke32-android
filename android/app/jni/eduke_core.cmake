@@ -88,7 +88,7 @@ target_sources(eduke_core PRIVATE core_voxel_bitmap.cpp)
 target_sources(eduke_core PRIVATE core_voxel_faces.cpp)
 target_sources(eduke_core PRIVATE core_voxel_mesh.cpp core_kvx_decoder.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/voxmodel.cpp"
-    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_VOXEL_BITMAP=1 EDUKE_SHARED_VOXEL_FACES=1 EDUKE_SHARED_VOXEL_MESH=1)
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_VOXEL_BITMAP=1 EDUKE_SHARED_VOXEL_FACES=1 EDUKE_SHARED_VOXEL_MESH=1 EDUKE_SHARED_KVX_DECODER=1)
 target_link_libraries(eduke_core PRIVATE SDL2 m)
 
 add_library(eduke_colmatch_adapter OBJECT colmatch_adapter.cpp)

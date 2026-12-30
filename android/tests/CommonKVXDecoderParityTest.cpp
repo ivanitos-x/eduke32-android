@@ -212,4 +212,5 @@ int main()
     // Packed GL ignores X offsets as the original did.
     checkMip(invalid,KVXColumnMode::PackedGL);
     std::printf("PASS KVX %u exact slab-stream checks, %u truncated mips, 2-mode multi-mip/palette/tails\n",parity,truncations);
+    return 0;
 }

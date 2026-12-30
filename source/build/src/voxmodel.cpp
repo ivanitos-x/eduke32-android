@@ -636,6 +636,9 @@ static int32_t loadvox(const char *filnam)
     return 0;
 }
 
+#ifdef EDUKE_SHARED_KVX_DECODER
+#include "kvx_gl_client.inc"
+#else
 static int32_t loadkvx(const char *filnam)
 {
     const buildvfs_kfd fil = kopen4load(filnam, 0);
@@ -728,6 +731,8 @@ static int32_t loadkvx(const char *filnam)
 
     return 0;
 }
+
+#endif
 
 static int32_t loadkv6(const char *filnam)
 {
