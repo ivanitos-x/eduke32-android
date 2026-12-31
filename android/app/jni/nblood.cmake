@@ -1155,19 +1155,23 @@ void viewDrawScreen(void)
         if(inspector_hook LESS 0)
             message(FATAL_ERROR "Missing NBlood tile inspector primary-camera hook")
         endif()
-        set(held_draw_hook "        DrawMirrors(cX, cY, cZ, cA, q16horiz + fix16_from_int(defaultHoriz) + deliriumPitchI, gInterpolate, bLink && !VanillaMode() ? gViewIndex : -1);")
+        # The primary view may redraw rooms up to 32 times (RORHACK). Update
+        # the held light once before entering that retry loop, not per pass.
+        set(held_draw_hook "        ClearGotSectorSectorFX();\nRORHACK:")
         string(FIND "${source_contents}" "${held_draw_hook}" held_draw_index)
         if(held_draw_index LESS 0)
             message(FATAL_ERROR "Missing NBlood held proximity primary render hook")
         endif()
         string(REPLACE "${held_draw_hook}" [=[#ifdef POLYMER
-        NBloodUpdateHeldProxLight(heldProxVisible && !isCamera
+        if (heldProxVisible)
+            NBloodUpdateHeldProxLight(!isCamera
 #ifdef NOONE_EXTENSIONS
-            && gView->sceneQav < 0
+                && gView->sceneQav < 0
 #endif
-            ? gView : nullptr, (int)totalclock);
+                ? gView : nullptr, (int)totalclock);
 #endif
-        DrawMirrors(cX, cY, cZ, cA, q16horiz + fix16_from_int(defaultHoriz) + deliriumPitchI, gInterpolate, bLink && !VanillaMode() ? gViewIndex : -1);]=] source_contents "${source_contents}")
+        ClearGotSectorSectorFX();
+RORHACK:]=] source_contents "${source_contents}")
         # Retail CRC does not guarantee the optional widescreen pack exists.
         string(REPLACE "    if ((blood_globalflags&BLOOD_FORCE_WIDELOADSCREEN)"
             [=[    auto const hasTile = [](int id) { return tilesiz[id].x > 0 && tilesiz[id].y > 0; };
