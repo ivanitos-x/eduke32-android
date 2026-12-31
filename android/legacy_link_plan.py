@@ -34,6 +34,9 @@ CURRENT_MAIN_UNITS = (
     # Existing per-client wrappers preserve allocator and public API ownership.
     'android/app/jni/core_sjson_adapter.cpp', 'android/app/jni/core_miniz_adapter.c',
     'android/app/jni/core_stbtt_adapter.cpp', 'android/app/jni/core_md4_adapter.cpp',
+    # Exact current337 normalized code/data/relocation proof; retain Ex game-common/timer.
+    'build/src/common.cpp', 'build/src/glbuild.cpp', 'build/src/osd.cpp', 'build/src/timer.cpp',
+    'audiolib/src/midi.cpp', 'audiolib/src/xa.cpp', 'android/app/jni/core_hash_adapter.cpp',
 )
 # An archived main implementation either disappears into core, or is
 # replaced by a current client-local adapter for the core implementation.
@@ -200,8 +203,31 @@ def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=Fals
         raise ValueError(f'{game}: missing no-undefined linker guard')
     if 'main-core_md4_adapter.cpp.o' in by_name:
         raise ValueError(f'{game}: stale/ambiguous android/app/jni/core_md4_adapter.cpp: archived alias')
+    source_map={norm(k):norm(v) for k,v in (sources or {}).items()}
+    aliases={'hash-main.o':'android/app/jni/core_hash_adapter.cpp','fixed-osd.cpp-main.o':'build/src/osd.cpp','main-xa.cpp.o':'audiolib/src/xa.cpp'}
+    for alias,source in aliases.items():
+        if alias in by_name:raise ValueError(f'{game}: stale/ambiguous {source}: archived alias')
+    if 'main.o' in by_name:
+        raise ValueError(f'{game}: stale/ambiguous build/src/glbuild.cpp: archived alias')
     for source,expected in current_main_objects(rows).items():
-        candidates=by_name.get(source.rsplit('/',1)[-1]+'.o',[])
+        name=source.rsplit('/',1)[-1]+'.o'
+        candidates=by_name.get(name,[])
+        # Exhumed owns game-specific common.cpp/timer.cpp independently of
+        # Build's implementation. Do not confuse their identical basenames.
+        if game=='exhumed' and source in ('build/src/common.cpp','build/src/timer.cpp'):
+            if sources is None:
+                archive_dirs={norm(t).rsplit('/',1)[0] for t in objects
+                              if posixpath.basename(posixpath.dirname(norm(t)))=='exhumed-android-objects'}
+                if len(archive_dirs)!=1 or not next(iter(archive_dirs)).endswith('/android/build/repro168/migration/exhumed-android-objects'):
+                    raise ValueError(f'{game}: missing/ambiguous pinned game-object archive: {archive_dirs}')
+                game_candidates=[t for t in candidates if norm(t)==next(iter(archive_dirs))+'/'+name]
+            else:
+                if legacy_reference is None:raise ValueError(f'{game}: missing pinned source for {name}')
+                legacy_source=norm(legacy_reference)+'/exhumed/src/'+name[:-2]
+                game_candidates=[t for t in candidates if source_map.get(norm(t))==legacy_source
+                                 and (session_stage is None or norm(t)==norm(session_stage)+'/objects/exhumed/'+name)]
+            if len(game_candidates)!=1:raise ValueError(f'{game}: missing/ambiguous game-specific {name}: {game_candidates}')
+            candidates=[t for t in candidates if t not in game_candidates]
         if len(candidates)!=1 or norm(candidates[0])!=expected:
             raise ValueError(f'{game}: stale/ambiguous {source}: {candidates}; expected {expected}')
     for name,expected in shared_build_routes(rows).items():
@@ -210,7 +236,6 @@ def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=Fals
         candidates=by_name.get(expected.rsplit('/',1)[-1],[])
         if len(candidates)!=1 or norm(candidates[0])!=expected:
             raise ValueError(f'{game}: stale/ambiguous state adapter for {name}: {candidates}; expected {expected}')
-    source_map={norm(k):norm(v) for k,v in (sources or {}).items()}
     def unique(names):
         candidates=[t for name in names for t in by_name.get(name,[])]
         if len(candidates)!=1:raise ValueError(f'{game}: missing/ambiguous game adapter {names}: {candidates}')

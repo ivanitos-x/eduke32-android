@@ -161,10 +161,10 @@ def main():
                 assert tok.startswith("-"),tok
                 result.append(tok);continue
             old=Path(tok);name=old.name;oldnorm=norm(old)
-            if "CMakeFiles/eduke_core.dir/" in oldnorm:
+            if "cmakefiles/eduke_core.dir/" in oldnorm.casefold():
                 assert name=="pcm_adapter.cpp.o"
                 result.append(obj(row_for("pcm_adapter.cpp","core")));continue
-            if "CMakeFiles/main.dir/" in oldnorm:
+            if "cmakefiles/main.dir/" in oldnorm.casefold():
                 assert name.endswith(".o")
                 unit=name[:-2]
                 suffix=None
