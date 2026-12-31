@@ -55,6 +55,14 @@ for game in ('redneck','exhumed'):
         reject(game,tokens,'Missing current state adapters',rows=[r for r in rows if r!=row])
         reject(game,tokens,'adapter row',rows=[*rows,row])
         reject(game,tokens,'adapter row',rows=[dict(r,directory=str(base/'old')) if r==row else r for r in rows])
+    # Exact current Build resource/Classic primitives are now required.
+    for unit in ('2d.cpp','a-c.cpp','cache1d.cpp','hightile.cpp'):
+        actual=next(t for t in tokens if norm(t).endswith('/'+unit+'.o'))
+        stale=str(base/'archived'/(unit+'.o'))
+        reason='stale/ambiguous build/src/'+unit
+        reject(game,[stale if t==actual else t for t in tokens],reason)
+        reject(game,[t for t in tokens if t!=actual],reason)
+        reject(game,[*tokens,stale],reason)
     # A different directory with the same current source basename is stale.
     fmt=next(t for t in tokens if t.replace('\\','/').endswith('/formats.cpp.o'))
     reject(game,[t if t!=fmt else str(base/'archived/formats.cpp.o') for t in tokens],'stale/ambiguous audiolib/src/formats.cpp')
