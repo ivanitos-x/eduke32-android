@@ -1,0 +1,154 @@
+--- a/source/exhumed/src/menu.cpp
++++ b/source/exhumed/src/menu.cpp
+@@ -1,6 +1,9 @@
+ #include "android_runtime_options.h"
+ #include "android_menu_video_settings.h"
+ #include "android_cheats.h"
++#include "android_touch_settings.h"
++extern CoreInput::TouchSettingsOwner &ExhumedTouchOwner();
++extern void ExhumedSetSensitivityPage(bool);
+ #include "osdcmds.h"
+ extern "C" void AndroidShowKeyboard(int);
+ extern "C" void AndroidOpenControlLayout();
+@@ -2323,6 +2326,132 @@
+         AndroidCheatInvoke(ExhumedCheatCapabilities,rows[choice]->id,&inLevel,ExhumedCheatAllowed,ExhumedCheatExecute);
+ }
+ 
++struct ExhumedTouchPage
++{
++    static constexpr int count=6;
++    static constexpr CoreInput::TouchAxis axes[4]={CoreInput::TouchAxis::Forward,
++        CoreInput::TouchAxis::Strafe,CoreInput::TouchAxis::Pitch,CoreInput::TouchAxis::Yaw};
++    CoreInput::TouchSettings settings;
++    int previewRow=-1,previewStep=-1;
++};
++float ExhumedTouchValue(ExhumedTouchPage const &page,int row)
++{
++    if(page.previewRow==row && page.previewStep>=0) return 1.f+.5f*page.previewStep;
++    switch(row) {
++    case 0:return page.settings.axes.forward;
++    case 1:return page.settings.axes.strafe;
++    case 2:return page.settings.axes.pitch;
++    case 3:return page.settings.axes.yaw;
++    default:return 5.f;
++    }
++}
++AndroidMenuHitBox ExhumedTouchRow(const void *,int row)
++{
++    int const y=kPageTop+row*PageStep(ExhumedTouchPage::count)-4;
++    return {40,y,280,y+PageStep(ExhumedTouchPage::count),row>=0 && row<ExhumedTouchPage::count};
++}
++AndroidMenuSliderRange ExhumedTouchSlider(const void *context,int row)
++{
++    auto const &page=*static_cast<ExhumedTouchPage const *>(context);
++    if(row<0 || row>=4)return {};
++    return {CoreInput::touchSliderIndex(ExhumedTouchValue(page,row)),CoreInput::TouchSliderSteps-1};
++}
++void DrawTouchSensitivity(ExhumedTouchPage const &page,int selected)
++{
++    static char const *const rows[]={"RUNNING","STRAFING","LOOKING","TURNING","INVERT","BACK"};
++    ExhumedDrawMenuBackdrop();
++    DrawPlasma(true,kPageTop+selected*PageStep(page.count)+4);
++    DrawPageText(58,"SENSITIVITY",-12);
++    for(int i=0;i<page.count;++i)
++    {
++        int const y=kPageTop+i*PageStep(page.count),shade=i==selected?-24:8;
++        if(i>=4)
++        {
++            if(i==4)
++            {
++                myprintext(48,y,rows[i],shade);
++                char const *value=page.settings.inverted(false)?"ON":"OFF";
++                myprintext(272-MyGetStringWidth(value),y,value,shade);
++            }
++            else DrawPageText(y,rows[i],shade);
++            continue;
++        }
++        myprintext(48,y,rows[i],shade);
++        auto const track=AndroidMenuSliderLayout(ExhumedTouchRow(&page,i),ExhumedTouchSlider(&page,i));
++        for(int step=0;step<=CoreInput::TouchSliderSteps-1;++step)
++            myprintext(track.left+(track.right-track.left)*step/(CoreInput::TouchSliderSteps-1),y,".",shade);
++        myprintext(track.knob-MyGetStringWidth("O")/2,y,"O",shade);
++        char value[16];
++        Bsnprintf(value,sizeof(value),"%.2F",double(ExhumedTouchValue(page,i)));
++        myprintext(272-MyGetStringWidth(value),y,value,shade);
++    }
++    videoNextPage();
++}
++void RunTouchSensitivity()
++{
++    auto &owner=ExhumedTouchOwner();
++    ExhumedTouchPage page;
++    AndroidMenuDragState gesture;
++    int selected=0;
++    KB_FlushKeyboardQueue();
++    KB_ClearKeysDown();
++    ExhumedSetSensitivityPage(true);
++    struct PageExit { ~PageExit(){ ExhumedSetSensitivityPage(false); } } exit;
++    while(true)
++    {
++        HandleAsync();
++        ExhumedProcessVideoChange();
++        page.settings=owner.snapshot();
++        DrawTouchSensitivity(page,selected);
++        if(MenuKey(sc_Escape))return;
++        if(MenuKey(sc_UpArrow))selected=AndroidMenuMove(page.count,selected,AndroidMenuMovement::Previous,nullptr,PageEntryActive);
++        if(MenuKey(sc_DownArrow))selected=AndroidMenuMove(page.count,selected,AndroidMenuMovement::Next,nullptr,PageEntryActive);
++        int const direction=int(MenuKey(sc_RightArrow))-int(MenuKey(sc_LeftArrow));
++        if(direction && selected<4)owner.step(page.axes[selected],direction);
++        else if(direction && selected==4)owner.setInvert(page.settings.inverted(false)?CoreInput::TouchInvert::Normal:CoreInput::TouchInvert::Inverted);
++        if(MenuKey(sc_Return) || MenuKey(sc_Space))
++        {
++            if(selected==5)return;
++            if(selected==4)owner.setInvert(page.settings.inverted(false)?CoreInput::TouchInvert::Normal:CoreInput::TouchInvert::Inverted);
++        }
++        AndroidMenuPointer pointer;
++        while(AndroidMenuTakePointer(pointer))
++        {
++            if(pointer.phase==3){page.previewRow=page.previewStep=-1;}
++            if(ydim<=0) { gesture={};page.previewRow=page.previewStep=-1;continue; }
++            int const x=160+scale(int(pointer.x*320.f)-160,xdim*3,ydim*4);
++            int const y=int(pointer.y*200.f);
++            auto const result=AndroidMenuListGesture(gesture,pointer.phase,x,y,page.count,0,false,&page,ExhumedTouchRow,ExhumedTouchSlider);
++            if(result.focus>=0)selected=result.focus;
++            if(result.sliderStep>=0 && result.focus>=0 && result.focus<4)
++            {
++                if(pointer.phase==2)
++                    owner.setStep(page.axes[result.focus],result.sliderStep);
++                else {page.previewRow=result.focus;page.previewStep=result.sliderStep;}
++            }
++            if(pointer.phase==2 || pointer.phase==3)page.previewRow=page.previewStep=-1;
++            if(result.activate)
++            {
++                if(selected==5)return;
++                if(selected==4)owner.setInvert(owner.snapshot().inverted(false)?CoreInput::TouchInvert::Normal:CoreInput::TouchInvert::Inverted);
++                else if(selected<4)
++                    owner.step(page.axes[selected],x<ExhumedTouchRow(&page,selected).left+134?-1:1);
++            }
++        }
++    }
++}
++void RunTouchSetup()
++{
++    char const *const rows[]={"SENSITIVITY","ARRANGE BUTTONS","BACK"};
++    while(true)
++    {
++        int const row=ChoosePage("TOUCH SETUP",rows,ARRAY_SIZE(rows));
++        if(row==0)RunTouchSensitivity();
++        else if(row==1)AndroidOpenControlLayout();
++        else return;
++    }
++}
++
+ void RunOptionsPage(bool inLevel)
+ {
+     int count;
+@@ -2388,7 +2517,7 @@
+                 break;
+             }
+             case AndroidMenuItem::Sound: RunSoundPage(); break;
+-            case AndroidMenuItem::TouchSetup: AndroidOpenControlLayout(); break;
++            case AndroidMenuItem::TouchSetup: RunTouchSetup(); break;
+             case AndroidMenuItem::Cheats: RunCheatsPage(inLevel);break;
+             default: break;
+         }

@@ -13,11 +13,13 @@ stubs={
 enum SDL_Scancode {SDL_SCANCODE_UP,SDL_SCANCODE_DOWN,SDL_SCANCODE_LEFT,SDL_SCANCODE_RIGHT,
 SDL_SCANCODE_RETURN,SDL_SCANCODE_ESCAPE};
 enum {SDL_FINGERUP,SDL_FINGERDOWN,SDL_FINGERMOTION,SDL_KEYDOWN,SDL_KEYUP,SDL_PRESSED,SDL_RELEASED};
-struct SDL_Event {int type; struct {float x,y;} tfinger; struct {int state;struct {SDL_Scancode scancode;int sym;} keysym;} key;};
+using SDL_FingerID=long long;
+struct SDL_Event {int type; struct {float x,y;SDL_FingerID fingerId;} tfinger; struct {int state;struct {SDL_Scancode scancode;int sym;} keysym;} key;};
 inline int SDL_GetKeyFromScancode(SDL_Scancode k){return int(k);}
 inline int SDL_PushEvent(SDL_Event*){return 1;}
-inline void SDL_AddEventWatch(int(*)(void*,SDL_Event*),void*){}
-inline void SDL_DelEventWatch(int(*)(void*,SDL_Event*),void*){}
+inline int(*watcher)(void*,SDL_Event*)=nullptr;
+inline void SDL_AddEventWatch(int(*watch)(void*,SDL_Event*),void*){watcher=watch;}
+inline void SDL_DelEventWatch(int(*)(void*,SDL_Event*),void*){watcher=nullptr;}
 """,
     "config.h": r"""
 #pragma once
@@ -49,6 +51,11 @@ fixture=r"""
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <cstdlib>
+#include <filesystem>
+#include "SDL.h"
+#include "android_touch_settings.h"
+#include "android_menu_runtime.h"
 #include "engine.h"
 #include "control.h"
 #include "config.h"
@@ -69,7 +76,15 @@ extern void ExhumedEndInterstitial(int);
 extern void AndroidSetConsoleShown(int);
 extern void ExhumedApplyMapGestures(int32_t&,int32_t&,int16_t&,int&,int&);
 extern void CONTROL_Android_PollDevices(ControlInfo*);
+extern CoreInput::TouchSettingsOwner &ExhumedTouchOwner();
+extern void ExhumedSetSensitivityPage(bool);
+extern "C" void AndroidLookJoystick(float,float);
+extern int ExhumedReadMenuTap();
+static void finger(int type,float x,float y,long long id){
+    SDL_Event e{};e.type=type;e.tfinger={x,y,id};assert(watcher);watcher(nullptr,&e);
+}
 int main(){
+    _putenv_s("EDUKE32_TOUCH_SETTINGS","touch-test.cfg");
     for(int i=0;i<2048;++i)sintable[i]=int16_t(std::lrint(std::sin(i*3.141592653589793/1024)*16384));
     assert(AndroidPublishedTouchMode()==1);
     ExhumedSetTouchMenu(true);assert(AndroidPublishedTouchMode()==3);
@@ -120,12 +135,45 @@ int main(){
     assert(game.dx==lrintf(.5f*32767.f)&&game.dz==-lrintf(.75f*32767.f));
     AndroidPauseGame(1);AndroidPauseGame(0);
     game={};CONTROL_Android_PollDevices(&game);assert(!game.dx&&!game.dz);
-    puts("PASS Exhumed production map gestures, mode cycle, freeze/menu/console/interstitial, reset and gameplay input");
+    assert(!std::filesystem::exists("touch-test.cfg"));
+    assert(!std::filesystem::exists("touch-test.cfg.lock"));
+    auto &owner=ExhumedTouchOwner();
+    auto initial=owner.snapshot();
+    assert(initial.axes.forward==5 && initial.axes.strafe==5 && initial.axes.pitch==5 && initial.axes.yaw==5 && !initial.inverted(false));
+    AndroidLook(.125f,-.25f);AndroidLookJoystick(.25f,.5f);game={};CONTROL_Android_PollDevices(&game);
+    assert(game.dyaw==lrintf(-.125f*3200.f*2.f)-lrintf(.25f*5000.f*2.f));
+    assert(game.dpitch==lrintf(-.25f*3200.f*2.f)+lrintf(.5f*8000.f*2.f));
+    using namespace CoreInput;
+    assert(owner.setStep(TouchAxis::Forward,16)==TouchEdit::Applied);
+    assert(owner.setStep(TouchAxis::Strafe,0)==TouchEdit::Applied);
+    assert(owner.setStep(TouchAxis::Pitch,12)==TouchEdit::Applied);
+    assert(owner.setStep(TouchAxis::Yaw,4)==TouchEdit::Applied);
+    assert(owner.setInvert(TouchInvert::Inverted)==TouchEdit::Applied);
+    AndroidMove(.25f,.5f);AndroidLook(.125f,-.25f);game={};CONTROL_Android_PollDevices(&game);
+    assert(game.dx==lrintf(.25f*32767.f*(1.f/5.f)));
+    assert(game.dz==-lrintf(.5f*32767.f*(9.f/5.f)));
+    assert(game.dyaw==lrintf(-.125f*3200.f*2.f*(3.f/5.f))-lrintf(.25f*5000.f*2.f*(3.f/5.f)));
+    assert(game.dpitch==lrintf(-.25f*3200.f*2.f*(7.f/5.f)*-1.f)+lrintf(.5f*8000.f*2.f*(7.f/5.f)*-1.f));
+    TouchSettingsOwner reloaded;assert(reloaded.open("touch-test.cfg",Settings{})==Load::Ready);
+    assert(reloaded.snapshot().axes.forward==9.f&&reloaded.snapshot().inverted(false));
+    ExhumedSetTouchMenu(true);ExhumedSetSensitivityPage(true);
+    AndroidMenuPointer event;
+    finger(SDL_FINGERDOWN,.5f,.4f,7);finger(SDL_FINGERDOWN,.7f,.4f,8);
+    finger(SDL_FINGERMOTION,.6f,.4f,8);finger(SDL_FINGERUP,.7f,.4f,8);
+    finger(SDL_FINGERMOTION,.6f,.4f,7);finger(SDL_FINGERUP,.7f,.4f,7);
+    for(int p=0;p<3;++p){assert(AndroidMenuTakePointer(event)&&event.phase==p);}
+    assert(!AndroidMenuTakePointer(event)&&ExhumedReadMenuTap()==-1);
+    finger(SDL_FINGERDOWN,.5f,.4f,7);AndroidPauseGame(1);AndroidPauseGame(0);
+    finger(SDL_FINGERUP,.7f,.4f,7);
+    assert(AndroidMenuTakePointer(event)&&event.phase==3&&!AndroidMenuTakePointer(event));
+    ExhumedSetSensitivityPage(false);finger(SDL_FINGERUP,.5f,.4f,7);assert(ExhumedReadMenuTap()>=0);
+    ExhumedSetTouchMenu(false);
+    puts("PASS Exhumed map gestures, exact movement, touch owner scaling/persistence, primary pointer and cancellation");
 }
 """
 with tempfile.TemporaryDirectory() as tmp:
     work=Path(tmp)
     for name,data in stubs.items(): (work/name).write_text(data)
     (work/'fixture.cpp').write_text(fixture)
-    subprocess.run(['cl','/nologo','/EHsc','/std:c++17','/O2','/I'+str(work),'/I'+str(shared),str(adapter),str(root/'android/app/jni/core_map_gestures.cpp'),str(root/'android/app/jni/core_input.cpp'),str(work/'fixture.cpp'),'/Fe:test.exe'],cwd=work,check=True)
+    subprocess.run(['cl','/nologo','/EHsc','/std:c++17','/O2','/I'+str(work),'/I'+str(shared),str(adapter),str(root/'android/app/jni/core_map_gestures.cpp'),str(root/'android/app/jni/core_input.cpp'),str(root/'android/app/jni/core_touch_settings.cpp'),str(root/'android/app/jni/menu_runtime.cpp'),str(work/'fixture.cpp'),'/Fe:test.exe'],cwd=work,check=True)
     subprocess.run([str(work/'test.exe')],cwd=work,check=True)

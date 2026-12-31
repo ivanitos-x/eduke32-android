@@ -1,10 +1,14 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <mutex>
 
 #include "SDL.h"
 #include "android_sdl_key_event.h"
 #include "android_core_input.h"
+#include "android_touch_settings.h"
+#include "android_menu_runtime.h"
 #include "android_exact_axis_mailbox.h"
 #include "config.h"
 #include "control.h"
@@ -14,6 +18,15 @@
 // Use the same gesture mailbox and inverse Build map transform as Duke and Blood.
 extern "C" {
 #include "android_map_gestures.inc"
+}
+
+CoreInput::TouchSettingsOwner &ExhumedTouchOwner()
+{
+    static CoreInput::TouchSettingsOwner owner;
+    static std::once_flag opened;
+    if (auto const *path=std::getenv("EDUKE32_TOUCH_SETTINGS"))
+        std::call_once(opened,[&]{ owner.open(path,CoreInput::Settings{}); });
+    return owner;
 }
 
 namespace {
@@ -27,6 +40,19 @@ std::atomic<int> yawDelta{0}, pitchDelta{0}, touchMode{1};
 std::atomic<bool> paused{false}, quitRequested{false};
 std::atomic<int> menuTap{-1}, menuHover{-1};
 constexpr float touchLookGain = 2.f;
+std::mutex sensitivityPointerMutex;
+bool sensitivityPage=false, sensitivityPressed=false;
+SDL_FingerID sensitivityFinger=0;
+void ClearSensitivityPointer()
+{
+    sensitivityPressed=false;
+    AndroidMenuClearPointers();
+}
+void CancelSensitivityPointer()
+{
+    std::lock_guard<std::mutex> lock(sensitivityPointerMutex);
+    if(sensitivityPage) { ClearSensitivityPointer(); AndroidMenuPushPointer({3,0,0}); }
+}
 
 int SDLCALL WatchMenuTap(void *, SDL_Event *event)
 {
@@ -34,6 +60,31 @@ int SDLCALL WatchMenuTap(void *, SDL_Event *event)
         event->type == SDL_FINGERDOWN || event->type == SDL_FINGERMOTION))
     {
         auto const &finger = event->tfinger;
+        {
+            std::lock_guard<std::mutex> lock(sensitivityPointerMutex);
+            if(sensitivityPage)
+            {
+                bool const valid=std::isfinite(finger.x) && std::isfinite(finger.y) &&
+                    finger.x>=0.f && finger.x<=1.f && finger.y>=0.f && finger.y<=1.f;
+                if(event->type==SDL_FINGERDOWN && !sensitivityPressed && valid)
+                {
+                    sensitivityPressed=true;
+                    sensitivityFinger=finger.fingerId;
+                    AndroidMenuPushPointer({0,finger.x,finger.y});
+                }
+                else if(sensitivityPressed && sensitivityFinger==finger.fingerId)
+                {
+                    if(!valid) { AndroidMenuPushPointer({3,0,0}); sensitivityPressed=false; }
+                    else if(event->type==SDL_FINGERMOTION) AndroidMenuPushPointer({1,finger.x,finger.y});
+                    else if(event->type==SDL_FINGERUP)
+                    {
+                        AndroidMenuPushPointer({2,finger.x,finger.y});
+                        sensitivityPressed=false;
+                    }
+                }
+                return 0;
+            }
+        }
         int const position = finger.x >= 0.f && finger.x <= 1.f &&
             finger.y >= 0.f && finger.y <= 1.f
             ? int(finger.x * 320.f) | (int(finger.y * 200.f) << 10) : -1;
@@ -100,8 +151,9 @@ extern "C" void AndroidMove(float side, float forward)
 extern "C" void AndroidLook(float yaw, float pitch)
 {
     if (!std::isfinite(yaw) || !std::isfinite(pitch)) return;
-    yawDelta.fetch_add(lrintf(-yaw * 3200.f * touchLookGain));
-    pitchDelta.fetch_add(lrintf(pitch * 3200.f * touchLookGain));
+    auto const settings=ExhumedTouchOwner().snapshot();
+    yawDelta.fetch_add(lrintf(-yaw * 3200.f * touchLookGain * (settings.axes.yaw/5.f)));
+    pitchDelta.fetch_add(lrintf(pitch * 3200.f * touchLookGain * (settings.axes.pitch/5.f) * (settings.inverted(false)?-1.f:1.f)));
 }
 extern "C" void AndroidLookJoystick(float yaw, float pitch)
 {
@@ -112,6 +164,7 @@ extern "C" void AndroidLookJoystick(float yaw, float pitch)
 extern "C" void AndroidResetButtons()
 {
     buttons.reset();
+    CancelSensitivityPointer();
     AndroidMove(0, 0);
     AndroidLookJoystick(0, 0);
     yawDelta.store(0);
@@ -140,6 +193,14 @@ void ExhumedSetTouchMenu(bool menu)
     touchMode.store(menu ? kMenuTouch : gameplayTouchMode());
     if (menu) SDL_AddEventWatch(WatchMenuTap, nullptr);
     else SDL_DelEventWatch(WatchMenuTap, nullptr);
+}
+void ExhumedSetSensitivityPage(bool active)
+{
+    std::lock_guard<std::mutex> lock(sensitivityPointerMutex);
+    ClearSensitivityPointer();
+    sensitivityPage=active;
+    menuTap.store(-1);
+    menuHover.store(-1);
 }
 int ExhumedReadMenuTap() { return menuTap.exchange(-1); }
 int ExhumedReadMenuHover() { return menuHover.load(); }
@@ -205,9 +266,10 @@ void CONTROL_Android_PollDevices(ControlInfo *info)
         return;
     }
     auto const axes = movement.load();
-    info->dx += lrintf(axes.side * 32767.f);
-    info->dz -= lrintf(axes.forward * 32767.f);
-    info->dyaw += yawDelta.exchange(0) - lrintf(yawStick.load() * 5000.f * touchLookGain);
-    info->dpitch += pitchDelta.exchange(0) + lrintf(pitchStick.load() * 8000.f * touchLookGain);
+    auto const settings=ExhumedTouchOwner().snapshot();
+    info->dx += lrintf(axes.side * 32767.f * (settings.axes.strafe/5.f));
+    info->dz -= lrintf(axes.forward * 32767.f * (settings.axes.forward/5.f));
+    info->dyaw += yawDelta.exchange(0) - lrintf(yawStick.load() * 5000.f * touchLookGain * (settings.axes.yaw/5.f));
+    info->dpitch += pitchDelta.exchange(0) + lrintf(pitchStick.load() * 8000.f * touchLookGain * (settings.axes.pitch/5.f) * (settings.inverted(false)?-1.f:1.f));
     CONTROL_ButtonState = buttons.held() | buttons.consumePressed();
 }
