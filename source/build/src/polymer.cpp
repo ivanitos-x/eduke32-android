@@ -4511,9 +4511,15 @@ finish:
         else needfloor = -1;
     }
 
+    // Wall/portal vertices have already changed, independently of whether
+    // the floor contour can be tessellated (e.g. a moving door collapses it).
+    // Publish the epoch even on tessellation failure, but do not compute
+    // invalid floor/ceiling planes or alter their previous index fallback.
+    if (wallinvalidate)
+        s->invalidid++;
+
     if (wallinvalidate && needfloor != -1)
     {
-        s->invalidid++;
         polymer_invalidatesectorlights(sectnum);
         polymer_computeplane(&s->floor);
         polymer_computeplane(&s->ceil);
