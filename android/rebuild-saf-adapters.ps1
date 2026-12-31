@@ -36,6 +36,7 @@ function Use-SharedSafGl4es {
 }
 . "$PSScriptRoot/tile-inspector-legacy.ps1"
 . "$PSScriptRoot/legacy-keyboard-overlay.ps1"
+. "$PSScriptRoot/legacy-defs-overlay.ps1"
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
  $commands=(Resolve-Path -LiteralPath $CompileCommands).Path
@@ -44,13 +45,14 @@ try {
  $stage=(Join-Path (Get-Location) 'android/build/saf-adapters')
  New-Item -ItemType Directory -Force (Join-Path $stage 'arm64-v8a') | Out-Null
  $db=Get-Content -LiteralPath $commands -Raw | ConvertFrom-Json
- function Compile-AdapterUnit($row,$output,$source,$includeDir,$legacy,$quoteIncludes=$false){
+ function Compile-AdapterUnit($row,$output,$source,$includeDir,$legacy,$quoteIncludes=$false,$originalSourceDir=$null){
   $tokens=@([regex]::Matches($row.command,'(?:[^\s"]+|"[^"]*")+')|ForEach-Object{$_.Value.Replace('"','')})
   $compiler=$tokens[0];$flags=$tokens[1..($tokens.Count-1)]
   if($includeDir){
    if($quoteIncludes){$flags=@('-iquote',$includeDir)+@($flags|Where-Object {$_ -notmatch '^-I.*[\\/]duke3d[\\/]src$'})}
    else{$flags=@($flags|ForEach-Object {if($_ -match '^-I.*[\\/]duke3d[\\/]src$'){"-I$includeDir"}else{$_}})}
   }
+  if($originalSourceDir){$flags=@('-iquote',$originalSourceDir)+$flags}
   $flags[[array]::IndexOf($flags,'-o')+1]=$output
   if($source){$flags[[array]::IndexOf($flags,'-c')+1]=$source}
   if($legacy){$flags=@('-DEDUKE_ANDROID_LEGACY_ADAPTER=1')+$flags}
@@ -80,6 +82,17 @@ try {
   [IO.File]::WriteAllText($scanFile,$scanCode)
   $null=Compile-AdapterUnit $scan[0] $scanObj $scanFile $src $false
   $link=[IO.File]::ReadAllText("$oldBuild/$($spec[3])")
+  # Regenerate the exact legacy object, keeping its private compile configuration.
+  $defsmatch=@([regex]::Matches($link,'"[^"]+[\\/]CMakeFiles[\\/]main\.dir[\\/][^"]+[\\/]source[\\/]build[\\/]src[\\/]defs\.cpp\.o"'))
+  if($defsmatch.Count -ne 1){throw "Missing or ambiguous archived DEF object for $name"}
+  $archive=Get-LegacyDefsArchive ($defsmatch[0].Value.Trim('"'))
+  $defsDir=Join-Path $stage 'defs-cleanup'
+  New-Item -ItemType Directory -Force -Path $defsDir | Out-Null
+  $defsSource=Join-Path $defsDir "$name-defs.cpp"
+  $defsObject=Join-Path $defsDir "$name-defs.o"
+  [IO.File]::WriteAllText($defsSource,(Get-LegacyDefsSource $archive.Source),[Text.UTF8Encoding]::new($false))
+  $null=Compile-AdapterUnit $archive.Row $defsObject $defsSource $null $false $false (Split-Path -Parent $archive.Source)
+  $link=$link.Replace($defsmatch[0].Value,'"'+$defsObject.Replace('\','/')+'"')
   # Stage game-camera hooks; neither ordinary adapter nor original game
   # checkout is modified. The common implementation is in current engine.o.
   $inspectDir=Join-Path $stage 'tile-inspector'

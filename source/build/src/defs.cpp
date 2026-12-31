@@ -2201,7 +2201,7 @@ static int32_t defsparser(scriptfile *script)
                 if (kread_and_test(fd, filebuf, filesize))
                 {
                     LOG_F(ERROR, "highpalookup: unable to read %s", fn);
-                    kclose(fd); Xfree(highpaldata);
+                    kclose(fd); Xfree(highpaldata); Xfree(filebuf);
                     break;
                 }
 
@@ -3175,6 +3175,8 @@ static int32_t defsparser(scriptfile *script)
                         if (EDUKE32_PREDICT_FALSE(!(paletteloaded & PALETTE_SHADE)))
                         {
                             LOG_F(ERROR, "%s:%d: palookup: shade tables must be loaded before creating additional lookups", script->filename, scriptfile_getlinum(script,cmdtokptr));
+                            Xfree(palookupbuf);
+                            kclose(fil);
                             break;
                         }
 

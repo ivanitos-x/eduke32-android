@@ -180,6 +180,10 @@ def main():
             if name=="main.o":
                 unit={"runtime-243":"glbuild.cpp","runtime-242":"polymost.cpp","runtime-245":"vfs.cpp"}[old.parent.name]
                 result.append(obj(row_for(unit)));continue
+            if old.parent.name == "defs-cleanup" and name == game + "-defs.o":
+                # Release already uses the current direct-main DEF parser; retain
+                # its existing compile policy even when fed a staged Debug RSP.
+                result.append(obj(row_for("defs.cpp",suffix="/source/build/src/defs.cpp")));continue
             if name in special:
                 result.append(obj(row_for(special[name])));continue
             stem=name[:-2]
