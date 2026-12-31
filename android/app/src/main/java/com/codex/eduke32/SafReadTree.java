@@ -70,14 +70,21 @@ final class SafReadTree {
         cache.put(id,entries);return entries;
     }
     private Entry resolve(String path) throws IOException {
+        return resolve(path,false);
+    }
+    // A cached open miss returns no resource or metadata. Avoid redundant grant IPC
+    // for that case; uncached listings and actual file opens remain permission checked.
+    private Entry resolve(String path,boolean cachedOpenProbe) throws IOException {
         if(path==null || path.startsWith("/") || path.startsWith("\\") || path.contains(":"))return null;
         Entry current=new Entry(root,"",true);
         for(String part:path.replace('\\','/').split("/")) {
             if(part.isEmpty() || part.equals("."))continue;
             if(part.equals("..") || !current.directory)return null;
+            List<Entry> entries=cachedOpenProbe?cache.get(current.id):null;
+            if(entries==null)entries=children(current.id);
             Entry next=null;
-            for(Entry e:children(current.id))if(e.name.equals(part)){next=e;break;}
-            if(next==null)for(Entry e:children(current.id))if(e.name.equalsIgnoreCase(part)){
+            for(Entry e:entries)if(e.name.equals(part)){next=e;break;}
+            if(next==null)for(Entry e:(cachedOpenProbe?entries:children(current.id)))if(e.name.equalsIgnoreCase(part)){
                 if(next!=null)return null;next=e;
             }
             if(next==null)return null;
@@ -185,7 +192,8 @@ final class SafReadTree {
     }
     private synchronized int openLocal(String path) {
         try {
-            Entry e=resolve(path);if(e==null || e.directory)return -1;
+            Entry e=resolve(path,true);if(e==null || e.directory)return -1;
+            if(grantFor(context,logicalTree)==null)return -1;
             Uri uri=DocumentsContract.buildDocumentUriUsingTree(tree,e.id);
             try(ParcelFileDescriptor p=context.getContentResolver().openFileDescriptor(uri,"r")){
                 if(p==null)return -1;
