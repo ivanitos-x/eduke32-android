@@ -1,4 +1,6 @@
-"""Compare NBlood's actual adapter entry points against the Debug324 mailbox."""
+"""Compare NBlood actual buttons and legacy demo/network movement against Debug324.
+Local SP analog is intentionally different, covered by NBloodTouchMovementTest.
+"""
 from pathlib import Path
 import os
 import subprocess
@@ -19,6 +21,7 @@ def extract(signature):
 prefix=r"""
 #include "android_core_input.h"
 #include "android_touch_input.h"
+#include "nblood_touch_move.h"
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -96,7 +99,7 @@ void reset()
     moveX.store(0);moveY.store(0);lookYaw.Reset();lookPitch.Reset();
 }
 """
-candidate='\n'.join(extract(sig) for sig in (
+candidate='std::atomic<unsigned> legacyMoveDirections{0};\nbool usesTickMovement(){return false;}\n'+'\n'.join(extract(sig) for sig in (
     'void action(int number, bool down)', 'void NBloodAndroidMenuMode(int activeMode)',
     'int NBloodTakeQuickAction()', 'void NBloodAndroidInput(int &yaw, int &pitch)'))
 candidate+='\n'+extract('extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeReset)(JNIEnv *, jclass)').replace('extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeReset)(JNIEnv *, jclass)','void reset()')
@@ -135,8 +138,9 @@ int main(){
             old::gFollowMap=newer::gFollowMap=int(rng()%2);
             break;
         case 7:
-            old::moveX.store(a-30);newer::moveX.store(a-30);
-            old::moveY.store(30-a);newer::moveY.store(30-a);
+            old::moveX.store(a-30);
+            old::moveY.store(30-a);
+            newer::legacyMoveDirections.store(NBloodTouchMove::legacyDirections((a-30)/100.f,(30-a)/100.f));
             old::lookYaw.AddRelative(a/100.0);newer::lookYaw.AddRelative(a/100.0);
             old::lookPitch.SetStick(a/100.f);newer::lookPitch.SetStick(a/100.f);
             break;
@@ -179,10 +183,10 @@ with tempfile.TemporaryDirectory() as tmp:
     inc=root/'source/build/include'
     core=root/'android/app/jni/core_input.cpp'
     if os.name=='nt':
-        cmd=['cl','/nologo','/EHsc','/std:c++17','/O2','/I'+str(inc),str(core),str(work/'test.cpp'),'/Fe:test.exe']
+        cmd=['cl','/nologo','/EHsc','/std:c++17','/O2','/I'+str(inc),'/I'+str(root/'android/app/jni'),str(core),str(work/'test.cpp'),'/Fe:test.exe']
         exe=work/'test.exe'
     else:
-        cmd=['c++','-std=c++17','-O2','-pthread','-I'+str(inc),str(core),str(work/'test.cpp'),'-o','test']
+        cmd=['c++','-std=c++17','-O2','-pthread','-I'+str(inc),'-I'+str(root/'android/app/jni'),str(core),str(work/'test.cpp'),'-o','test']
         exe=work/'test'
     subprocess.run(cmd,cwd=work,check=True)
     subprocess.run([str(exe)],cwd=work,check=True)

@@ -15,6 +15,15 @@
 
 #include "compat.h"
 #include "control.h"
+#include "mmulti.h"
+#include "controls.h"
+#include "demo.h"
+#include "player.h"
+#include "db.h"
+#include "nblood_touch_move.h"
+#ifdef NOONE_EXTENSIONS
+#include "nnexts.h"
+#endif
 #include "blood.h"
 #include "levels.h"
 #include "view.h"
@@ -173,7 +182,9 @@ constexpr uint64_t quickSave = uint64_t{1} << gamefunc_Quick_Save;
 constexpr uint64_t quickLoad = uint64_t{1} << gamefunc_Quick_Load;
 constexpr uint64_t quickMask = quickSave | quickLoad;
 std::array<unsigned int, NUMGAMEFUNCTIONS> actionHolders{};
-std::atomic<int> mode{1}, moveX{0}, moveY{0};
+std::atomic<int> mode{1};
+// Preserve the exact old threshold decisions for demos/network input only.
+std::atomic<unsigned> legacyMoveDirections{0};
 AndroidLookAxis lookYaw, lookPitch;
 int menuMode = 3;
 
@@ -230,6 +241,37 @@ void NBloodApplyMapGestures()
     }
 }
 
+namespace {
+bool usesTickMovement()
+{
+    return numplayers == 1 && gGameOptions.nGameType == kGameTypeSinglePlayer
+        && !gDemo.at0 && !gDemo.at1;
+}
+}
+
+// Applied only to the fresh FIFO entry; the caller restores the native sample
+// before processing the frame, including when several ticks catch up together.
+void NBloodAndroidApplyTickMovement(GINPUT &input)
+{
+    if (!usesTickMovement() || !gGameStarted || gPaused || gInputMode != INPUT_MODE_0
+        || mode.load() != 5 || gViewMode == 4) return;
+#ifdef NOONE_EXTENSIONS
+    if (gModernMap && gMe)
+    {
+        XSPRITE *pXSpr = gMe->pXSprite;
+        if (isCameraSprite(gMe->pSprite))
+            pXSpr = gPlayer[gMe->nPlayer].pXSprite;
+        if (pXSpr->sysData1 & kInputDisableAll) return;
+    }
+#endif
+    float side, forward;
+    CoreInput::movement(&side, &forward);
+    auto const mixed = NBloodTouchMove::mix(input.forward, input.strafe,
+        side, forward, input.syncFlags.run);
+    input.forward = mixed.forward;
+    input.strafe = mixed.strafe;
+}
+
 void NBloodAndroidInput(int &yaw, int &pitch)
 {
     int const touchMode = gInputMode == INPUT_MODE_1 ? menuMode : gInputMode == INPUT_MODE_0 && gGameStarted ? (gViewMode == 4 ? 6 : 5) : 1;
@@ -249,12 +291,14 @@ void NBloodAndroidInput(int &yaw, int &pitch)
         | (uint64_t{1} << gamefunc_Weapon_Special_Fire) | (uint64_t{1} << gamefunc_Crouch)
         | (uint64_t{1} << gamefunc_Jump) | (uint64_t{1} << gamefunc_Run);
     CONTROL_ButtonState |= (CoreInput::held() & continuous) | edges;
-    int const x = moveX.load();
-    int const y = moveY.load();
-    if (x < -15) CONTROL_ButtonState |= uint64_t{1} << gamefunc_Strafe_Left;
-    if (x > 15) CONTROL_ButtonState |= uint64_t{1} << gamefunc_Strafe_Right;
-    if (y < -15) CONTROL_ButtonState |= uint64_t{1} << gamefunc_Move_Backward;
-    if (y > 15) CONTROL_ButtonState |= uint64_t{1} << gamefunc_Move_Forward;
+    if (!usesTickMovement())
+    {
+        unsigned const directions = legacyMoveDirections.load();
+        if (directions & NBloodTouchMove::Left) CONTROL_ButtonState |= uint64_t{1} << gamefunc_Strafe_Left;
+        if (directions & NBloodTouchMove::Right) CONTROL_ButtonState |= uint64_t{1} << gamefunc_Strafe_Right;
+        if (directions & NBloodTouchMove::Back) CONTROL_ButtonState |= uint64_t{1} << gamefunc_Move_Backward;
+        if (directions & NBloodTouchMove::Forward) CONTROL_ButtonState |= uint64_t{1} << gamefunc_Move_Forward;
+    }
     yaw = lookYaw.Read(touchYawSensitivity, AndroidLookAxis::YawScale);
     pitch = lookPitch.Read(touchPitchSensitivity, AndroidLookAxis::PitchScale);
 }
@@ -315,8 +359,9 @@ extern "C" JNIEXPORT jint JNICALL BLOOD_JNI(nativeTouchMode)(JNIEnv *, jclass) {
 extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMove)(JNIEnv *, jclass, jfloat x, jfloat y)
 {
     if (mode.load() == CoreInput::AutomapTouchMode) x = y = 0.f;
-    moveX.store(std::lround(x * 100));
-    moveY.store(std::lround(y * 100));
+    if (!std::isfinite(x) || !std::isfinite(y)) return;
+    CoreInput::move(x, y);
+    legacyMoveDirections.store(NBloodTouchMove::legacyDirections(x, y));
 }
 extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeLook)(JNIEnv *, jclass, jfloat x, jfloat y)
 {
@@ -342,8 +387,8 @@ extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeReset)(JNIEnv *, jclass)
     AndroidResetMapGestures();
     actionHolders.fill(0);
     CoreInput::resetButtons();
-    moveX.store(0);
-    moveY.store(0);
+    CoreInput::move(0.f, 0.f);
+    legacyMoveDirections.store(0);
     lookYaw.Reset();
     lookPitch.Reset();
 }

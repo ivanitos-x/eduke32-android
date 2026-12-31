@@ -1387,6 +1387,20 @@ void viewDrawScreen(void)
         if (nTilt]=] source_contents "${source_contents}")
         endif()
     elseif(source_name STREQUAL "blood")
+        # The local Android stick is sampled at the native FIFO boundary, not
+        # by frame-rate-dependent keyboard emulation. Keep all other input
+        # and the original catch-up loop unchanged.
+        set(tick_input_old "                        netGetInput();")
+        string(FIND "${source_contents}" "${tick_input_old}" tick_input_pos)
+        if(tick_input_pos LESS 0)
+            message(FATAL_ERROR "Revalidate NBlood Android movement FIFO boundary")
+        endif()
+        string(REPLACE "${tick_input_old}" [=[                        extern void NBloodAndroidApplyTickMovement(GINPUT &);
+                        int16_t const nativeForward = gNetInput.forward, nativeStrafe = gNetInput.strafe;
+                        NBloodAndroidApplyTickMovement(gNetInput);
+                        netGetInput();
+                        gNetInput.forward = nativeForward;
+                        gNetInput.strafe = nativeStrafe;]=] source_contents "${source_contents}")
         string(REPLACE [=[        if (findfrompath(pzFile, &pzFN)) return false; // failed to resolve the filename
         if (Bstat(pzFN, &st))
         {
