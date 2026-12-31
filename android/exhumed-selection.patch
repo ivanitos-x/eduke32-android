@@ -2,7 +2,7 @@
 +++ b/source/exhumed/src/gun.cpp
 @@ -201,65 +201,35 @@
  }
-
+ 
 -void SelectNextWeapon()
 -{
 -    if (PlayerList[nLocalPlayer].bIsFiring)
@@ -95,5 +95,5 @@
 +
 +void SelectNextWeapon() { CycleLocalWeapon(1); }
 +void SelectPreviousWeapon() { CycleLocalWeapon(-1); }
-
+ 
  void SelectNewWeapon(short nPlayer)
