@@ -1,0 +1,160 @@
+"""Validate a legacy RR/Ex adapter link plan without mutating link inputs.
+
+This checks explicit current-core ownership and current-object routes; it does
+not pretend that archived object timestamps prove the source that built them.
+The incremental Debug builder can run this CLI against a finished RSP; the
+Release adapter mapper can call validate_plan before compiling/linking.
+"""
+from __future__ import annotations
+import argparse
+import json
+import posixpath
+import re
+from pathlib import Path
+
+# Deliberately only direct current-main units with proven common ABI. The
+# legacy engine/palette/texture/etc. adapter objects have distinct compilation
+# policy and must not be replaced merely because their basenames match.
+CURRENT_MAIN_UNITS = (
+    'build/src/compat.cpp', 'build/src/glsurface.cpp', 'build/src/klzw.cpp',
+    'build/src/kplib.cpp', 'build/src/mdsprite.cpp', 'build/src/mhk.cpp',
+    'build/src/pngwrite.cpp', 'build/src/polymer.cpp', 'build/src/pragmas.cpp',
+    'build/src/scriptfile.cpp', 'build/src/sdlayer.cpp', 'build/src/softsurface.cpp',
+    'build/src/vfs.cpp', 'build/src/voxmodel.cpp', 'mact/src/animlib.cpp',
+    'mact/src/scriplib.cpp', 'audiolib/src/formats.cpp',
+)
+SHARED_CORE_OBJECTS = frozenset(('crc32.cpp.o','fix16.cpp.o','textfont.cpp.o','smalltextfont.cpp.o'))
+CORE_LIBRARIES = frozenset(('libeduke_core.so','libeduke_gl4es.so','libeduke_menu.so','libSDL2.so'))
+
+
+def norm(path):
+    p=posixpath.normpath(str(path).replace('\\','/'))
+    # Windows paths are case-insensitive, POSIX paths are not.
+    return p.casefold() if re.match(r'^[A-Za-z]:/',p) else p
+
+
+def split_quoted(text):
+    return [token.replace('"','') for token in re.findall(r'(?:[^\s"]+|"[^\n"]*")+',text)]
+
+
+def source_path(path):
+    return norm(path).rsplit('/source/',1)[-1]
+
+
+def object_from_row(row):
+    args=row.get('arguments') or split_quoted(row['command'])
+    if args.count('-o')!=1 or args.index('-o')+1>=len(args):
+        raise ValueError(f'Unexpected compile output for {row["file"]}')
+    output=args[args.index('-o')+1]
+    if not re.match(r'^(?:[A-Za-z]:/|/)',str(output).replace('\\','/')):
+        output=str(row['directory'])+'/'+output
+    return norm(output)
+
+
+def current_main_objects(rows):
+    out={}
+    for row in rows:
+        # Some rows use relative -o paths; normalize to the actual compile
+        # directory rather than assuming that the repository is the cwd.
+        obj=object_from_row(row)
+        if '/CMakeFiles/main.dir/' not in obj and '/cmakefiles/main.dir/' not in obj:
+            continue
+        source=source_path(row['file'])
+        if source not in CURRENT_MAIN_UNITS:
+            continue
+        if source in out:
+            raise ValueError(f'Ambiguous current main compile command for {source}')
+        out[source]=obj
+    missing=set(CURRENT_MAIN_UNITS)-out.keys()
+    if missing:raise ValueError(f'Missing current main compile commands: {sorted(missing)}')
+    return out
+
+
+def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=False, check_files=False):
+    """Return a deterministic summary; never rewrite the supplied token sequence.
+
+    sources: optional object-path -> compile source map, for Release planned
+    jobs or a preserved manifest. Without a manifest, only the proven Debug
+    adapter-stage route can be asserted, not the object's historical source.
+    """
+    if game not in ('redneck','exhumed'):raise ValueError(f'Invalid legacy game {game}')
+    original=[str(t) for t in tokens]
+    paths=[t for t in original if t.endswith(('.o','.a','.so'))]
+    normalized=[norm(t) for t in paths]
+    if len(normalized)!=len(set(normalized)):
+        raise ValueError(f'{game}: duplicate exact link input path')
+    objects=[t for t in paths if t.endswith('.o')]
+    libraries=[t for t in paths if t.endswith('.so')]
+    names=lambda t: norm(t).rsplit('/',1)[-1]
+    by_name={name:[t for t in objects if names(t)==name] for name in set(map(names,objects))}
+    forbidden=set(by_name)&SHARED_CORE_OBJECTS
+    if forbidden:raise ValueError(f'{game}: duplicate shared-core objects: {sorted(forbidden)}')
+    for lib in sorted(CORE_LIBRARIES):
+        candidates=[t for t in libraries if names(t).casefold()==lib.casefold()]
+        expected=norm(str(library_dir)+'/'+lib)
+        if len(candidates)!=1 or norm(candidates[0])!=expected:
+            raise ValueError(f'{game}: expected exact current shared library {expected}, found {candidates}')
+    if '-Wl,--no-undefined' not in original:
+        raise ValueError(f'{game}: missing no-undefined linker guard')
+    for source,expected in current_main_objects(rows).items():
+        candidates=by_name.get(source.rsplit('/',1)[-1]+'.o',[])
+        if len(candidates)!=1 or norm(candidates[0])!=expected:
+            raise ValueError(f'{game}: stale/ambiguous {source}: {candidates}; expected {expected}')
+    source_map={norm(k):norm(v) for k,v in (sources or {}).items()}
+    def unique(names):
+        candidates=[t for name in names for t in by_name.get(name,[])]
+        if len(candidates)!=1:raise ValueError(f'{game}: missing/ambiguous game adapter {names}: {candidates}')
+        return candidates[0]
+    routes={}
+    if game=='redneck':
+        inp=unique(('in_android.o',))
+        source=source_map.get(norm(inp))
+        if sources is not None:
+            if not source or not (source.endswith('/redneck-input/in_android.cpp') or
+                                  (planned and source.endswith('/migration-0.12/redneck-shared-input.cpp'))):
+                raise ValueError(f'{game}: stale input source {source}')
+        elif '/redneck-input/' not in norm(inp):
+            raise ValueError(f'{game}: missing current Debug input staging route: {inp}')
+        routes['input']=norm(inp)
+    else:
+        mp=unique(('map.o','map.cpp.o'));inp=unique(('android-input.o','android-input.cpp.o'))
+        if sources is not None:
+            map_source=source_map.get(norm(mp));input_source=source_map.get(norm(inp))
+            if not map_source or not (map_source.endswith('/map-gestures/map.cpp') or map_source.endswith('/exhumed-map/map.cpp') or
+                                      (planned and map_source.endswith('/exhumed/src/map.cpp'))):
+                raise ValueError(f'{game}: missing current map source {map_source}')
+            if not input_source or not input_source.endswith('/migration-0.12/exhumed-android-input.cpp'):
+                raise ValueError(f'{game}: stale input source {input_source}')
+        elif '/exhumed-map/' not in norm(mp) or '/exhumed-map/' not in norm(inp):
+            raise ValueError(f'{game}: missing current Debug map/input staging route')
+        routes.update({'map':norm(mp),'input':norm(inp)})
+    if check_files:
+        missing=[p for p in paths if not Path(p).is_file()]
+        if missing:raise ValueError(f'{game}: missing link inputs: {missing}')
+    return {'game':game,'objects':len(objects),'shared_libraries':sorted(CORE_LIBRARIES),
+            'current_direct_units':len(CURRENT_MAIN_UNITS),'routes':routes}
+
+
+def library_dir(commands):
+    cache=(commands.parent/'CMakeCache.txt').read_text()
+    return re.search(r'^CMAKE_LIBRARY_OUTPUT_DIRECTORY:[^=]+=(.+)$',cache,re.M)[1].strip()
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('game',choices=('redneck','exhumed'))
+    p.add_argument('rsp',type=Path)
+    p.add_argument('commands',type=Path)
+    p.add_argument('--manifest',type=Path,help='Release compile-manifest.json')
+    p.add_argument('--planned',action='store_true',help='Allow ungenerated Release plan sources (not actual RSP audit)')
+    p.add_argument('--check-files',action='store_true')
+    opt=p.parse_args()
+    sources=None
+    if opt.manifest:
+        manifest=json.loads(opt.manifest.read_text())
+        sources={opt.manifest.parent/k:v['source'] for k,v in manifest.items()}
+    summary=validate_plan(opt.game,split_quoted(opt.rsp.read_text()),json.loads(opt.commands.read_text()),
+                          library_dir(opt.commands),sources=sources,planned=opt.planned,check_files=opt.check_files)
+    print(json.dumps(summary,sort_keys=True))
+
+if __name__=='__main__':main()

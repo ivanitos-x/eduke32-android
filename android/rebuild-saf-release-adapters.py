@@ -63,6 +63,7 @@ def run(args,cwd,log):
         raise RuntimeError(str(log))
 
 def main():
+    from legacy_link_plan import validate_plan
     a=argparse.ArgumentParser()
     a.add_argument("--commands",required=True,type=Path)
     a.add_argument("--legacy-reference",required=True,type=Path)
@@ -251,6 +252,11 @@ def main():
             raise ValueError((game,"Missing legacy stateful objects",state_adapters.keys()-state_replaced))
         assert len(result)+len(shared_build_skipped)==len(tokens)
         assert sum(Path(x).name=="libeduke_core.so" for x in result)==1
+        # Read-only provenance/ownership guard shared with incremental Debug
+        # RSP audits. It does not change the planned object list or link flags.
+        provenance={target: job[3] for target,job in jobs.items()}
+        checked=validate_plan(game,result,rows,lib,sources=provenance,planned=opt.plan)
+        print("Validated legacy link plan:",json.dumps(checked,sort_keys=True),flush=True)
         plans[game]=result
     print("Mapped all legacy RSP entries; compile jobs",len(jobs),"link objects", {g:sum(str(x).endswith('.o') for x in v) for g,v in plans.items()},flush=True)
     if opt.plan:return
