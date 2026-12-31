@@ -25,6 +25,23 @@ LEGACY_KEYBOARD_PINS = {
     ("exhumed","osdcmds"): "a073a7a874ef399c513fe737314a8377aab92eeec58eb954aa4fa78e554b367e",
 }
 
+LEGACY_GRPSCAN_PINS = {
+    "redneck": "f489d4dba2202b95b70e65aabd68650ee908be67cf507fe19472448f9147fcbc",
+    "exhumed": "d3c7518573bcb5249786207c90e4b7abeb1830c51d0276f904d55983357562e9",
+}
+
+def legacy_grpscan_source(reference, game):
+    source = reference / ("rr" if game == "redneck" else "exhumed") / "src/grpscan.cpp"
+    if sha(source) != LEGACY_GRPSCAN_PINS[game]:
+        raise ValueError("Revalidate legacy group scanner: " + str(source))
+    text = source.read_bytes()
+    cache = b"    LoadGroupsCache();"
+    stat = b"            if (Bfstat(fh, &st)) continue;"
+    if text.count(cache) != 1 or text.count(stat) != 1:
+        raise ValueError("Unexpected legacy group scanner anchors: " + game)
+    return text.replace(cache, b'    if(!getenv("EDUKE32_SAF_READ_TREE"))LoadGroupsCache();').replace(
+        stat, b"            if (Bfstat(fh, &st)) { close(fh); continue; }")
+
 def legacy_keyboard_source(reference, game, source):
     if sha(reference/"mact/include/keyboard.h") != KEYBOARD_HEADER_SHA:
         raise ValueError("Revalidate legacy keyboard header")
@@ -176,6 +193,12 @@ def main():
             elif old.parent.name in ("shared-menus","exhumed-menu","saf-adapters","menu-music","tile-inspector","redneck-input"):
                 source=old.parent/(stem if stem.endswith(".cpp") else stem+".cpp")
             else:raise ValueError("Unmapped legacy object "+str(old))
+            if old.parent.name == "saf-adapters" and stem == game + "-grpscan":
+                contents = legacy_grpscan_source(opt.legacy_reference, game)
+                if not opt.plan:
+                    source = stage / "grpscan" / (game + "-grpscan.cpp")
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    source.write_bytes(contents)
             # Rebuild Redneck's shared input from the current canonical source,
             # retaining only the same death-screen hunks applied in shared-menus.
             if game=="redneck" and source.stem=="in_android":

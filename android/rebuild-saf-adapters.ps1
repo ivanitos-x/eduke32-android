@@ -69,7 +69,15 @@ try {
  foreach($spec in @(@('redneck','rr','grpscan.o','shared-menus/redneck.rsp'),@('exhumed','exhumed','grpscan.cpp.o','exhumed-menu/exhumed.rsp'))){
   $name=$spec[0];$src="$migration/Rednukem-reference/source/$($spec[1])/src"
   $scanFile=Join-Path $stage "$name-grpscan.cpp";$scanObj=Join-Path $stage "$name-grpscan.o"
-  [IO.File]::WriteAllText($scanFile,[IO.File]::ReadAllText("$src/grpscan.cpp").Replace('    LoadGroupsCache();',"    if(!getenv(""EDUKE32_SAF_READ_TREE""))LoadGroupsCache();"))
+  $scanOriginal="$src/grpscan.cpp"
+  $scanPin=if($name -eq 'redneck'){'F489D4DBA2202B95B70E65AABD68650EE908BE67CF507FE19472448F9147FCBC'}else{'D3C7518573BCB5249786207C90E4B7ABEB1830C51D0276F904D55983357562E9'}
+  if((Get-FileHash -LiteralPath $scanOriginal -Algorithm SHA256).Hash -ne $scanPin){throw "Revalidate $name group scanner"}
+  $scanCode=[IO.File]::ReadAllText($scanOriginal)
+  $cacheLine='    LoadGroupsCache();'
+  $statLine='            if (Bfstat(fh, &st)) continue;'
+  if(([regex]::Matches($scanCode,[regex]::Escape($cacheLine))).Count -ne 1 -or ([regex]::Matches($scanCode,[regex]::Escape($statLine))).Count -ne 1){throw "Unexpected scanner anchors: $name"}
+  $scanCode=$scanCode.Replace($cacheLine,'    if(!getenv("EDUKE32_SAF_READ_TREE"))LoadGroupsCache();').Replace($statLine,'            if (Bfstat(fh, &st)) { close(fh); continue; }')
+  [IO.File]::WriteAllText($scanFile,$scanCode)
   $null=Compile-AdapterUnit $scan[0] $scanObj $scanFile $src $false
   $link=[IO.File]::ReadAllText("$oldBuild/$($spec[3])")
   # Stage game-camera hooks; neither ordinary adapter nor original game
