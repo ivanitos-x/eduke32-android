@@ -98,10 +98,24 @@ for game in ('redneck','exhumed'):
         generated=str(base/'stage/map-gestures/map.cpp')
         original_source=str(base/'archive/exhumed/src/map.cpp')
         input_source=str(base/'android/migration-0.12/exhumed-android-input.cpp')
-        validate_plan(game,tokens,rows,libs,sources={before:input_source,mp:generated});count+=1
-        validate_plan(game,tokens,rows,libs,sources={before:input_source,mp:original_source},planned=True);count+=1
-        reject(game,tokens,'missing current map source',sources={before:input_source,mp:original_source})
-        reject(game,tokens,'stale input source',sources={before:str(base/'archived/android-input.cpp'),mp:generated})
+        # The common Build and game-specific Exhumed common.cpp/timer.cpp
+        # now coexist by basename. A Release-style source manifest must
+        # identify the latter against the actual pinned legacy reference.
+        game_common,=[t for t in tokens if norm(t).endswith('/exhumed-android-objects/common.cpp.o')]
+        game_timer,=[t for t in tokens if norm(t).endswith('/exhumed-android-objects/timer.cpp.o')]
+        reference=Path(game_common).parent.parent/'Rednukem-reference/source'
+        game_sources={game_common:reference/'exhumed/src/common.cpp',game_timer:reference/'exhumed/src/timer.cpp'}
+        assert all(path.is_file() for path in game_sources.values())
+        def manifest(map_source,input_path=input_source):
+            return {**game_sources,before:input_path,mp:map_source}
+        validate_plan(game,tokens,rows,libs,sources=manifest(generated),legacy_reference=reference);count+=1
+        validate_plan(game,tokens,rows,libs,sources=manifest(original_source),legacy_reference=reference,planned=True);count+=1
+        reject(game,tokens,'missing current map source',sources=manifest(original_source),legacy_reference=reference)
+        reject(game,tokens,'stale input source',sources=manifest(generated,str(base/'archived/android-input.cpp')),legacy_reference=reference)
+        reject(game,tokens,'missing pinned source',sources=manifest(generated))
+        for obj,name in ((game_common,'common.cpp.o'),(game_timer,'timer.cpp.o')):
+            spoof=manifest(generated);spoof[obj]=base/'source/build/src'/name[:-2]
+            reject(game,tokens,'missing/ambiguous game-specific '+name,sources=spoof,legacy_reference=reference)
         reject(game,[t if t!=mp else str(base/'archive/exhumed-menu/map.o') for t in tokens],'missing current Debug map/input staging route')
     assert tokens==snapshot and rsp.read_bytes()==original
 # Historical actual Release322 manifest is a useful regression fixture: local
@@ -150,12 +164,17 @@ if release_stage.exists():
         else:raise AssertionError('Historical font objects were not rejected')
         clean=[t for t in tokens if norm(t).rsplit('/',1)[-1] not in ('textfont.cpp.o','smalltextfont.cpp.o')]
         mapped=source_map.copy()
+        release_reference=None
+        if game=='exhumed':
+            # Use the existing historical manifest reference, not Debug paths.
+            game_common,=[v for k,v in mapped.items() if norm(k).endswith('/objects/exhumed/common.cpp.o')]
+            release_reference=Path(game_common).parent.parent.parent
         if game=='redneck':
             try:validate_plan(game,clean,modeled,release_libs,sources=mapped)
             except ValueError as ex:assert 'stale input source' in str(ex);count+=1
             else:raise AssertionError('Historical RR input source was not rejected')
             key=next(k for k in mapped if norm(k).endswith('/objects/redneck/in_android.o'))
             mapped[key]=str(release_stage/'redneck-input/in_android.cpp')
-        validate_plan(game,clean,modeled,release_libs,sources=mapped);count+=1
+        validate_plan(game,clean,modeled,release_libs,sources=mapped,legacy_reference=release_reference);count+=1
         assert rsp.read_bytes()==original
 print(f'Legacy link plans: {count} exact real-RSP and mutation checks passed; source RSP bytes unchanged')
