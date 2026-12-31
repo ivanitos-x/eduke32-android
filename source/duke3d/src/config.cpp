@@ -925,46 +925,59 @@ void CONFIG_WriteSettings(void) // save binds and aliases to <cfgname>_settings.
 }
 
 #ifdef __ANDROID__
-#include "android_core_input.h"
-void CONFIG_SaveAndroidTouchSettings(void)
+#include "android_touch_settings.h"
+namespace {
+CoreInput::TouchSettingsOwner touchSettingsOwner;
+bool touchSettingsOpened=false;
+
+void syncTouchSettings()
 {
-    char const *path = getenv("EDUKE32_TOUCH_SETTINGS");
-    if (!path) return;
-    char temp[BMAX_PATH];
-    if (Bsnprintf(temp, sizeof(temp), "%s.tmp", path) >= (int)sizeof(temp)) return;
-    FILE *file = fopen(temp, "w");
-    if (!file)
-    {
-        LOG_F(WARNING, "Cannot open Android touch settings for writing: %s", strerror(errno));
-        return;
-    }
-    CoreInput::Settings const values{droidinput.pitch_sens, droidinput.yaw_sens,
-                                    droidinput.forward_sens, droidinput.strafe_sens};
-    bool const written = CoreInput::writeSettings(file, values, CoreInput::SettingsText::Exact);
-    bool const closed = fclose(file) == 0;
-    if (!written || !closed || rename(temp, path) != 0)
-        LOG_F(WARNING, "Cannot save Android touch settings: %s", strerror(errno));
+    auto const current=touchSettingsOwner.snapshot();
+    droidinput.pitch_sens=current.axes.pitch;
+    droidinput.yaw_sens=current.axes.yaw;
+    droidinput.forward_sens=current.axes.forward;
+    droidinput.strafe_sens=current.axes.strafe;
+    // Before unified settings Duke's touch-specific invert flag had no effect.
+    droidinput.invertLook=current.inverted(false);
+}
+
+bool finishTouchEdit(CoreInput::TouchEdit result)
+{
+    syncTouchSettings(); // Restore native UI mirrors on failed storage as well.
+    if(result==CoreInput::TouchEdit::Applied||result==CoreInput::TouchEdit::Unchanged)return true;
+    LOG_F(WARNING, "Cannot save Android touch settings");
+    return false;
+}
+}
+
+bool CONFIG_SetAndroidTouchStep(CoreInput::TouchAxis axis,int index)
+{
+    // Old settings/autoexec cvars are parsed before shared settings are opened.
+    if(!touchSettingsOpened)return true;
+    return finishTouchEdit(touchSettingsOwner.setStep(axis,index));
+}
+bool CONFIG_StepAndroidTouch(CoreInput::TouchAxis axis,int direction)
+{
+    if(!touchSettingsOpened)return false;
+    return finishTouchEdit(touchSettingsOwner.step(axis,direction));
+}
+bool CONFIG_SetAndroidTouchInvert(bool invert)
+{
+    if(!touchSettingsOpened)return true;
+    return finishTouchEdit(touchSettingsOwner.setInvert(invert?CoreInput::TouchInvert::Inverted:CoreInput::TouchInvert::Normal));
 }
 
 void CONFIG_LoadAndroidTouchSettings(void)
 {
-    char const *path = getenv("EDUKE32_TOUCH_SETTINGS");
-    if (!path) return;
-    CoreInput::Settings values;
-    auto const status = CoreInput::loadSettings(path, values);
-    if (status == CoreInput::Load::Missing) { CONFIG_SaveAndroidTouchSettings(); return; }
-    if (status != CoreInput::Load::Ready)
-    {
-        LOG_F(WARNING, "Ignoring invalid Android touch settings");
-        return;
-    }
-    auto const [pitch, yaw, move, strafe] = values;
-    droidinput.pitch_sens = pitch;
-    droidinput.yaw_sens = yaw;
-    droidinput.forward_sens = move;
-    droidinput.strafe_sens = strafe;
-    LOG_F(INFO, "Android touch sensitivity restored: turn=%.1f look=%.1f move=%.1f strafe=%.1f",
-          yaw, pitch, move, strafe);
+    CoreInput::Settings const legacy{droidinput.pitch_sens,droidinput.yaw_sens,
+                                    droidinput.forward_sens,droidinput.strafe_sens};
+    auto const status=touchSettingsOwner.open(getenv("EDUKE32_TOUCH_SETTINGS"),legacy);
+    touchSettingsOpened=true;
+    syncTouchSettings();
+    if(status==CoreInput::Load::Invalid)
+        LOG_F(WARNING,"Ignoring invalid Android touch settings");
+    LOG_F(INFO,"Android touch sensitivity restored: turn=%.1f look=%.1f move=%.1f strafe=%.1f",
+          droidinput.yaw_sens,droidinput.pitch_sens,droidinput.forward_sens,droidinput.strafe_sens);
 }
 #endif
 

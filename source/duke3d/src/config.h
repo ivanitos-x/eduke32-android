@@ -28,7 +28,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 int  CONFIG_ReadSetup(void);
 void CONFIG_WriteSetup(uint32_t flags);
 #ifdef __ANDROID__
-void CONFIG_SaveAndroidTouchSettings(void);
+namespace CoreInput { enum class TouchAxis : uint8_t; }
+bool CONFIG_SetAndroidTouchStep(CoreInput::TouchAxis axis,int index);
+bool CONFIG_StepAndroidTouch(CoreInput::TouchAxis axis,int direction);
+bool CONFIG_SetAndroidTouchInvert(bool invert);
 void CONFIG_LoadAndroidTouchSettings(void);
 #endif
 void CONFIG_ReadSettings(void);

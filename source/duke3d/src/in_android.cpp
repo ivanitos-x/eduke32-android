@@ -72,6 +72,7 @@ static char sdl_text[2];
 droidinput_t droidinput;
 
 #include "android_core_input.h"
+#include "android_touch_settings.h"
 static std::atomic<int> androidPublishedTouchMode { TOUCH_SCREEN_BLANK_TAP };
 #include "android_touch_input.h"
 #include "android_map_gestures.inc"
@@ -87,7 +88,12 @@ void AndroidApplyMapNavigation(int32_t *x, int32_t *y, int32_t *angle, uint16_t 
 }
 
 void AndroidMove(float strafe, float forward) { CoreInput::move(strafe, forward); }
-void AndroidMovement(float *strafe, float *forward) { CoreInput::movement(strafe, forward); }
+void AndroidMovement(float *strafe, float *forward)
+{
+    CoreInput::movement(strafe,forward);
+    CoreInput::scaleTouchMovement(*strafe,*forward,{droidinput.pitch_sens,droidinput.yaw_sens,
+                                                  droidinput.forward_sens,droidinput.strafe_sens});
+}
 
 int AndroidPublishedTouchMode(void)
 {
@@ -362,7 +368,7 @@ void CONTROL_Android_PollDevices(ControlInfo *info)
 {
     auto const frame = CoreInput::poll(droidinput.pitch_sens, droidinput.yaw_sens, 1.f);
     info->dz = info->dx = 0;
-    info->dpitch = frame.pitch;
+    info->dpitch = droidinput.invertLook ? -frame.pitch : frame.pitch;
     info->dyaw = frame.yaw;
     droidinput.functionHeld = frame.held;
     droidinput.functionSticky = frame.pressed;

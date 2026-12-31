@@ -40,6 +40,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #ifdef __ANDROID__
 #include "android_perf_views.h"
+#include "android_touch_settings.h"
 #endif
 
 struct osdcmd_cheatsinfo osdcmd_cheatsinfo_stat;
@@ -1360,7 +1361,13 @@ static int osdcmd_cvar_set_game(osdcmdptr_t parm)
     int const r = osdcmd_cvar_set(parm);
 
     if (r != OSDCMD_OK || parm->numparms < 1) return r;
-
+#ifdef __ANDROID__
+    if(!Bstrcasecmp(parm->name,"touch_sens_move_x")) {CONFIG_SetAndroidTouchStep(CoreInput::TouchAxis::Forward,CoreInput::touchSliderIndex(droidinput.forward_sens));return r;}
+    if(!Bstrcasecmp(parm->name,"touch_sens_move_y")) {CONFIG_SetAndroidTouchStep(CoreInput::TouchAxis::Strafe,CoreInput::touchSliderIndex(droidinput.strafe_sens));return r;}
+    if(!Bstrcasecmp(parm->name,"touch_sens_look_x")) {CONFIG_SetAndroidTouchStep(CoreInput::TouchAxis::Yaw,CoreInput::touchSliderIndex(droidinput.yaw_sens));return r;}
+    if(!Bstrcasecmp(parm->name,"touch_sens_look_y")) {CONFIG_SetAndroidTouchStep(CoreInput::TouchAxis::Pitch,CoreInput::touchSliderIndex(droidinput.pitch_sens));return r;}
+    if(!Bstrcasecmp(parm->name,"touch_invert")) {CONFIG_SetAndroidTouchInvert(droidinput.invertLook!=0);return r;}
+#endif
     if (!Bstrcasecmp(parm->name, "r_upscalefactor"))
     {
         if (in3dmode())
@@ -1750,11 +1757,17 @@ int32_t registerosdcommands(void)
         { "team", "change team in multiplayer", (void *)&ud.team, CVAR_INT|CVAR_MULTI, 0, 3 },
 
 #ifdef EDUKE32_TOUCH_DEVICES
-        { "touch_sens_move_x","touch input sensitivity for moving forward/back", (void *)&droidinput.forward_sens, CVAR_FLOAT, 1, 9 },
-        { "touch_sens_move_y","touch input sensitivity for strafing", (void *)&droidinput.strafe_sens, CVAR_FLOAT, 1, 9 },
-        { "touch_sens_look_x", "touch input sensitivity for turning left/right", (void *) &droidinput.yaw_sens, CVAR_FLOAT, 1, 9 },
-        { "touch_sens_look_y", "touch input sensitivity for looking up/down", (void *) &droidinput.pitch_sens, CVAR_FLOAT, 1, 9 },
-        { "touch_invert", "invert look up/down touch input", (void *) &droidinput.invertLook, CVAR_BOOL, 0, 1 },
+#ifdef __ANDROID__
+#define TOUCH_CVAR_CALLBACK |CVAR_FUNCPTR
+#else
+#define TOUCH_CVAR_CALLBACK
+#endif
+        { "touch_sens_move_x","touch input sensitivity for moving forward/back", (void *)&droidinput.forward_sens, CVAR_FLOAT TOUCH_CVAR_CALLBACK, 1, 9 },
+        { "touch_sens_move_y","touch input sensitivity for strafing", (void *)&droidinput.strafe_sens, CVAR_FLOAT TOUCH_CVAR_CALLBACK, 1, 9 },
+        { "touch_sens_look_x", "touch input sensitivity for turning left/right", (void *) &droidinput.yaw_sens, CVAR_FLOAT TOUCH_CVAR_CALLBACK, 1, 9 },
+        { "touch_sens_look_y", "touch input sensitivity for looking up/down", (void *) &droidinput.pitch_sens, CVAR_FLOAT TOUCH_CVAR_CALLBACK, 1, 9 },
+        { "touch_invert", "invert look up/down touch input", (void *) &droidinput.invertLook, CVAR_BOOL TOUCH_CVAR_CALLBACK, 0, 1 },
+#undef TOUCH_CVAR_CALLBACK
 #endif
         { "vm_preempt", "drawing preempts CON VM" CVAR_BOOL_OPTSTR, (void *)&g_vm_preempt, CVAR_BOOL|CVAR_NOSAVE, 0, 1 },
         { "wchoice","weapon priority for automatically switching on empty or pickup", (void *)ud.wchoice, CVAR_STRING|CVAR_FUNCPTR, 0, MAX_WEAPONS },

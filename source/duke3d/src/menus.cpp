@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #ifdef __ANDROID__
 #include <atomic>
+#include "android_touch_settings.h"
 #endif
 
 #include "al_midi.h"
@@ -1054,6 +1055,16 @@ static MenuEntry_t ME_TOUCHSETUP_SENSITIVITY_TURN = MAKE_MENUENTRY("Turning:", &
 
 static MenuOption_t MEO_TOUCHSETUP_INVERT = MAKE_MENUOPTION(&MF_Redfont, &MEOS_NoYes, &droidinput.invertLook);
 static MenuEntry_t ME_TOUCHSETUP_INVERT = MAKE_MENUENTRY("Invert look:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_TOUCHSETUP_INVERT, Option);
+#ifdef __ANDROID__
+static int AndroidTouchSensitivityAxis(MenuRangeFloat_t const *object)
+{
+    if(object==&MEO_TOUCHSETUP_SENSITIVITY_MOVE)return int(CoreInput::TouchAxis::Forward);
+    if(object==&MEO_TOUCHSETUP_SENSITIVITY_STRAFE)return int(CoreInput::TouchAxis::Strafe);
+    if(object==&MEO_TOUCHSETUP_SENSITIVITY_LOOK)return int(CoreInput::TouchAxis::Pitch);
+    if(object==&MEO_TOUCHSETUP_SENSITIVITY_TURN)return int(CoreInput::TouchAxis::Yaw);
+    return -1;
+}
+#endif
 
 MAKE_MENU_TOP_ENTRYLINK("Sensitivity", MEF_CenterMenu, TOUCHSENS, MENU_TOUCHSENS);
 MAKE_MENU_TOP_ENTRYLINK("Button Setup", MEF_CenterMenu, TOUCHBUTTONS, MENU_TOUCHBUTTONS);
@@ -4314,6 +4325,8 @@ static int32_t Menu_EntryOptionModify(MenuEntry_t *entry, int32_t newOption)
     auto cheatId=AndroidBuildCheatId(entry);
     if (cheatId != AndroidCheat::Count)
         return AndroidBuildCheatActivate(cheatId,newOption) ? 0 : -1;
+    if(entry==&ME_TOUCHSETUP_INVERT)
+        return (droidinput.invertLook==newOption||CONFIG_SetAndroidTouchInvert(newOption!=0))?0:-1;
 #endif
 
     if (entry == &ME_GAMESETUP_DEMOREC)
@@ -4590,11 +4603,6 @@ static int32_t Menu_EntryRangeFloatModify(MenuEntry_t *entry, float newValue)
 
 static int32_t Menu_EntryRangeFloatDidModify(MenuEntry_t *entry)
 {
-#ifdef __ANDROID__
-    if (entry == &ME_TOUCHSETUP_SENSITIVITY_LOOK || entry == &ME_TOUCHSETUP_SENSITIVITY_TURN
-        || entry == &ME_TOUCHSETUP_SENSITIVITY_MOVE || entry == &ME_TOUCHSETUP_SENSITIVITY_STRAFE)
-        CONFIG_SaveAndroidTouchSettings();
-#endif
     if (entry == &ME_COLCORR_GAMMA)
     {
         ud.brightness = GAMMA_CALC<<2;
@@ -6531,6 +6539,8 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
                                         else
                                             Bsprintf(tempbuf, "%.0f", *object->variable);
                                     }
+                                    else if(AndroidTouchSensitivityAxis(object)>=0)
+                                        Bsprintf(tempbuf,"%.1f",*object->variable);
                                     else
 #endif
                                         Bsprintf(tempbuf, "%.2f", *object->variable);
@@ -7432,6 +7442,14 @@ static void Menu_RunInput_EntryRangeFloat_MovementVerify(MenuEntry_t *entry, Men
 {
 #ifdef __ANDROID__
     if (AndroidMouseSensitivityRow(object)) newValue=AndroidMouseSensitivity::snap(newValue,object->min,object->max);
+    int const axis=AndroidTouchSensitivityAxis(object);
+    if(axis>=0)
+    {
+        int const index=CoreInput::touchSliderIndex(newValue);
+        if(*object->variable!=1.f+.5f*index)
+            CONFIG_SetAndroidTouchStep(CoreInput::TouchAxis(axis),index);
+        return;
+    }
 #endif
     if (!Menu_EntryRangeFloatModify(entry, newValue))
     {
@@ -7443,7 +7461,7 @@ static void Menu_RunInput_EntryRangeFloat_MovementVerify(MenuEntry_t *entry, Men
 static void Menu_RunInput_EntryRangeFloat_MovementArbitrary(MenuEntry_t *entry, MenuRangeFloat_t *object, float newValue)
 {
 #ifdef __ANDROID__
-    if (AndroidMouseSensitivityRow(object))
+    if (AndroidMouseSensitivityRow(object)||AndroidTouchSensitivityAxis(object)>=0)
     {
         Menu_RunInput_EntryRangeFloat_MovementVerify(entry,object,newValue);
         return;
@@ -7475,6 +7493,19 @@ static void Menu_RunInput_EntryRangeFloat_Movement(MenuEntry_t *entry, MenuRange
             default: return;
         }
         Menu_RunInput_EntryRangeFloat_MovementVerify(entry,object,value);
+        return;
+    }
+    int const axis=AndroidTouchSensitivityAxis(object);
+    if(axis>=0)
+    {
+        auto const kind=CoreInput::TouchAxis(axis);
+        switch(direction){
+        case MM_Left: if(*object->variable>1.f)CONFIG_StepAndroidTouch(kind,-1);break;
+        case MM_Right: if(*object->variable<9.f)CONFIG_StepAndroidTouch(kind,1);break;
+        case MM_AllTheWayLeft: if(*object->variable!=1.f)CONFIG_SetAndroidTouchStep(kind,0);break;
+        case MM_AllTheWayRight: if(*object->variable!=9.f)CONFIG_SetAndroidTouchStep(kind,CoreInput::TouchSliderSteps-1);break;
+        default:break;
+        }
         return;
     }
 #endif
