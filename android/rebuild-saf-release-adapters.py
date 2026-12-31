@@ -195,7 +195,9 @@ def main():
             else:raise ValueError("Unmapped legacy object "+str(old))
             if old.parent.name == "saf-adapters" and stem == game + "-grpscan":
                 contents = legacy_grpscan_source(opt.legacy_reference, game)
-                if not opt.plan:
+                if opt.plan:
+                    source = ref / "grpscan.cpp"
+                else:
                     source = stage / "grpscan" / (game + "-grpscan.cpp")
                     source.parent.mkdir(parents=True, exist_ok=True)
                     source.write_bytes(contents)
@@ -254,7 +256,8 @@ def main():
         # Read-only provenance/ownership guard shared with incremental Debug
         # RSP audits. It does not change the planned object list or link flags.
         provenance={target: job[3] for target,job in jobs.items()}
-        checked=validate_plan(game,result,rows,lib,sources=provenance,planned=opt.plan)
+        checked=validate_plan(game,result,rows,lib,sources=provenance,planned=opt.plan,
+                              session_stage=stage,legacy_reference=opt.legacy_reference)
         print("Validated legacy link plan:",json.dumps(checked,sort_keys=True),flush=True)
         plans[game]=result
     print("Mapped all legacy RSP entries; compile jobs",len(jobs),"link objects", {g:sum(str(x).endswith('.o') for x in v) for g,v in plans.items()},flush=True)

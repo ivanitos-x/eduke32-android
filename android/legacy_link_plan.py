@@ -141,12 +141,17 @@ def current_main_objects(rows):
     return out
 
 
-def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=False, check_files=False):
+def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=False, check_files=False,
+                  session_stage=None, legacy_reference=None):
     """Return a deterministic summary; never rewrite the supplied token sequence.
 
     sources: optional object-path -> compile source map, for Release planned
     jobs or a preserved manifest. Without a manifest, only the proven Debug
     adapter-stage route can be asserted, not the object's historical source.
+    session_stage optionally identifies the approved bootstrap/scanner cache.
+    Release callers provide both their stage and the pinned legacy reference;
+    Debug callers provide the last approved session stage, which may be reused
+    across checkpoints only when its native session sources are unchanged.
     """
     if game not in ('redneck','exhumed'):raise ValueError(f'Invalid legacy game {game}')
     original=[str(t) for t in tokens]
@@ -205,6 +210,36 @@ def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=Fals
         elif '/exhumed-map/' not in norm(mp) or '/exhumed-map/' not in norm(inp):
             raise ValueError(f'{game}: missing current Debug map/input staging route')
         routes.update({'map':norm(mp),'input':norm(inp)})
+    if session_stage is not None:
+        bootstrap=unique(('bootstrap.o',))
+        scanner=unique((game+'-grpscan.o',))
+        # Refuse basename lookalikes from historical archives, including a
+        # different game's scanner. A separate explicit stage permits safe
+        # reuse on subsequent builds without guessing from version numbers.
+        stage=norm(session_stage)
+        expected_boot=stage+('/bootstrap.o' if sources is None else '/objects/shared/bootstrap.o')
+        expected_scan=stage+('/saf-adapters/' if sources is None else '/objects/'+game+'/')+game+'-grpscan.o'
+        if norm(bootstrap)!=expected_boot:
+            raise ValueError(f'{game}: stale bootstrap object {bootstrap}; expected {expected_boot}')
+        if norm(scanner)!=expected_scan:
+            raise ValueError(f'{game}: stale group scanner object {scanner}; expected {expected_scan}')
+        other='exhumed' if game=='redneck' else 'redneck'
+        if by_name.get(other+'-grpscan.o'):
+            raise ValueError(f'{game}: unexpected cross-game group scanner')
+        if sources is not None:
+            if legacy_reference is None:
+                raise ValueError(f'{game}: missing pinned legacy reference')
+            anchor,=[r for r in rows if source_path(r['file'])=='build/src/compat.cpp'
+                     and '/cmakefiles/main.dir/' in object_from_row(r).casefold()]
+            current_root=norm(anchor['file']).rsplit('/source/',1)[0]
+            expected_boot_src=current_root+'/android/app/jni/main.cpp'
+            if source_map.get(norm(bootstrap))!=expected_boot_src:
+                raise ValueError(f'{game}: stale bootstrap source; expected {expected_boot_src}')
+            expected_scan_src=(norm(legacy_reference)+('/rr/' if game=='redneck' else '/exhumed/')+'src/grpscan.cpp'
+                               if planned else stage+'/grpscan/'+game+'-grpscan.cpp')
+            if source_map.get(norm(scanner))!=expected_scan_src:
+                raise ValueError(f'{game}: stale group scanner source; expected {expected_scan_src}')
+        routes.update({'bootstrap':norm(bootstrap),'grpscan':norm(scanner)})
     if check_files:
         missing=[p for p in paths if not Path(p).is_file()]
         if missing:raise ValueError(f'{game}: missing link inputs: {missing}')
@@ -225,13 +260,16 @@ def main():
     p.add_argument('--manifest',type=Path,help='Release compile-manifest.json')
     p.add_argument('--planned',action='store_true',help='Allow ungenerated Release plan sources (not actual RSP audit)')
     p.add_argument('--check-files',action='store_true')
+    p.add_argument('--session-stage',type=Path,help='Approved stage owning bootstrap and group scanner objects')
+    p.add_argument('--legacy-reference',type=Path,help='Pinned reference root for Release scanner source')
     opt=p.parse_args()
     sources=None
     if opt.manifest:
         manifest=json.loads(opt.manifest.read_text())
         sources={opt.manifest.parent/k:v['source'] for k,v in manifest.items()}
     summary=validate_plan(opt.game,split_quoted(opt.rsp.read_text()),json.loads(opt.commands.read_text()),
-                          library_dir(opt.commands),sources=sources,planned=opt.planned,check_files=opt.check_files)
+                          library_dir(opt.commands),sources=sources,planned=opt.planned,check_files=opt.check_files,
+                          session_stage=opt.session_stage,legacy_reference=opt.legacy_reference)
     print(json.dumps(summary,sort_keys=True))
 
 if __name__=='__main__':main()
