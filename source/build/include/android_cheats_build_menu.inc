@@ -64,10 +64,10 @@ static bool AndroidBuildCheatVisible(AndroidCheat id)
 static bool AndroidBuildCheatAllowed(void *, AndroidCheat id)
 {
     auto const player = g_player[myconnectindex].ps;
-    if (numplayers != 1 || g_netServer || ud.recstat != 0 || !player || !(player->gm & MODE_GAME))
+    if (numplayers != 1 || g_netServer || !player || !(player->gm & MODE_GAME))
         return false;
 #if defined(ANDROID_CHEATS_RR)
-    if (DEER || ud.player_skill >= 4 || (RRRA && player->nocheat) || !AndroidBuildCheatVisible(id))
+    if (DEER || ud.recstat == 2 || ud.player_skill >= 4 || (RRRA && player->nocheat) || !AndroidBuildCheatVisible(id))
         return false;
 #else
     // Preserve the existing Android-only local toggles, and all restrictions

@@ -86,9 +86,18 @@ int main(){
     NAM_WW2GI=1;assert(!AndroidBuildCheatActivate(AndroidCheat::AllKeys,1));NAM_WW2GI=0;
 #endif
     ud.player_skill=4;assert(!AndroidBuildCheatActivate(AndroidCheat::NoClip,1));ud.player_skill=0;
-    for(int reason=0;reason<5;++reason){
-        numplayers=reason==0?2:1;g_netServer=reason==1;ud.recstat=reason==2;
-        player.gm=reason==3?0:MODE_GAME;g_player[0].ps=reason==4?nullptr:&player;
+    // The native queue decides whether recorded demos execute cheats. Do not
+    // suppress an existing menu action while recording; RR only hid playback.
+    ud.recstat=1;pendingCheck(AndroidCheat::AllWeapons,1,CHEAT_WEAPONS);
+#if defined(ANDROID_CHEATS_RR)
+    ud.recstat=2;assert(!AndroidBuildCheatActivate(AndroidCheat::GodMode,1));
+#else
+    ud.recstat=2;assert(AndroidBuildCheatActivate(AndroidCheat::FreezeAI,0));
+#endif
+    ud.recstat=0;
+    for(int reason=0;reason<4;++reason){
+        numplayers=reason==0?2:1;g_netServer=reason==1;ud.recstat=0;
+        player.gm=reason==2?0:MODE_GAME;g_player[0].ps=reason==3?nullptr:&player;
         int before=calls;
         for(int i=0;i<AndroidCheatCount;++i)
             assert(!AndroidBuildCheatActivate(static_cast<AndroidCheat>(i),1));
