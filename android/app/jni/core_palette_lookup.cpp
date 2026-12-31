@@ -1,6 +1,7 @@
 // Palette table loops from Build palette.cpp; see its copyright and BUILDLIC.TXT.
 #include "android_palette_lookup.h"
 #include <stddef.h>
+#include <string.h>
 
 extern "C" void AndroidRemapShadeLookup(char *dest, char const *base, char const *remap, int32_t shadeCount)
 {
@@ -83,4 +84,51 @@ extern "C" void AndroidPaletteFixTransparency(char *const *lookups, int32_t look
             }
             table[(255<<8)+255]=table[(black<<8)+black];
         }
+}
+
+extern "C" int32_t AndroidPaletteLoadLookups(void *readContext, int32_t reservedStart,
+                                             AndroidPaletteReadFailed read, AndroidPaletteReservedLookup reserved,
+                                             AndroidPaletteMakeLookup make)
+{
+    uint8_t count;
+    char remap[256];
+    if (read(readContext, &count, 1)) return -1;
+    for (int32_t i=0; i<count; ++i)
+    {
+        uint8_t pal;
+        if (read(readContext, &pal, 1)) return -1;
+        if (pal >= reservedStart)
+        {
+            reserved(pal);
+            return -2;
+        }
+        if (read(readContext, remap, 256)) return -1;
+        make(pal, remap, 0, 0, 0, 0);
+    }
+    return 0;
+}
+
+extern "C" void AndroidPaletteSetupDefaultFog(char *const *lookups, AndroidPaletteMakeLookup make)
+{
+    for (int32_t j=1; j<=255-3; ++j)
+        if (!lookups[j] && !lookups[j+1] && !lookups[j+2] && !lookups[j+3])
+        {
+            make(j, nullptr, 60, 60, 60, 1);
+            make(j+1, nullptr, 60, 0, 0, 1);
+            make(j+2, nullptr, 0, 60, 0, 1);
+            make(j+3, nullptr, 0, 0, 60, 1);
+            break;
+        }
+}
+
+extern "C" void AndroidPaletteNormalizeLookups(char *const *lookups, int32_t count, int32_t shades,
+                                                AndroidPaletteFreeLookup release, AndroidPaletteMakeLookup make)
+{
+    for (int32_t j=1; j<count; ++j)
+    {
+        if (lookups[j] && lookups[j] != lookups[0] && !memcmp(lookups[0], lookups[j], 256*shades))
+            release(j);
+        // Native release/make may mutate the client lookup array. Re-read it.
+        if (!lookups[j]) make(j, nullptr, 0, 0, 0, 1);
+    }
 }

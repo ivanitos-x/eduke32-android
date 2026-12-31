@@ -685,6 +685,39 @@ foreach(source build/src/palette mact/src/control audiolib/src/driver_sdl audiol
         endif()
         string(REPLACE "${palette_postload_2_old}" [=[    AndroidPaletteFixTransparency(palookup, MAXPALOOKUPS, blendtable, MAXBLENDTABS, numshades, blackcol);
 ]=] source_contents "${source_contents}")
+        # Exact pinned lookup stream and provisioning loops; native VFS/log/allocator callbacks.
+        set(palette_load_begin [=[int32_t paletteLoadLookupTable(buildvfs_kfd fp)]=])
+        set(palette_load_end [=[static int32_t palookup_isdefault]=])
+        string(FIND "${source_contents}" "${palette_load_begin}" palette_load_start)
+        string(FIND "${source_contents}" "${palette_load_end}" palette_load_stop)
+        if(palette_load_start LESS 0 OR palette_load_stop LESS palette_load_start)
+            message(FATAL_ERROR "Missing pinned NBlood palette load region")
+        endif()
+        math(EXPR palette_load_length "${palette_load_stop} - ${palette_load_start}")
+        string(SUBSTRING "${source_contents}" ${palette_load_start} ${palette_load_length} palette_load_old)
+        string(SHA256 palette_load_hash "${palette_load_old}")
+        if(NOT palette_load_hash STREQUAL "29f1651d5012e43cee089903632277f7a7f207dbca052e1c801455a29b1a03ca")
+            message(FATAL_ERROR "NBlood palette load/provisioning changed")
+        endif()
+        string(REPLACE "${palette_load_old}" [=[int32_t paletteLoadLookupTable(buildvfs_kfd fp)
+{
+    return AndroidPaletteLoadLookups(&fp, 256-RESERVEDPALS,
+        [](void *handle, void *data, int32_t bytes) -> bool { return kread_and_test(*static_cast<buildvfs_kfd *>(handle), data, bytes); },
+        [](int32_t palnum) { LOG_F(ERROR, "attempt to load lookup for reserved pal %d", palnum); },
+        paletteMakeLookupTable);
+}
+
+void paletteSetupDefaultFog(void)
+{
+    AndroidPaletteSetupDefaultFog(palookup, paletteMakeLookupTable);
+}
+
+void palettePostLoadLookups(void)
+{
+    AndroidPaletteNormalizeLookups(palookup, MAXPALOOKUPS, numshades, paletteFreeLookupTable, paletteMakeLookupTable);
+}
+
+]=] source_contents "${source_contents}")
         # GL4ES may batch glEnd across an equation change. Submit each signed
         # color pass before changing the equation so green/blue stay subtractive.
         foreach(eq GL_FUNC_REVERSE_SUBTRACT GL_FUNC_ADD)

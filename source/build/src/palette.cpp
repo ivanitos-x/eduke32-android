@@ -407,6 +407,26 @@ void paletteFixTranslucencyMask(void)
 //  - on success, 0
 //  - on error, -1 (didn't read enough data)
 //  - -2: error, we already wrote an error message ourselves
+#ifdef EDUKE_SHARED_PALETTE_LOOKUP
+int32_t paletteLoadLookupTable(buildvfs_kfd fp)
+{
+    return AndroidPaletteLoadLookups(&fp, 256-RESERVEDPALS,
+        [](void *handle, void *data, int32_t bytes) -> bool { return kread_and_test(*static_cast<buildvfs_kfd *>(handle), data, bytes); },
+        [](int32_t palnum) { LOG_F(ERROR, "attempt to load lookup for reserved pal %d", palnum); },
+        paletteMakeLookupTable);
+}
+
+void paletteSetupDefaultFog(void)
+{
+    AndroidPaletteSetupDefaultFog(palookup, paletteMakeLookupTable);
+}
+
+void palettePostLoadLookups(void)
+{
+    AndroidPaletteNormalizeLookups(palookup, MAXPALOOKUPS, numshades, paletteFreeLookupTable, paletteMakeLookupTable);
+}
+
+#else
 int32_t paletteLoadLookupTable(buildvfs_kfd fp)
 {
     uint8_t numlookups;
@@ -466,6 +486,8 @@ void palettePostLoadLookups(void)
             paletteMakeLookupTable(j, NULL, 0, 0, 0, 1);
     }
 }
+
+#endif
 
 static int32_t palookup_isdefault(int32_t palnum)  // KEEPINSYNC engine.lua
 {

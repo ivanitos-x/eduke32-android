@@ -17,3 +17,15 @@ extern "C" int32_t AndroidPaletteFindRealMaxShade(uint8_t const *bits, uint8_t c
 extern "C" void AndroidPaletteFixTransparency(char *const *lookups, int32_t lookupCount,
                                                 char *const *blends, int32_t blendCount,
                                                 int32_t shades, uint8_t black);
+// Stream and allocation operations stay with the active client. The read
+// callback returns true on failure (the original kread_and_test convention).
+using AndroidPaletteReadFailed = bool (*)(void *, void *, int32_t);
+using AndroidPaletteReservedLookup = void (*)(int32_t);
+using AndroidPaletteMakeLookup = void (*)(int32_t, const char *, uint8_t, uint8_t, uint8_t, char);
+using AndroidPaletteFreeLookup = void (*)(int32_t);
+extern "C" int32_t AndroidPaletteLoadLookups(void *readContext, int32_t reservedStart,
+                                             AndroidPaletteReadFailed read, AndroidPaletteReservedLookup reserved,
+                                             AndroidPaletteMakeLookup make);
+extern "C" void AndroidPaletteSetupDefaultFog(char *const *lookups, AndroidPaletteMakeLookup make);
+extern "C" void AndroidPaletteNormalizeLookups(char *const *lookups, int32_t count, int32_t shades,
+                                                AndroidPaletteFreeLookup release, AndroidPaletteMakeLookup make);
