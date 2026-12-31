@@ -1,0 +1,38 @@
+diff --git a/source/rr/src/sector.cpp b/source/rr/src/sector.cpp
+--- a/source/rr/src/sector.cpp
++++ b/source/rr/src/sector.cpp
+@@ -24,6 +24,7 @@
+ 
+ #include "duke3d.h"
+ #include "input.h"
++#include "selection_cycle.h"
+ 
+ // PRIMITIVE
+ 
+@@ -4343,19 +4344,14 @@
+                             index = i;
+ 
+                     weaponNum = KNEE_WEAPON;
+-                    for (int i = 0; i < count; ++i)
+-                    {
+-                        index = (index + direction + count) % count;
+-                        int const candidate = cycle[index];
++                    int const choice = selection_cycle::ordered(cycle, index, direction, count, [&](int candidate) {
+                         if (candidate < 0 || !(pPlayer->gotweapon & (1 << candidate)))
+-                            continue;
+-                        if (candidate == KNEE_WEAPON || candidate == SLINGBLADE_WEAPON ||
+-                            pPlayer->ammo_amount[candidate] > 0)
+-                        {
+-                            weaponNum = candidate;
+-                            break;
+-                        }
+-                    }
++                            return false;
++                        return candidate == KNEE_WEAPON || candidate == SLINGBLADE_WEAPON ||
++                               pPlayer->ammo_amount[candidate] > 0;
++                    });
++                    if (choice != selection_cycle::none)
++                        weaponNum = choice;
+                 }
+                 else if (weaponNum == 10 || weaponNum == 11)
+                 {
