@@ -1,0 +1,34 @@
+diff --git a/source/rr/src/config.cpp b/source/rr/src/config.cpp
+--- a/source/rr/src/config.cpp
++++ b/source/rr/src/config.cpp
+@@ -25,6 +25,9 @@
+ #include "osdcmds.h"
+ #include "renderlayer.h"
+ #include "cmdline.h"
++#ifdef __ANDROID__
++#include "android_redneck_touch_settings.h"
++#endif
+ 
+ #ifdef __ANDROID__
+ # include "android.h"
+@@ -767,7 +770,12 @@
+     pathsearchmode = 0;
+ 
+     if (ud.config.scripthandle < 0)
++    {
++#ifdef __ANDROID__
++        RedneckTouchSettings::open(5.f,5.f);
++#endif
+         return -1;
++    }
+ 
+     for (dummy = 0; dummy < MAXRIDECULE; dummy++)
+     {
+@@ -826,6 +834,7 @@
+     SCRIPT_GetDouble(ud.config.scripthandle, "Android Touch", "TurnSensitivity", &turn);
+     if (look >= 1.0 && look <= 9.0) droidinput.pitch_sens = (float)look;
+     if (turn >= 1.0 && turn <= 9.0) droidinput.yaw_sens = (float)turn;
++    RedneckTouchSettings::open(droidinput.pitch_sens,droidinput.yaw_sens);
+     LOG_F(INFO, "Android touch sensitivity loaded: turn=%.1f look=%.1f", droidinput.yaw_sens, droidinput.pitch_sens);
+ #endif
+ 

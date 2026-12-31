@@ -47,6 +47,9 @@ def legacy_keyboard_source(reference, game, source):
         raise ValueError("Revalidate legacy keyboard header")
     if sha(source) != LEGACY_KEYBOARD_PINS[(game, source.stem)]:
         raise ValueError("Revalidate legacy keyboard source: "+str(source))
+    if game=="redneck" and source.stem=="config":
+        from legacy_redneck_touch_source import config_source
+        return config_source(reference,Path(__file__).resolve().parent).decode("utf-8")
     contents=source.read_text(encoding="utf-8")
     if source.stem=="config":
         contents=contents.replace("for (; sctokeylut[match].key; match++)",

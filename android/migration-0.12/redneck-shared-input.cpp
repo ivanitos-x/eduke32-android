@@ -59,6 +59,8 @@ extern int SDL_SendMouseButton(SDL_Window * window, Uint32 mouseID, Uint8 state,
 #include <android/log.h>
 #include <atomic>
 #include "android_core_input.h"
+#include "android_redneck_touch_settings.h"
+#include <cstdlib>
 
 #if defined __GNUC__
 # pragma GCC diagnostic push
@@ -70,6 +72,37 @@ extern int SDL_SendMouseButton(SDL_Window * window, Uint32 mouseID, Uint8 state,
 static char sdl_text[2];
 
 droidinput_t droidinput;
+
+namespace {
+CoreInput::TouchSettingsOwner touchSettings;
+void RR_SyncTouchMenu()
+{
+    auto const current=touchSettings.snapshot();
+    droidinput.pitch_sens=current.axes.pitch;
+    droidinput.yaw_sens=current.axes.yaw;
+    droidinput.forward_sens=current.axes.forward;
+    droidinput.strafe_sens=current.axes.strafe;
+    // Redneck's old invertLook was never used in its touch poll. Do not
+    // borrow the independent physical mouse ud.mouseflip default.
+    droidinput.invertLook=current.inverted(false);
+}
+bool RR_TouchEdited(CoreInput::TouchEdit status)
+{
+    if(status!=CoreInput::TouchEdit::Applied && status!=CoreInput::TouchEdit::Unchanged) return false;
+    RR_SyncTouchMenu();return true;
+}
+}
+namespace RedneckTouchSettings {
+void open(float legacyPitch,float legacyYaw)
+{
+    touchSettings.open(std::getenv("EDUKE32_TOUCH_SETTINGS"), {legacyPitch,legacyYaw,5.f,5.f});
+    RR_SyncTouchMenu();
+}
+bool setStep(CoreInput::TouchAxis axis,int index){return RR_TouchEdited(touchSettings.setStep(axis,index));}
+bool step(CoreInput::TouchAxis axis,int direction){return RR_TouchEdited(touchSettings.step(axis,direction));}
+bool setInvert(bool enabled){return RR_TouchEdited(touchSettings.setInvert(enabled?CoreInput::TouchInvert::Inverted:CoreInput::TouchInvert::Normal));}
+}
+
 
 // The Android UI and the SDL game loop run on different threads. A release
 // must not race with polling or get overwritten by another button's update.
@@ -466,29 +499,26 @@ void CONTROL_Android_PollDevices(ControlInfo *info)
     constexpr float axisExtent = 32767.f;
     float side, forward;
     AndroidMovement(&side, &forward);
+    auto const touch=touchSettings.snapshot();
+    CoreInput::scaleTouchMovement(side,forward,touch.axes);
     info->dx = (int32_t)lrintf(side * axisExtent);
     info->dz = (int32_t)lrintf(-forward * axisExtent);
     if (androidLookResetPending.exchange(false, std::memory_order_relaxed))
         droidinput.pitch_joystick = droidinput.yaw_joystick = 0.0;
     droidinput.pitch = androidPendingPitch.exchange(0.0, std::memory_order_relaxed);
     droidinput.yaw = androidPendingYaw.exchange(0.0, std::memory_order_relaxed);
-    // Keep slider values within Rednukem's 1..9 range and restore the default for invalid input.
-    auto normalizeSensitivity = [](float value) {
-        return std::isfinite(value) ? clamp(value, 1.f, 9.f) : 5.f;
-    };
-    droidinput.pitch_sens = normalizeSensitivity(droidinput.pitch_sens);
-    droidinput.yaw_sens = normalizeSensitivity(droidinput.yaw_sens);
     constexpr float swipeGain = 2.f;
     // Rednukem converts the standing controller axes with gains of 24 and 12.
     constexpr float yawScale = 64.f / 24.f;
     constexpr float pitchScale = 16.f / 12.f;
     // Smooth touch sampling jitter while keeping the stick responsive.
-    droidinput.pitch_joystick += (lookPitchJoystickTarget.load(std::memory_order_relaxed) * droidinput.pitch_sens / 5.f - droidinput.pitch_joystick) * 0.45;
-    droidinput.yaw_joystick += (lookYawJoystickTarget.load(std::memory_order_relaxed) * droidinput.yaw_sens / 5.f - droidinput.yaw_joystick) * 0.45;
+    droidinput.pitch_joystick += (lookPitchJoystickTarget.load(std::memory_order_relaxed) * touch.axes.pitch / 5.f - droidinput.pitch_joystick) * 0.45;
+    droidinput.yaw_joystick += (lookYawJoystickTarget.load(std::memory_order_relaxed) * touch.axes.yaw / 5.f - droidinput.yaw_joystick) * 0.45;
+    float const signedPitchScale = touch.inverted(false) ? -pitchScale : pitchScale;
     info->dpitch =
-    (int32_t)nearbyintf(pitchScale * (droidinput.pitch * ANDROIDLOOKFACTOR * swipeGain * droidinput.pitch_sens / 5.f + droidinput.pitch_joystick * ANDROIDPITCHFACTORJOYSTICK * 4.f));
+    (int32_t)nearbyintf(signedPitchScale * (droidinput.pitch * ANDROIDLOOKFACTOR * swipeGain * touch.axes.pitch / 5.f + droidinput.pitch_joystick * ANDROIDPITCHFACTORJOYSTICK * 4.f));
     info->dyaw =
-    (int32_t)nearbyintf(yawScale * (-droidinput.yaw * ANDROIDLOOKFACTOR * swipeGain * droidinput.yaw_sens / 5.f - droidinput.yaw_joystick * ANDROIDYAWFACTORJOYSTICK * 2.5f));
+    (int32_t)nearbyintf(yawScale * (-droidinput.yaw * ANDROIDLOOKFACTOR * swipeGain * touch.axes.yaw / 5.f - droidinput.yaw_joystick * ANDROIDYAWFACTORJOYSTICK * 2.5f));
 
     droidinput.pitch = droidinput.yaw = 0.f;
     droidinput.functionHeld = androidButtons.held();

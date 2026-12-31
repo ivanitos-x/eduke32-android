@@ -1,0 +1,74 @@
+diff --git a/source/rr/src/menus.cpp b/source/rr/src/menus.cpp
+--- a/source/rr/src/menus.cpp
++++ b/source/rr/src/menus.cpp
+@@ -338,6 +338,7 @@
+ #endif
+ #ifdef __ANDROID__
+ #include "android_menu_mouse_sensitivity.h"
++#include "android_redneck_touch_settings.h"
+ #endif
+ 
+ // This Android port uses the common touch menus even when the upstream header
+@@ -1172,6 +1173,18 @@
+ 
+ static MenuOption_t MEO_TOUCHSETUP_INVERT = MAKE_MENUOPTION(&MF_Redfont, &MEOS_NoYes, &droidinput.invertLook);
+ static MenuEntry_t ME_TOUCHSETUP_INVERT = MAKE_MENUENTRY("Invert look:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_TOUCHSETUP_INVERT, Option);
++#ifdef __ANDROID__
++static bool RR_TouchAxisForEntry(MenuEntry_t *entry,CoreInput::TouchAxis &axis)
++{
++    if(entry==&ME_TOUCHSETUP_SENSITIVITY_MOVE) axis=CoreInput::TouchAxis::Forward;
++    else if(entry==&ME_TOUCHSETUP_SENSITIVITY_STRAFE) axis=CoreInput::TouchAxis::Strafe;
++    else if(entry==&ME_TOUCHSETUP_SENSITIVITY_LOOK) axis=CoreInput::TouchAxis::Pitch;
++    else if(entry==&ME_TOUCHSETUP_SENSITIVITY_TURN) axis=CoreInput::TouchAxis::Yaw;
++    else return false;
++    return true;
++}
++#endif
++
+ 
+ MAKE_MENU_TOP_ENTRYLINK("Sensitivity", MEF_CenterMenu, TOUCHSENS, MENU_TOUCHSENS);
+ MAKE_MENU_TOP_ENTRYLINK("Button Setup", MEF_CenterMenu, TOUCHBUTTONS, MENU_TOUCHBUTTONS);
+@@ -4603,6 +4616,9 @@
+ static int32_t Menu_EntryOptionModify(MenuEntry_t *entry, int32_t newOption)
+ {
+ #ifdef __ANDROID__
++    if(entry==&ME_TOUCHSETUP_INVERT) return RedneckTouchSettings::setInvert(newOption!=0)?0:-1;
++#endif
++#ifdef __ANDROID__
+     auto cheatId=AndroidBuildCheatId(entry);
+     if (cheatId != AndroidCheat::Count)
+         return AndroidBuildCheatActivate(cheatId,newOption) ? 0 : -1;
+@@ -4837,6 +4853,11 @@
+ 
+ static int32_t Menu_EntryRangeFloatModify(MenuEntry_t *entry, float newValue)
+ {
++#ifdef __ANDROID__
++    CoreInput::TouchAxis axis;
++    if(RR_TouchAxisForEntry(entry,axis))
++        return RedneckTouchSettings::setStep(axis,CoreInput::touchSliderIndex(newValue))?0:-1;
++#endif
+ #ifndef EDUKE32_SIMPLE_MENU
+     if (entry == &ME_COLCORR_AMBIENT)
+         r_ambientlightrecip = 1.f/newValue;
+@@ -7655,6 +7676,21 @@
+ static void Menu_RunInput_EntryRangeFloat_Movement(MenuEntry_t *entry, MenuRangeFloat_t *object, MenuMovement_t direction)
+ {
+ #ifdef __ANDROID__
++    CoreInput::TouchAxis axis;
++    if(RR_TouchAxisForEntry(entry,axis))
++    {
++        switch(direction)
++        {
++            case MM_Left: RedneckTouchSettings::step(axis,-1); break;
++            case MM_Right: RedneckTouchSettings::step(axis,1); break;
++            case MM_AllTheWayLeft: RedneckTouchSettings::setStep(axis,0); break;
++            case MM_AllTheWayRight: RedneckTouchSettings::setStep(axis,CoreInput::TouchSliderSteps-1); break;
++            default: break;
++        }
++        return;
++    }
++#endif
++#ifdef __ANDROID__
+     if (AndroidMouseSensitivityRow(object))
+     {
+         float value=*object->variable;
