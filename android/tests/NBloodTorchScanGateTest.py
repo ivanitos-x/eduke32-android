@@ -18,7 +18,7 @@ code=r"""
 #include <cstdio>
 enum {kStatDecoration,kStatFX,kStatExplosion,kStatProjectile,kDecorationTorch=30,kDecorationCandle=32};
 #include "nblood_emission.h"
-static constexpr int CSTAT_SPRITE_ALIGNMENT=48,CSTAT_WALL_MASKED=16,CSTAT_WALL_1WAY=32;
+static constexpr int CSTAT_SPRITE_ALIGNMENT=48,CSTAT_SPRITE_YFLIP=8,CSTAT_WALL_MASKED=16,CSTAT_WALL_1WAY=32;
 struct Sprite{int type,picnum,ang,cstat;};
 struct Sector{int wallptr,wallnum;} sector[2];
 struct Wall{int x,y,point2,nextwall,nextsector,cstat;};
@@ -35,8 +35,8 @@ using std::clamp;
 int main(){
  for(int i=0;i<2048;++i)sintable[i]=int(std::lround(16384*std::sin(i*3.14159265358979323846/1024)));
  int cases=0,point=0,skipped=0;
- for(int type:{0,30,32,1})for(int tile:{560,564,580,584,938,2101,3566,3533,601,570})
- for(int alignment:{0,16,32})for(int ang=0;ang<2048;ang+=128)for(int geometry=0;geometry<5;++geometry){
+ for(int type:{0,30,32,1})for(int tile:{560,564,580,584,938,640,641,2101,3566,3533,601,570})
+ for(int alignment:{0,8,16,24,32,40})for(int ang=0;ang<2048;ang+=128)for(int geometry=0;geometry<5;++geometry){
   sector[0]={0,4}; wall.data[0]={0,0,1,-1,-1,0};wall.data[1]={512,0,2,-1,-1,0};
   wall.data[2]={512,512,3,-1,-1,0};wall.data[3]={0,512,0,-1,-1,0};
   if(geometry==1)wall.data[1].point2=99;
