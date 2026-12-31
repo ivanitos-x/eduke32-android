@@ -15,6 +15,7 @@ hook=cmake.split('string(REPLACE "${tick_input_old}" [=[')[1].split(']=] source_
 assert hook.count('netGetInput();')==1 and 'nativeForward' in hook and 'nativeStrafe' in hook
 prefix=r'''
 #include "android_core_input.h"
+#include "android_touch_settings.h"
 #include "nblood_touch_move.h"
 #include <cassert>
 #include <atomic>
@@ -37,6 +38,7 @@ int numplayers=1, gInputMode=0, gViewMode=3;
 struct { int nGameType=0; } gGameOptions;
 struct { bool at0=false,at1=false; } gDemo;
 bool gGameStarted=true,gPaused=false,gModernMap=false;
+CoreInput::TouchSettingsOwner touchSettings;
 std::atomic<int> mode{5};
 std::atomic<unsigned> legacyMoveDirections{0};
 struct GINPUT { struct { bool run=false; } syncFlags; int16_t forward=0,strafe=0; int untouched=71; } gNetInput;
@@ -110,7 +112,7 @@ int main(){
 '''
 with tempfile.TemporaryDirectory() as tmp:
     d=Path(tmp); cpp=d/'proof.cpp'; cpp.write_text(prefix+adapter+fixture)
-    includes=[root/'source/build/include',root/'android/app/jni'];core=root/'android/app/jni/core_input.cpp'
-    if os.name=='nt': cmd=['cl','/nologo','/EHsc','/std:c++17','/O2',*[f'/I{x}' for x in includes],str(core),str(cpp),'/Fe:proof.exe'];exe=d/'proof.exe'
-    else: cmd=['c++','-std=c++17','-O2','-pthread',*[f'-I{x}' for x in includes],str(core),str(cpp),'-o','proof'];exe=d/'proof'
+    includes=[root/'source/build/include',root/'android/app/jni'];core=root/'android/app/jni/core_input.cpp';owner=root/'android/app/jni/core_touch_settings.cpp'
+    if os.name=='nt': cmd=['cl','/nologo','/EHsc','/std:c++17','/O2',*[f'/I{x}' for x in includes],str(core),str(owner),str(cpp),'/Fe:proof.exe'];exe=d/'proof.exe'
+    else: cmd=['c++','-std=c++17','-O2','-pthread',*[f'-I{x}' for x in includes],str(core),str(owner),str(cpp),'-o','proof'];exe=d/'proof'
     subprocess.run(cmd,cwd=d,check=True);subprocess.run([str(exe)],cwd=d,check=True)
