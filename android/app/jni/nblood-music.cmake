@@ -24,6 +24,15 @@ if(offset EQUAL -1)
     message(FATAL_ERROR "NBlood song resolver changed")
 endif()
 string(REPLACE "${original}" "${replacement}" source_contents "${source_contents}")
+# FX_Play's second argument is the actual byte length, not the loop flag.
+# Preserve looping's existing 0/0 range; a one-shot uses loopstart=-1.
+set(wave_music_old "FX_Play(pNewSongPtr, bLoop ? nNewSongSize : -1, 0, 0, 0, MusicVolume")
+set(wave_music_new "FX_Play(pNewSongPtr, nNewSongSize, bLoop ? 0 : -1, 0, 0, MusicVolume")
+string(FIND "${source_contents}" "${wave_music_old}" wave_music_offset)
+if(wave_music_offset EQUAL -1)
+    message(FATAL_ERROR "Revalidate NBlood waveform music bounds and loop flag")
+endif()
+string(REPLACE "${wave_music_old}" "${wave_music_new}" source_contents "${source_contents}")
 string(APPEND source_contents [=[
 void AndroidRefreshMusic() {}
 ]=])
