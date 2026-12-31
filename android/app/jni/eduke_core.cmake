@@ -67,6 +67,7 @@ target_sources(eduke_core PRIVATE core_polymer_frustum.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/polymer.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_POLYMER_FRUSTUM=1)
 target_sources(eduke_core PRIVATE core_texture_prep.cpp)
+target_sources(eduke_core PRIVATE core_texture_cache_policy.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/polymost.cpp" "${EDUKE_ROOT}/source/build/src/tiles.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_TEXTURE_PREP=1)
 

@@ -6,6 +6,7 @@
 #include "lz4.h"
 #ifdef __ANDROID__
 #include "android_voxel_cache.h"
+#include "android_texture_cache_policy.h"
 #endif
 #include "hightile.h"
 #include "polymost.h"
@@ -478,6 +479,9 @@ int texcache_readdata(void *outBuf, int32_t len)
 
 char const * texcache_calcid(char *outbuf, const char *filename, const int32_t len, const int32_t dameth, const char effect)
 {
+#ifdef __ANDROID__
+    return EDukeTextureCacheKey(outbuf, filename, len, dameth, effect, TEXCACHEMAGIC[3]);
+#else
     // Assert that BMAX_PATH is a multiple of 4 so that struct texcacheid_t
     // gets no padding inserted by the compiler.
     EDUKE32_STATIC_ASSERT((BMAX_PATH & 3) == 0);
@@ -495,6 +499,7 @@ char const * texcache_calcid(char *outbuf, const char *filename, const int32_t l
     Bsprintf(outbuf, "%08" PRIx64, XXH3_64bits_withSeed((uint8_t *)&id, offsetof(struct texcacheid_t, name) + fnlen, TEXCACHEMAGIC[3]));
 
     return outbuf;
+#endif
 }
 
 #define FAIL(x) { err = x; goto failure; }
@@ -518,6 +523,12 @@ int texcache_readtexheader(char const * cacheid, texcacheheader *head, int32_t m
     if (texcache_readdata(head, sizeof(texcacheheader)))
         FAIL(0);
 
+#ifdef __ANDROID__
+    err = EDukeTextureCacheHeaderPolicy(head, TEXCACHEMAGIC, modelp, r_downsize,
+                                         glusetexcache, gltexmaxsize, glinfo.texnpot);
+    if (err == -2) return 0; // legacy silent quality mismatch
+    if (err >= 0) goto failure;
+#else
     if (Bmemcmp(head->magic, TEXCACHEMAGIC, 4))
         FAIL(1);
 
@@ -542,6 +553,8 @@ int texcache_readtexheader(char const * cacheid, texcacheheader *head, int32_t m
         FAIL(5);
     if (!glinfo.texnpot && (head->flags & CACHEAD_NONPOW2))
         FAIL(6);
+
+#endif
 
     return 1;
 
