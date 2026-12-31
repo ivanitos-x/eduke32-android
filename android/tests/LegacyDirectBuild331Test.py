@@ -12,7 +12,7 @@ import subprocess
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from legacy_link_plan import (validate_plan, split_quoted, library_dir, norm,
-    source_path, object_from_row, compile_output, CURRENT_MAIN_UNITS)
+    source_path, object_from_row, compile_output, current_main_objects, CURRENT_MAIN_UNITS)
 
 PINS={
  'screentext.cpp':('34750c284fdef609075856f20edbb884c60b0373d9da0417239c7cb8af227155',
@@ -122,7 +122,7 @@ for unit,(srcsha,oldsha,newsha) in PINS.items():
     print('PASS',unit,len(sa),'allocated sections',sum(len(v[-1]) for v in sa.values()),
           'bytes',sum(map(len,ra.values())),'relocations; identical external ABI and normalized code/data')
 
-assert len(CURRENT_MAIN_UNITS)==27
+assert len(CURRENT_MAIN_UNITS)==28
 checked=0
 for game,(rsphash,elfhash) in RSP.items():
     rsp=stage/f'{game}-330.rsp';raw=rsp.read_bytes()
@@ -132,10 +132,16 @@ for game,(rsphash,elfhash) in RSP.items():
         index,=[i for i,t in enumerate(tokens) if Path(t).name==unit+'.o']
         assert norm(tokens[index])==norm(old[unit])
         model[index]=current[unit].as_posix()
-    assert len(model)==len(tokens) and sum(a!=b for a,b in zip(model,tokens))==3
+    # The separately proven texture-cache candidate is also integrated in
+    # 331. Route its exact archived token to the current compile output in
+    # this in-memory plan, but keep the three-object ABI proof independent.
+    tex,=[i for i,t in enumerate(tokens) if Path(t).name=='texcache.cpp.o']
+    assert sha(Path(tokens[tex]))=='36c4c61107d80d67ce2ec5bf6eec60da7b738fa247d323b1de329be9794a82f1'
+    model[tex]=Path(current_main_objects(rows)['build/src/texcache.cpp']).as_posix()
+    assert len(model)==len(tokens) and sum(a!=b for a,b in zip(model,tokens))==4
     opts=dict(session_stage=build/'core-326-combined-legacy',menu_stage=build/'core-327-combined-legacy',check_files=True)
     result=validate_plan(game,model,rows,libs,**opts)
-    assert result['current_direct_units']==27;checked+=1
+    assert result['current_direct_units']==28;checked+=1
     for unit in PINS:
         idx,=[i for i,t in enumerate(model) if Path(t).name==unit+'.o']
         for bad in ([old[unit].as_posix() if i==idx else t for i,t in enumerate(model)],
@@ -167,6 +173,6 @@ if len(sys.argv)>3:
         result=link_proof/f'lib{game}-candidate.so';prior=stage/f'lib{game}.so'
         assert sha(result)==h and dynamic(result)==dynamic(prior) and needed(result)==needed(prior)
         print('PASS candidate linked ABI and NEEDED',game,h)
-print(f'PASS {checked} exact330 prospective route/rejection checks; 27 direct units; zero files modified')
+print(f'PASS {checked} exact330 prospective route/rejection checks; 28 direct units; zero files modified')
 
 
