@@ -123,17 +123,11 @@ void loadTouchSensitivity()
 {
     auto const *settings = std::getenv("EDUKE32_TOUCH_SETTINGS");
     if (!settings) return;
-    if (auto *file = std::fopen(settings, "r"))
+    CoreInput::Settings values;
+    if (CoreInput::loadSettings(settings, values) == CoreInput::Load::Ready)
     {
-        float pitch, yaw, move, strafe;
-        int const read = std::fscanf(file, "%f %f %f %f", &pitch, &yaw, &move, &strafe);
-        std::fclose(file);
-        auto const valid = [](float value) { return value >= 1.f && value <= 9.f; };
-        if (read == 4 && valid(pitch) && valid(yaw) && valid(move) && valid(strafe))
-        {
-            touchPitchSensitivity = pitch;
-            touchYawSensitivity = yaw;
-        }
+        touchPitchSensitivity = values.pitch;
+        touchYawSensitivity = values.yaw;
     }
     SDL_Log("Android touch sensitivity: turn=%.1f look=%.1f", touchYawSensitivity, touchPitchSensitivity);
 }
