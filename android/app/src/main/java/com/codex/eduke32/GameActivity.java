@@ -286,6 +286,7 @@ public final class GameActivity extends SDLActivity {
             diagnostics = null;
         } else if (diagnostics == null && mLayout != null && mSurface != null) {
             diagnostics = new RuntimeDiagnostics(this, mLayout, mSurface, touchControls, mainHandler);
+            if (org.libsdl.app.BuildConfig.DIAGNOSTICS) diagnostics.setFrameGraphForeground(tileInspectorForeground && hasWindowFocus());
         }
     }
 
@@ -466,6 +467,7 @@ public final class GameActivity extends SDLActivity {
         super.onResume();
         hideGameSystemBars();
         if(mBrokenLibraries) { DiagnosticApp.stage("Game resume: native libraries unavailable");return; }
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnostics != null) diagnostics.setFrameGraphForeground(hasWindowFocus());
         lastReportedRefreshRate=0;
         requestSmoothDisplayMode();
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("resume");
@@ -501,6 +503,7 @@ public final class GameActivity extends SDLActivity {
     @Override protected void onPause() {
         tileInspectorForeground = false;
         if (diagnostics != null) diagnostics.clearTileInspector();
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnostics != null) diagnostics.setFrameGraphForeground(false);
         soundtrack.background(true);
         if(mBrokenLibraries) { super.onPause();return; }
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) traceSession("pause");
@@ -674,6 +677,8 @@ public final class GameActivity extends SDLActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (!hasFocus && diagnostics != null) diagnostics.clearTileInspector();
+        if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnostics != null)
+            diagnostics.setFrameGraphForeground(hasFocus && tileInspectorForeground);
         if(!hasFocus && !mBrokenLibraries) {
             releaseFireSources();releaseTapActions();volumeKeyCaptured=false;
             releaseBlankTap();
@@ -799,12 +804,14 @@ public final class GameActivity extends SDLActivity {
                 surfaceRestorePending = true;
                 requestSmoothDisplayMode();
                 if (diagnostics != null) diagnostics.traceSurface("changed generation=" + surfaceGeneration);
+                if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnostics != null) diagnostics.resetFrameGraph();
                 mainHandler.post(GameActivity.this::restorePendingSurface);
             }
             @Override public void surfaceDestroyed(SurfaceHolder holder) {
                 rateSurface = null;
                 surfaceRestorePending = false;
                 surfaceWidth = surfaceHeight = 0;
+                if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnostics != null) diagnostics.resetFrameGraph();
             }
         });
         if (Build.VERSION.SDK_INT >= 33) {

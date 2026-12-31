@@ -13,7 +13,7 @@ import android.view.WindowInsets;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
 
-// Compiled only in diagnostics-capable builds. No polling or timers for text.
+// Compiled only in diagnostics-capable builds. Text updates remain native-driven.
 final class RuntimeDiagnostics {
     private final GameActivity activity;
     private final ViewGroup mLayout;
@@ -22,6 +22,13 @@ final class RuntimeDiagnostics {
     private final Handler mainHandler;
     private final TextView label;
     private final TilePreview tilePreview;
+    private final FrameGraph frameGraph;
+    private final int[] frameHistory = new int[FrameGraphStats.BUFFER_SIZE];
+    private int frameSequence = -1;
+    private long lastFrameUpdate;
+    private boolean frameGraphForeground;
+    private static native void nativeSetFrameGraphActive(boolean enabled, boolean reset);
+    private static native int nativeReadFrameGraph(int[] history, int knownSequence);
     private final String heading;
     private String displayText = "", tileInfo = "";
     private volatile boolean closed;
@@ -60,6 +67,12 @@ final class RuntimeDiagnostics {
         tp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         tp.topMargin = dp(4);
         root.addView(tilePreview, tp);
+        frameGraph = new FrameGraph(a);
+        RelativeLayout.LayoutParams fp = new RelativeLayout.LayoutParams(dp(196), dp(96));
+        fp.addRule(RelativeLayout.BELOW, label.getId());
+        fp.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+        fp.topMargin = dp(4);
+        root.addView(frameGraph, fp);
         safePadding(root.getRootWindowInsets());
         label.requestApplyInsets();
         new Thread(this::collect, "diagnostic-logcat").start();
@@ -84,6 +97,20 @@ final class RuntimeDiagnostics {
         if (lp.rightMargin != side + pad) {
             lp.rightMargin = side + pad;
             tilePreview.setLayoutParams(lp);
+        }
+        placeFrameGraph();
+    }
+
+    // Keep the existing tile preview in its original right-hand position.
+    // When visible, move only the graph left of that preview.
+    private void placeFrameGraph() {
+        if (frameGraph == null || tilePreview == null) return;
+        RelativeLayout.LayoutParams tile = (RelativeLayout.LayoutParams) tilePreview.getLayoutParams();
+        RelativeLayout.LayoutParams graph = (RelativeLayout.LayoutParams) frameGraph.getLayoutParams();
+        int margin = tile.rightMargin + (tilePreview.getVisibility() == View.VISIBLE ? tile.width + dp(4) : 0);
+        if (graph.rightMargin != margin) {
+            graph.rightMargin = margin;
+            frameGraph.setLayoutParams(graph);
         }
     }
 
@@ -118,6 +145,7 @@ final class RuntimeDiagnostics {
             refreshLabel();
         }
         tilePreview.update(caption, width, height, pixels);
+        placeFrameGraph();
     }
     void clearTileInspector() {
         if (!tileInfo.isEmpty()) {
@@ -125,6 +153,134 @@ final class RuntimeDiagnostics {
             refreshLabel();
         }
         tilePreview.clear();
+        placeFrameGraph();
+    }
+
+    void setFrameGraphForeground(boolean foreground) {
+        if (closed || frameGraphForeground == foreground) return;
+        frameGraphForeground = foreground;
+        resetFrameGraph();
+    }
+    void resetFrameGraph() {
+        if (closed) return;
+        mainHandler.removeCallbacks(frameGraph);
+        nativeSetFrameGraphActive(frameGraphForeground, true);
+        frameSequence = -1;
+        lastFrameUpdate = 0;
+        frameGraph.clear();
+        if (frameGraphForeground) {
+            frameGraph.waiting();
+            mainHandler.post(frameGraph);
+        }
+    }
+    private void pollFrameGraph() {
+        if (closed || !frameGraphForeground) return;
+        if (activity.hasWindowFocus() && !activity.isFinishing() && !activity.isDestroyed()) {
+            int count = nativeReadFrameGraph(frameHistory, frameSequence);
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (count >= 0) {
+                frameSequence = frameHistory[0];
+                frameGraph.update(frameHistory, count);
+                lastFrameUpdate = now;
+            } else if (count == -2) {
+                frameSequence = -1;
+                frameGraph.waiting();
+            } else if (lastFrameUpdate != 0 && now - lastFrameUpdate >= 1000) {
+                // Distinguish a stopped submission stream from a stable FPS.
+                frameGraph.markStale();
+            }
+        }
+        mainHandler.postDelayed(frameGraph, 250);
+    }
+
+    private final class FrameGraph extends View implements Runnable {
+        private final android.graphics.Paint paint = new android.graphics.Paint();
+        private final android.graphics.Paint text = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final FrameGraphStats stats = new FrameGraphStats();
+        private final int[] values = new int[FrameGraphStats.BUFFER_SIZE];
+        private String headline = "", peak = "", cpuLine = "", swapLine = "";
+        private boolean stale;
+
+        FrameGraph(GameActivity context) {
+            super(context);
+            text.setTypeface(Typeface.MONOSPACE);
+            text.setTextSize(dp(10));
+            text.setColor(Color.WHITE);
+            setClickable(false);
+            setLongClickable(false);
+            setFocusable(false);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            setVisibility(GONE);
+        }
+        @Override public void run() { pollFrameGraph(); }
+        void clear() {
+            stats.clear();
+            stale = false;
+            if (getVisibility() != GONE) setVisibility(GONE);
+        }
+        void waiting() {
+            stats.clear();
+            stale = false;
+            if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
+            invalidate();
+        }
+        void update(int[] history, int count) {
+            if (!stats.update(history, count)) { waiting(); return; }
+            System.arraycopy(history, 0, values, 0, FrameGraphStats.HEADER + count * FrameGraphStats.STRIDE);
+            stale = false;
+            java.util.Locale locale = java.util.Locale.ROOT;
+            headline = String.format(locale, "%.1f FPS  %.1f ms", stats.fps, stats.latest / 1000.0);
+            peak = String.format(locale, "max %.1f ms   GPU N/A", stats.maximum / 1000.0);
+            cpuLine = stats.cpu < 0 ? "CPU thd N/A" : String.format(locale, "CPU thd %.1fms", stats.cpu / 1000.0);
+            swapLine = String.format(locale, "Swap wall %.1fms", stats.swap / 1000.0);
+            if (getVisibility() != VISIBLE) setVisibility(VISIBLE);
+            invalidate();
+        }
+        void markStale() {
+            if (!stale && stats.count > 0) { stale = true; invalidate(); }
+        }
+        @Override protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            float pad = dp(4), w = getWidth(), h = getHeight();
+            float top = dp(37), bottom = h-pad;
+            if (w <= 2*pad || bottom <= top) return;
+            paint.setColor(0xcc111111);
+            canvas.drawRect(0, 0, w, h, paint);
+            text.setTextSize(dp(10));
+            text.setColor(Color.WHITE);
+            if (stats.count == 0) {
+                canvas.drawText("Waiting for submits", pad, dp(11), text);
+                canvas.drawText("GPU N/A", pad, dp(22), text);
+                return;
+            }
+            canvas.drawText(stale ? "No recent submits" : headline, pad, dp(11), text);
+            canvas.drawText(peak, pad, dp(22), text);
+            text.setTextSize(dp(9));
+            text.setColor(0xff5bd8ff);
+            canvas.drawText(cpuLine, pad, dp(33), text);
+            text.setColor(0xffffb15c);
+            canvas.drawText(swapLine, Math.max(w/2f, pad+dp(92)), dp(33), text);
+            float width = (w-2*pad)/FrameGraphStats.CAPACITY;
+            float height = bottom-top;
+            int first = FrameGraphStats.CAPACITY-stats.count;
+            for (int i = 0; i < stats.count; ++i) {
+                int pos = FrameGraphStats.HEADER + i*FrameGraphStats.STRIDE;
+                float x = pad+(first+i)*width;
+                float frameHeight = Math.max(1f, height*values[pos]/stats.scale);
+                paint.setColor(0xff8b8b8b);
+                canvas.drawRect(x, bottom-frameHeight, x+Math.max(1f,width*.9f), bottom, paint);
+                if (values[pos+1] >= 0) {
+                    float cpuHeight = height*values[pos+1]/stats.scale;
+                    paint.setColor(0xff5bd8ff);
+                    canvas.drawRect(x, bottom-cpuHeight, x+Math.max(1f,width*.45f), bottom, paint);
+                }
+                // CPU-thread and swap wall time overlap; never present them
+                // as stacked disjoint work or treat the swap wait as GPU time.
+                float swapY = bottom-height*values[pos+2]/stats.scale;
+                paint.setColor(0xffffb15c);
+                canvas.drawRect(x+width*.45f, Math.max(top,swapY-1), x+Math.max(1f,width*.9f), Math.min(bottom,swapY+1), paint);
+            }
+        }
     }
 
     // Non-interactive ART preview in the existing diagnostics group. The
@@ -207,17 +363,22 @@ final class RuntimeDiagnostics {
         }
     }
 
-    void created() { ++surfaceGeneration; clearTileInspector(); }
+    void created() { ++surfaceGeneration; clearTileInspector(); resetFrameGraph(); }
     void verifyLater() {
         mainHandler.removeCallbacks(verifyGameSurface);
         if (!closed) mainHandler.postDelayed(verifyGameSurface, 1200);
     }
     void close() {
         closed = true;
+        frameGraphForeground = false;
+        nativeSetFrameGraphActive(false, true);
+        mainHandler.removeCallbacks(frameGraph);
+        frameGraph.clear();
         java.lang.Process child = collector;
         if (child != null) child.destroy();
         mainHandler.removeCallbacks(verifyGameSurface);
         clearTileInspector();
+        mLayout.removeView(frameGraph);
         mLayout.removeView(tilePreview);
         mLayout.removeView(label);
     }

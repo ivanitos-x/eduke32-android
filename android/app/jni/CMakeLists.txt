@@ -14,6 +14,14 @@ set(SDL_SHARED ON CACHE BOOL "" FORCE)
 set(SDL_STATIC OFF CACHE BOOL "" FORCE)
 set(SDL_TEST OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../SDL" SDL2)
+# Frame history exists only in Debug diagnostics, and only the Android swap
+# implementation needs the feature define (do not rebuild all SDL units).
+if(DIAGNOSTICS)
+    get_filename_component(frame_graph_sdl_root "${CMAKE_CURRENT_LIST_DIR}/../../SDL" ABSOLUTE)
+    set_property(SOURCE "${frame_graph_sdl_root}/src/video/android/SDL_androidgl.c"
+        TARGET_DIRECTORY SDL2 APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_DEBUG_FRAME_GRAPH=1)
+    target_sources(SDL2 PRIVATE "${CMAKE_CURRENT_LIST_DIR}/frame_timing_android.c")
+endif()
 # Polymer uses the desktop OpenGL compatibility API. GL4ES translates that API
 # to the SDL-created Android GLES context, keeping the actual Polymer renderer active.
 set(NOEGL ON CACHE BOOL "" FORCE)

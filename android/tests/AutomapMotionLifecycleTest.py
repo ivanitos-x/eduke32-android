@@ -73,7 +73,7 @@ public class AutomapMotionLifecycleTest extends FakeSDL {
     Object controlLayout;
     Runnable refreshTouchVisibility;
     static class Overlay {
-        void clearTileInspector(){} void background(boolean value){} void requestFocus(){}
+        void clearTileInspector(){} void setFrameGraphForeground(boolean foreground){} void background(boolean value){} void requestFocus(){}
         void cancel(){} boolean touch(MotionEvent event){return false;}
     }
     Overlay diagnostics, inlineSaveInput, demoControls, soundtrack=new Overlay();

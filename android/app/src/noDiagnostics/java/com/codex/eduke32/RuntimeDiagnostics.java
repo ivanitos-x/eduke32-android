@@ -7,6 +7,8 @@ final class RuntimeDiagnostics {
     void update(String gpu, int renderer, int width, int height, int fps, int hz) {}
     void updateTileInspector(String info, String caption, int width, int height, int[] pixels) {}
     void clearTileInspector() {}
+    void setFrameGraphForeground(boolean foreground) {}
+    void resetFrameGraph() {}
     void created() {}
     void traceSurface(String phase) {}
     void verifyLater() {}

@@ -74,29 +74,56 @@ SDL_GLContext Android_GLES_CreateContext(_THIS, SDL_Window *window)
 #endif
 }
 
+#if defined(EDUKE_DEBUG_FRAME_GRAPH)
+#include "SDL_androidframetime.h"
+
+/* Measure only the actual EGL call, not sparse diagnostic logs or pre-submit
+   driver hooks. No extra EGL state/query, token mutex, or cap changes. */
+static int Android_GraphSwap(_THIS, EGLSurface surface, Uint64 token)
+{
+    const uint32_t control = Android_FrameGraphControl();
+    if (control & 1u) {
+        const uint64_t before = Android_FrameGraphClock(0);
+        const int result = SDL_EGL_SwapBuffers(_this, surface);
+        const uint64_t end = Android_FrameGraphClock(0);
+        const uint64_t cpu = Android_FrameGraphClock(1);
+        Android_FrameGraphPresented(control, token, result, before, end, cpu);
+        return result;
+    }
+    return SDL_EGL_SwapBuffers(_this, surface);
+}
+#define ANDROID_GRAPH_TOKEN_PARAM , Uint64 token
+#define ANDROID_GRAPH_TOKEN_ARG , token
+#define ANDROID_GRAPH_SUBMIT(_this, surface) Android_GraphSwap(_this, surface, token)
+#else
+#define ANDROID_GRAPH_TOKEN_PARAM
+#define ANDROID_GRAPH_TOKEN_ARG
+#define ANDROID_GRAPH_SUBMIT(_this, surface) SDL_EGL_SwapBuffers(_this, surface)
+#endif
+
 /* Diagnostics-only; executed by Android's single video thread after admission.
    No EGL surface attributes or pacing settings are changed. */
-static int Android_ProbeSwap(_THIS, EGLSurface surface, Uint32 generation)
+static int Android_ProbeSwap(_THIS, EGLSurface surface, Uint32 generation ANDROID_GRAPH_TOKEN_PARAM)
 {
     static Uint32 last_serial, last_generation;
     static unsigned frame;
     const Uint32 serial = Android_SwapProbeSerial();
     Uint64 start;
     int result;
-    if (!serial) return SDL_EGL_SwapBuffers(_this, surface);
+    if (!serial) return ANDROID_GRAPH_SUBMIT(_this, surface);
     if (serial != last_serial || generation != last_generation) {
         last_serial = serial;
         last_generation = generation;
         frame = 0;
     }
-    if (frame >= 4) return SDL_EGL_SwapBuffers(_this, surface);
+    if (frame >= 4) return ANDROID_GRAPH_SUBMIT(_this, surface);
     ++frame;
     start = SDL_GetPerformanceCounter();
     __android_log_print(ANDROID_LOG_INFO, "EDukeSwap",
                         "enter focus=%u gen=%u surface=%p frame=%u counter=%llu",
                         serial, generation, (void *)surface, frame, (unsigned long long)start);
     start = SDL_GetPerformanceCounter();
-    result = SDL_EGL_SwapBuffers(_this, surface);
+    result = ANDROID_GRAPH_SUBMIT(_this, surface);
     {
         const Uint64 elapsed = SDL_GetPerformanceCounter() - start;
         const Uint64 freq = SDL_GetPerformanceFrequency();
@@ -145,7 +172,7 @@ int Android_GLES_SwapWindow(_THIS, SDL_Window *window)
     budget = Android_ResumeBudgetToken();
     if (SDL_AndroidDrawableToken() != token) return 0;
     Android_ResumeFrameAdmitted(budget);
-    return Android_ProbeSwap(_this, surface, generation);
+    return Android_ProbeSwap(_this, surface, generation ANDROID_GRAPH_TOKEN_ARG);
 }
 
 int Android_GLES_LoadLibrary(_THIS, const char *path)
