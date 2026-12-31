@@ -171,6 +171,7 @@ static void UpdateValidModes(int bpp, int fs)
 #include "android_death_draw.inc"
 #include "android_menu_video_settings.h"
 #include "android_runtime_options.h"
+#include "android_touch_settings.h"
 
 static int SW_RendererIndex()
 {
@@ -511,6 +512,9 @@ static SWBOOL SW_GrantItems() { return SW_InvokeCheat(AndroidCheat::ItemsWeapons
 static SWBOOL SW_GrantWeapons() { return SW_InvokeCheat(AndroidCheat::AllWeapons); }
 extern "C" void AndroidOpenControlLayout();
 extern float SW_MenuSensitivity(int index,int delta);
+extern void SW_SetMenuSensitivityStep(int index,int step);
+extern bool SW_MenuTouchInverted();
+extern void SW_ToggleMenuTouchInvert();
 extern SWBOOL LocationInfo;
 static SWBOOL SW_OpenControlLayout() { AndroidOpenControlLayout(); return TRUE; }
 enum SWMenuOption { SW_OPT_RENDER=100,SW_OPT_FILTER,SW_OPT_ANISO,SW_OPT_SHEAR,SW_OPT_FPS,
@@ -894,7 +898,7 @@ static bool SW_CommonStep(MenuGroup *group,MenuItem &item,int delta)
             detail=SW_Cycle(detail,sizeCount,delta);polymer=true;break; }
         case SW_OPT_RESET: polymer_resetMenuDefaults();break;
         case SW_OPT_RUN: case SW_OPT_STRAFE: case SW_OPT_LOOK: case SW_OPT_TURN: SW_MenuSensitivity(tag-SW_OPT_RUN,delta);return true;
-        case SW_OPT_INVERT: gs.MouseInvert=!gs.MouseInvert;buttonsettings[btn_mouse_invert]=gs.MouseInvert;break;
+        case SW_OPT_INVERT: SW_ToggleMenuTouchInvert();return true;
         case SW_OPT_CHEAT_GOD: return SW_InvokeCheat(AndroidCheat::GodMode);
         case SW_OPT_CHEAT_CLIP: return SW_InvokeCheat(AndroidCheat::NoClip);
         case SW_OPT_CHEAT_MAP: return SW_InvokeCheat(AndroidCheat::FullMap);
@@ -4934,7 +4938,7 @@ static AndroidMenuSliderRange SW_MenuSlider(const void *context,int index)
     auto const &item=group->items[index];
     switch(SW_OptionTag(group,item)){
         case SW_OPT_RUN: case SW_OPT_STRAFE: case SW_OPT_LOOK: case SW_OPT_TURN:
-            return {int(lroundf((SW_MenuSensitivity(SW_OptionTag(group,item)-SW_OPT_RUN,0)-1.f)*2.f)),16};
+            return {CoreInput::touchSliderIndex(SW_MenuSensitivity(SW_OptionTag(group,item)-SW_OPT_RUN,0)),CoreInput::TouchSliderSteps-1};
         case SW_OPT_PASSES:return {r_pr_maxlightpasses-1,PR_MAXPLANELIGHTS-1};
         case SW_OPT_SHADOWCOUNT:return {pr_shadowcount-1,63};
         default:break;
@@ -4958,7 +4962,10 @@ static void SW_SetMenuSlider(MenuGroup *group,int index,int step)
     int const delta=clamp(step,0,range.maxStep)-range.step;
     if(!delta)return;
     auto &item=group->items[index];
-    if(item.type==mt_slider)MNU_DoSlider(delta,&item,FALSE);
+    int const tag=SW_OptionTag(group,item);
+    if(tag>=SW_OPT_RUN&&tag<=SW_OPT_TURN)
+        SW_SetMenuSensitivityStep(tag-SW_OPT_RUN,clamp(step,0,range.maxStep));
+    else if(item.type==mt_slider)MNU_DoSlider(delta,&item,FALSE);
     else SW_CommonStep(group,item,delta);
 }
 // Use SW's authentic ART slider tiles; the shared library supplies track and knob positions.
@@ -4995,7 +5002,7 @@ static const char *SW_ListValue(MenuGroup *group,const MenuItem &item, char (&bu
         case SW_OPT_SHADOWRES:Bsnprintf(buf,sizeof(buf),"%d PX",128<<clamp(pr_shadowdetail,0,6));return buf;
         case SW_OPT_RUN: case SW_OPT_STRAFE: case SW_OPT_LOOK: case SW_OPT_TURN:
             Bsnprintf(buf,sizeof(buf),"%.1f",SW_MenuSensitivity(SW_OptionTag(group,item)-SW_OPT_RUN,0));return buf;
-        case SW_OPT_INVERT:return gs.MouseInvert?"ON":"OFF";
+        case SW_OPT_INVERT:return SW_MenuTouchInverted()?"ON":"OFF";
         case SW_OPT_CHEAT_GOD:return SW_CanCheat()?(GodMode?"ON":"OFF"):nullptr;
         case SW_OPT_CHEAT_CLIP:return SW_CanCheat()?(TEST(Player[myconnectindex].Flags,PF_CLIP_CHEAT)?"ON":"OFF"):nullptr;
         case SW_OPT_CHEAT_MAP:return SW_CanCheat()?(!automapping?"ON":"OFF"):nullptr;

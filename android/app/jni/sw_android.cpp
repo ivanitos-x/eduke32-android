@@ -10,6 +10,7 @@
 #include "in_android.h"
 #include "vfs.h"
 #include "android_core_input.h"
+#include "android_touch_settings.h"
 #include "android_sdl_key_event.h"
 #include "android_atomic_file.h"
 #include "android_saf_io.h"
@@ -37,7 +38,7 @@ int32_t SW_CheckedBaseGroupFlags(uint32_t crc, int32_t size);
 
 namespace {
 std::atomic<int> touchMode{TOUCH_SCREEN_BLANK_TAP}, consoleShown{0};
-CoreInput::Settings sensitivity;
+CoreInput::TouchSettingsOwner touchSettings;
 std::string rtsPath, midiOverride, addonGroup;
 
 std::string findFile(char const *folder, char const *name)
@@ -179,19 +180,27 @@ void SW_StartupTrace(const char *format, ...)
 
 float SW_MenuSensitivity(int index,int delta)
 {
-    float *values[]={&sensitivity.forward,&sensitivity.strafe,&sensitivity.pitch,&sensitivity.yaw};
     if(unsigned(index)>=4) return 5.f;
-    float &value=*values[index];
-    if(delta)
-    {
-        float const old=value;
-        value=clamp(value+0.5f*delta,1.f,9.f);
-        const char *path=getenv("EDUKE32_TOUCH_SETTINGS");
-        if(!path || !AndroidWriteFileAtomically(path,[&](FILE *out) {
-            return CoreInput::writeSettings(out, sensitivity, CoreInput::SettingsText::OneDecimal);
-        })) value=old;
-    }
-    return value;
+    auto const axis=static_cast<CoreInput::TouchAxis>(index);
+    if(delta==-1||delta==1) touchSettings.step(axis,delta);
+    auto const values=touchSettings.snapshot().axes;
+    float const axes[]={values.forward,values.strafe,values.pitch,values.yaw};
+    return axes[index];
+}
+
+void SW_SetMenuSensitivityStep(int index,int step)
+{
+    if(unsigned(index)<4) touchSettings.setStep(static_cast<CoreInput::TouchAxis>(index),step);
+}
+
+bool SW_MenuTouchInverted()
+{
+    return touchSettings.snapshot().inverted(gs.MouseInvert);
+}
+
+void SW_ToggleMenuTouchInvert()
+{
+    touchSettings.setInvert(SW_MenuTouchInverted() ? CoreInput::TouchInvert::Normal : CoreInput::TouchInvert::Inverted);
 }
 
 const char *SW_AndroidAddonGroup() { return addonGroup.empty()?nullptr:addonGroup.c_str(); }
@@ -201,7 +210,7 @@ int AndroidLaunchShadowWarrior(int argc, char **argv)
 {
     midiOverride.clear();
     addonGroup.clear();
-    CoreInput::loadSettings(getenv("EDUKE32_TOUCH_SETTINGS"), sensitivity);
+    touchSettings.open(getenv("EDUKE32_TOUCH_SETTINGS"), CoreInput::Settings{});
     SW_StartupTrace("SDL native entry argc=%d", argc);
     if (argc < 4 || strcmp(argv[1], "-android-sw-session") || (argv[2][0] != '/' && !(safReadEnabled()&&!strcmp(argv[2],"saf://"))) || argv[3][0] != '/')
         return 1;
@@ -363,13 +372,15 @@ void CONTROL_Android_PollDevices(ControlInfo *info)
     extern double elapsedInputTicks;
     // SW also polls between simulation ticks to update its camera.
     float const ticks = PedanticMode ? 1.f : clamp(float(elapsedInputTicks * (120. / synctics) / 1000.), 0.f, 1.f);
+    auto const touch = touchSettings.snapshot();
+    auto const &sensitivity = touch.axes;
     auto const frame = CoreInput::poll(sensitivity.pitch, sensitivity.yaw, ticks);
     float side, forward;
     CoreInput::movement(&side, &forward);
     info->dx = lrintf(clamp(side * sensitivity.strafe / 5.f, -1.f, 1.f) * 32767.f);
     info->dz = -lrintf(clamp(forward * sensitivity.forward / 5.f, -1.f, 1.f) * 32767.f);
     info->dyaw = frame.yaw;
-    info->dpitch = gs.MouseInvert ? -frame.pitch : frame.pitch;
+    info->dpitch = touch.inverted(gs.MouseInvert) ? -frame.pitch : frame.pitch;
     CONTROL_ButtonState = frame.held | frame.pressed;
 }
 void CONTROL_Android_ClearButton(int32_t action) { CoreInput::button(action, false); }
