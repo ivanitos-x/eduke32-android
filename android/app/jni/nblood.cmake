@@ -892,17 +892,21 @@ void palettePostLoadLookups(void)
     resolution_t p = { xres]=] source_contents "${source_contents}")
             string(REPLACE "    menuOptionsDisplayPolymost.Add(&itemOptionsDisplayPolymostYShearing, false);" "" source_contents "${source_contents}")
             string(REPLACE "    itemOptionsDisplayModeRenderer.pPreDrawCallback = PreDrawVideoModeMenu;" [=[
-    itemOptionsDisplayModeRenderer.pPreDrawCallback = PreDrawVideoModeMenu;
-    itemOptionsDisplayPolymostYShearing.pPreDrawCallback = [](CGameMenuItem *it) {
+    itemOptionsDisplayModeRenderer.pPreDrawCallback = [](CGameMenuItem *it) {
+        PreDrawVideoModeMenu(it);
+        BloodRefreshVideoChoices();
         int const mode = videoGetRenderMode();
-        it->bEnable = it->bCanSelect = mode == REND_POLYMOST || mode == REND_POLYMER;
-        it->bNoDraw = !it->bEnable;
-        int const extra = androidPolymerLink.bEnable ? 16 : 0;
-        it->m_nY = 90 + extra;
-        itemOptionsDisplayPolymostYShearing.at20 = r_yshearing;
-        itemOptionsDisplayModeFrameLimit.m_nY = extra + (it->bEnable ? 110 : 90);
-        fpsCounter.m_nY = extra + (it->bEnable ? 130 : 110);
-        itemOptionsDisplayModeApply.m_nY = extra + (it->bEnable ? 150 : 130);
+        androidPolymerLink.bEnable = androidPolymerLink.bCanSelect = mode == REND_POLYMER;
+        androidPolymerLink.bNoDraw = !androidPolymerLink.bEnable;
+        auto &shear = itemOptionsDisplayPolymostYShearing;
+        shear.bEnable = shear.bCanSelect = BloodIsGLVideo();
+        shear.bNoDraw = !shear.bEnable;
+        shear.at20 = r_yshearing;
+        CGameMenuItem *rows[] = { &itemOptionsDisplayModeRenderer, &bloodFilterRow, &bloodAnisoRow, &androidPolymerLink,
+            &shear, &itemOptionsDisplayModeFrameLimit, &fpsCounter, &itemOptionsDisplayModeApply };
+        int y=43;
+        for (auto *row: rows)
+            if (!row->bNoDraw) { row->m_nY=y; y+=18; }
     };]=] source_contents "${source_contents}")
             string(REPLACE "    menuOptionsDisplayMode.Add(&itemOptionsDisplayModeResolution, true);" "" source_contents "${source_contents}")
             string(REPLACE [=[
@@ -916,6 +920,7 @@ void palettePostLoadLookups(void)
     menuOptionsDisplayMode.Add(&itemOptionsDisplayModeApply, false);]=] [=[
 #endif
     BloodPolymerSetup();
+    BloodRefreshVideoChoices();
     androidPolymerLink.pPreDrawCallback = [](CGameMenuItem *it) {
         it->bEnable = it->bCanSelect = videoGetRenderMode() == REND_POLYMER;
         it->bNoDraw = !it->bEnable;
@@ -937,6 +942,8 @@ void palettePostLoadLookups(void)
         switch (videoItems[i])
         {
             case AndroidMenuItem::Renderer: item = &itemOptionsDisplayModeRenderer; break;
+            case AndroidMenuItem::TextureFilter: item = &bloodFilterRow; break;
+            case AndroidMenuItem::Anisotropy: item = &bloodAnisoRow; break;
             case AndroidMenuItem::FrameLimit: item = &itemOptionsDisplayModeFrameLimit; break;
             case AndroidMenuItem::PolymerSetup: item = &androidPolymerLink; break;
             case AndroidMenuItem::FPSCounter: item = &fpsCounter; break;
@@ -946,11 +953,14 @@ void palettePostLoadLookups(void)
         }
         if (item)
         {
-            item->m_nY = 70 + 20 * videoRow;
+            item->m_nY = 43 + 18 * videoRow;
             menuOptionsDisplayMode.Add(item, videoRow == 0);
             ++videoRow;
         }
     }]=] source_contents "${source_contents}")
+            if(NOT source_contents MATCHES "BloodRefreshVideoChoices" OR NOT source_contents MATCHES "item = &bloodFilterRow" OR NOT source_contents MATCHES "item = &bloodAnisoRow")
+                message(FATAL_ERROR "NBlood common video choices did not match pinned menu source")
+            endif()
             string(REPLACE "        pItem->bEnable = gResolution[itemOptionsDisplayModeResolution.m_nFocus].bppmax > 8;" "        pItem->bEnable = !nogl;" source_contents "${source_contents}")
         endif()
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/nblood_cheats.inc")
@@ -1000,7 +1010,11 @@ void SetupOptionsMenu(void)
     }
     menuMainWithSave.Add(&itemBloodQAV, false);]=] source_contents "${source_contents}")
         set(source_contents "#include \"${EDUKE_ROOT}/source/build/include/android_menu_runtime.h\"\n${source_contents}")
-        string(REPLACE "void SetupOptionsMenu(void)" "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_runtime_menu.inc\"\nvoid SetupOptionsMenu(void)" source_contents "${source_contents}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/nblood_video_choices.inc")
+        string(REPLACE "void SetupOptionsMenu(void)" "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_runtime_menu.inc\"\n#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_video_choices.inc\"\nvoid SetupOptionsMenu(void)" source_contents "${source_contents}")
+        if(NOT source_contents MATCHES "nblood_video_choices.inc")
+            message(FATAL_ERROR "NBlood common video choices include did not match pinned menu source")
+        endif()
         string(REPLACE "    menuOptionsGame.Add(&itemBloodQAV, false);" [=[
 #if DIAGNOSTICS
     static CGameMenuItemZBool debugRow(AndroidGameSetupRuntimeGet(AndroidMenuItem::Diagnostics)->upperTitle, 3, 66, 180, 180, false,
@@ -1863,6 +1877,8 @@ void polymost_glinit()
         [=[            EDukeTexturePrepareReplacement(pic, tsiz.x, tsiz.y, siz.x, siz.y,
                                            (!(dameth & DAMETH_CLAMPED)) || facen, !glinfo.bgra);]=])
     set(polymost_contents "#include \"${EDUKE_ROOT}/source/build/include/android_texture_prep.h\"\n${polymost_contents}")
+    include("${CMAKE_CURRENT_LIST_DIR}/nblood_video_apply.cmake")
+    NBloodConnectTextureApply(polymost_contents)
     set(polymost_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-polymost.cpp")
     nblood_diagnostics(polymost_contents)
     file(CONFIGURE OUTPUT "${polymost_generated}" CONTENT "${polymost_contents}" @ONLY)
