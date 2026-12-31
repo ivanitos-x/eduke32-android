@@ -58,12 +58,55 @@ static int SW_LoadUserConfigFile(char const *path)
 
 static std::string SW_UserConfigPath;
 static int SW_LegacyUserConfig = -1;
+static bool SW_HasSharedFrameLimit = false;
+static int32_t SW_SharedFrameLimit = 0;
+
+// Only a complete, supported value from the shared owner may supersede
+// an old campaign-local generated cvar. Keep the legacy parser/fallback
+// unchanged if this particular preference is missing or malformed.
+static bool SW_ParseSharedFrameLimit(char const *raw, int32_t &rate)
+{
+    if (!raw) return false;
+    while (*raw == ' ' || *raw == '\t') ++raw;
+    int base = 10;
+    bool negative = false;
+    if (raw[0] == '0' && raw[1] == 'x') { raw += 2; base = 16; }
+    else if (*raw == '+' || *raw == '-') { negative = *raw == '-'; ++raw; }
+    int magnitude = 0;
+    char const *begin = raw;
+    for (;; ++raw)
+    {
+        int const digit = *raw >= '0' && *raw <= '9' ? *raw - '0'
+                        : *raw >= 'a' && *raw <= 'f' ? *raw - 'a' + 10
+                        : *raw >= 'A' && *raw <= 'F' ? *raw - 'A' + 10 : -1;
+        if (digit < 0 || digit >= base) break;
+        if (magnitude > (1000 - digit) / base) return false;
+        magnitude = magnitude * base + digit;
+    }
+    if (raw == begin) return false;
+    while (*raw == ' ' || *raw == '\t') ++raw;
+    // -2, -1, and 0 retain their exact native meaning; positive bounds
+    // match the engine frame-limit cvar's effective values.
+    int const value = negative ? -magnitude : magnitude;
+    if (*raw || !(value == -2 || value == -1 || value == 0 || (value >= 30 && value <= 1000)))
+        return false;
+    rate = value;
+    return true;
+}
+
+static bool SW_ApplySharedFrameLimit(int32_t &rate)
+{
+    if (!SW_HasSharedFrameLimit) return false;
+    rate = SW_SharedFrameLimit;
+    return true;
+}
 
 static int SW_ApplyUserConfig(int campaign, char const *profile, char const *home)
 {
     if (SW_LegacyUserConfig >= 0) SCRIPT_Free(SW_LegacyUserConfig);
     SW_LegacyUserConfig = -1;
     SW_UserConfigPath.clear();
+    SW_HasSharedFrameLimit = false;
     if (!profile || profile[0] != '/' || !home || home[0] != '/') return campaign;
 
     SW_UserConfigPath = std::string(home) + "/.config/eduke32/voidsw-user.cfg";
@@ -114,7 +157,12 @@ static int SW_ApplyUserConfig(int campaign, char const *profile, char const *hom
     if (shared >= 0)
     {
         if (campaign < 0) campaign = SCRIPT_Init("active campaign settings");
-        if (campaign >= 0) SW_CopyConfig(campaign, shared, true);
+        if (campaign >= 0)
+        {
+            SW_CopyConfig(campaign, shared, true);
+            SW_HasSharedFrameLimit = SW_ParseSharedFrameLimit(
+                SCRIPT_GetRaw(shared, "Screen Setup", "MaxFPS"), SW_SharedFrameLimit);
+        }
         SCRIPT_Free(shared);
     }
     return campaign;

@@ -132,6 +132,9 @@ int32_t CONFIG_ReadSetup(void);
 void CONFIG_SetupMouse(void);
 void CONFIG_SetupJoystick(void);
 void CONFIG_WriteSetup(void);
+#ifdef EDUKE_ANDROID_VOIDSW
+__attribute__((visibility("hidden"))) void SW_RestoreSharedFrameLimit();
+#endif
 void WriteCommitFile(int32_t gametype);
 void CONFIG_GetSetupFilename(void);
 

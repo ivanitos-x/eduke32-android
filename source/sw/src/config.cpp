@@ -51,6 +51,14 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "polymer.h"
 extern SWBOOL LocationInfo;
 #include "android_user_config.inc"
+
+void SW_RestoreSharedFrameLimit()
+{
+    // Match the native r_maxfps setter's timing update, without requesting
+    // a new Android display mode or writing settings during game startup.
+    if (SW_ApplySharedFrameLimit(r_maxfps))
+        g_frameDelay = calcFrameDelay(r_maxfps);
+}
 #endif
 
 #if defined RENDERTYPESDL && defined SDL_TARGET && SDL_TARGET > 1
@@ -704,6 +712,7 @@ int32_t CONFIG_ReadSetup(void)
 #ifdef EDUKE_ANDROID_VOIDSW
     if (scripthandle >= 0) SCRIPT_Free(scripthandle);
     scripthandle = -1;
+    SW_HasSharedFrameLimit = false;
 #endif
     if (buildvfs_exists(setupfilename))
         scripthandle = SCRIPT_Load(setupfilename);

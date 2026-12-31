@@ -7,6 +7,11 @@ import tempfile
 
 
 root = Path(__file__).resolve().parents[2]
+# The actual startup route is generated campaign cvars, then the shared
+# frame-limit owner, then explicit user autoexec. No profile files are edited.
+setup = (root / 'source/sw/src/setup.cpp').read_text(encoding='utf-8')
+assert setup.count('SW_RestoreSharedFrameLimit();') == 1
+assert setup.index('OSD_Exec(APPBASENAME "_cvars.cfg");') < setup.index('SW_RestoreSharedFrameLimit();') < setup.index('OSD_Exec(APPBASENAME "_autoexec.cfg");')
 save = (root / 'source/sw/src/save.cpp').read_text(encoding='utf-8')
 sprites = (root / 'source/sw/src/jsector.cpp').read_text(encoding='utf-8')
 polymer = (root / 'source/build/src/polymer.cpp').read_text(encoding='utf-8')
@@ -57,6 +62,15 @@ inline int replaceFile(const char *from, const char *to) {
     subprocess.run(command, cwd=work, check=True)
     subprocess.run([str(executable)], cwd=work, check=True)
 
+    # Compile the real three-call startup order and restoration wrapper with
+    # host cvar/timing spies alongside the actual INI parser.
+    cvars = setup.index('    OSD_Exec(APPBASENAME "_cvars.cfg");')
+    autoexec = setup.index('    OSD_Exec(APPBASENAME "_autoexec.cfg");', cvars)
+    (work / 'sw_frame_startup.inc').write_text(setup[cvars:autoexec + len('    OSD_Exec(APPBASENAME "_autoexec.cfg");')], encoding='utf-8')
+    config = (root / 'source/sw/src/config.cpp').read_text(encoding='utf-8')
+    restore = config.index('void SW_RestoreSharedFrameLimit()')
+    end = config.index('\n}', restore) + len('\n}')
+    (work / 'sw_frame_restore.inc').write_text(config[restore:end], encoding='utf-8')
     # Compile the engine's actual INI parser with host file and logging shims.
     (work / 'compat.h').write_text(r'''
 #pragma once

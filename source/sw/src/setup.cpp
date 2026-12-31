@@ -138,6 +138,11 @@ void InitSetup(void)
 #endif
 
     OSD_Exec(APPBASENAME "_cvars.cfg");
+#ifdef EDUKE_ANDROID_VOIDSW
+    // Generated cvars are campaign-local, while this preference is shared.
+    // An explicitly supplied autoexec remains the final user override.
+    SW_RestoreSharedFrameLimit();
+#endif
     OSD_Exec(APPBASENAME "_autoexec.cfg");
 
     system_getcvars();
