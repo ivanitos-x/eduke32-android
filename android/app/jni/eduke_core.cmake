@@ -1,7 +1,10 @@
 # Shared by the source-built Duke and VoidSW clients. Keep third-party engine
 # source lists and compile options independent from this target.
 set(core_units)
-foreach(unit IN ITEMS colmatch crc32 fix16 tilepacker)
+# The Android game clients only read these built-in bitmap glyphs. Keep the
+# original char-array ABI for already-compiled legacy users; desktop tools still
+# build their own local arrays (including Blood mapedit's editable font).
+foreach(unit IN ITEMS colmatch crc32 fix16 tilepacker textfont smalltextfont)
     list(APPEND core_units "${EDUKE_ROOT}/source/build/src/${unit}.cpp")
 endforeach()
 foreach(unit IN ITEMS gmtimbre opl3 pitch)
@@ -206,6 +209,25 @@ if(TARGET nblood)
     eduke_pin_shared_math(build/include/pragmas.h 5f834c5a6c6aa3248a8dcc824a0e108ffca88a5ffabffab52cdb963692d967ec)
     eduke_pin_shared_math(build/include/libdivide.h c8ebf63f51fc42dcd959eb2b95f4b3a41f41ff08a7eb6b56d4b960696093c9ed)
     eduke_pin_shared_math(build/include/libdivide_config.h 67fba16d0bf6f1c7933126a32ea3d34f4fda466480c37e5b60fe2d0d3e250967)
+    # Both original glyph definitions are identical at the pinned Android
+    # revision. Fail closed on a source change; mapedit is not an Android target.
+    foreach(unit IN ITEMS textfont smalltextfont)
+        foreach(root IN ITEMS "${EDUKE_ROOT}/source" "${blood_root}")
+            set(path "${root}/build/src/${unit}.cpp")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+            file(READ "${path}" glyph_source)
+            string(REPLACE "\r\n" "\n" glyph_source "${glyph_source}")
+            string(SHA256 actual "${glyph_source}")
+            if(unit STREQUAL "textfont")
+                set(expected "962c30bd26b65ed2adb83ba1120c6c4b2b5c1083dfccfc21640df50658f328ad")
+            else()
+                set(expected "0aa13f6175602ec02a89cc4e7da4eb719333bfc422027923df29dd697699ca68")
+            endif()
+            if(NOT actual STREQUAL expected)
+                message(FATAL_ERROR "Revalidate shared built-in bitmap glyphs: ${path}")
+            endif()
+        endforeach()
+    endforeach()
     # NBlood keeps its own headers. A revision change must not silently change its ABI.
     foreach(file IN ITEMS
             build/src/lz4.c build/src/xxhash.c build/include/lz4.h build/include/xxhash.h build/include/xxhash_config.h
@@ -232,6 +254,12 @@ foreach(client IN ITEMS main voidsw nblood)
     if(TARGET ${client})
         get_target_property(client_units ${client} SOURCES)
         if(client STREQUAL "nblood")
+            # Blood's editor intentionally rewrites textfont glyphs; this is
+            # never valid for an Android game client using the shared arrays.
+            list(FIND client_units "${blood_root}/blood/src/mapedit.cpp" editor_font_writer)
+            if(NOT editor_font_writer EQUAL -1)
+                message(FATAL_ERROR "NBlood map editor must keep private bitmap fonts")
+            endif()
             foreach(unit IN ITEMS imgui.cpp imgui_draw.cpp imgui_widgets.cpp)
                 list(FIND client_units "${blood_root}/imgui/src/${unit}" idx)
                 if(idx EQUAL -1)
@@ -250,6 +278,7 @@ foreach(client IN ITEMS main voidsw nblood)
             set(shared_units
                 "${blood_root}/build/src/colmatch.cpp"
                 "${blood_root}/build/src/crc32.cpp" "${blood_root}/build/src/fix16.cpp"
+                "${blood_root}/build/src/textfont.cpp" "${blood_root}/build/src/smalltextfont.cpp"
                 "${blood_root}/build/src/sjson.cpp" "${blood_root}/build/src/md4.cpp"
                 "${blood_root}/build/src/lz4.c" "${blood_root}/build/src/xxhash.c"
                 "${blood_root}/build/src/miniz.c" "${blood_root}/build/src/miniz_tdef.c" "${blood_root}/build/src/miniz_tinfl.c"

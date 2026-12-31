@@ -21,6 +21,22 @@ function Use-SharedCoreUnits {
         if ($objects.Count -ne [int](!$Saf) -or [regex]::Matches($Link, $pattern).Count -ne $objects.Count) { throw "Unexpected $unit object count: $($objects.Count)" }
         if (!$Saf) { $Link = $Link.Replace($objects[0].Value, '') }
     }
+    # The original font objects are separate complete filenames (textfont is
+    # a suffix of smalltextfont). SAF may consume an already-upgraded ordinary
+    # link or the previous ordinary baseline, but never a mixed/duplicate pair.
+    $fontObjects = @()
+    foreach ($unit in 'textfont.cpp.o','smalltextfont.cpp.o') {
+        $pattern = [regex]::Escape($unit)
+        $objects = [regex]::Matches($Link, '"[^"\r\n]+[\\/]' + $pattern + '"')
+        if ($objects.Count -gt 1 -or [regex]::Matches($Link, '[\\/]' + $pattern + '"').Count -ne $objects.Count) {
+            throw "Unexpected $unit object count: $($objects.Count)"
+        }
+        if ($objects.Count -eq 1) { $fontObjects += $objects[0].Value }
+    }
+    if ($fontObjects.Count -eq 1 -or (!$Saf -and $fontObjects.Count -ne 2)) {
+        throw 'Expected one complete built-in bitmap font object pair'
+    }
+    foreach ($fontObject in $fontObjects) { $Link = $Link.Replace($fontObject, '') }
     # Retain each driver's local device and Android chunk size, without demo capture.
     $driver = [regex]::Matches($Link, '"[^"\r\n]+[\\/](driver_sdl\.cpp|legacy-driver_sdl)\.o"')
     if ($driver.Count -ne 1) { throw 'Missing or duplicate legacy SDL audio driver.' }
