@@ -92,7 +92,6 @@ SWBOOL MenuInputMode = FALSE;
 #ifdef EDUKE_ANDROID_VOIDSW
 static int swSaveNameRequest=0,swSaveNameSlot=-1;
 static char swSaveDraft[80]{};
-bool SW_SaveDialogPending(){return swSaveNameRequest!=0;}
 #endif
 int16_t MenuTextShade = 0;
 SWBOOL passwordvalid = FALSE;
@@ -924,6 +923,28 @@ CTLType ControlPanelType;
 short       menuarrayptr;       // Index into menuarray
 MenuGroup   *menuarray[MaxLayers], *currentmenu;
 SWBOOL UsingMenus = FALSE;
+#ifdef EDUKE_ANDROID_VOIDSW
+static void SW_CancelSaveName()
+{
+    if(!swSaveNameRequest)return;
+    int const request=swSaveNameRequest;
+    swSaveNameRequest=0;swSaveNameSlot=-1;MenuInputMode=FALSE;SavePrompt=FALSE;
+    AndroidMenuCancelSaveName(request);
+    AndroidMenuPollSaveName(request); // retire this canceled transaction, never save
+    KB_FlushKeyboardQueue();KB_ClearKeysDown();
+}
+static bool SW_SaveNameOwnerValid()
+{
+    return UsingMenus && !InMenuLevel && currentmenu==&SaveGameGroup &&
+           unsigned(swSaveNameSlot)<10 && currentmenu->cursor==swSaveNameSlot;
+}
+bool SW_SaveDialogPending()
+{
+    // The game thread publishes input mode even when the menu has closed.
+    if(swSaveNameRequest && !SW_SaveNameOwnerValid())SW_CancelSaveName();
+    return swSaveNameRequest!=0;
+}
+#endif
 
 #define MAXDIALOG       2       // Maximum number of dialog strings allowed
 const char *dialog[MAXDIALOG];
@@ -2168,6 +2189,7 @@ void
 ExitMenus(void)
 {
 #ifdef EDUKE_ANDROID_VOIDSW
+    SW_CancelSaveName();
     SW_SaveSoundChanges();
 #endif
     ControlPanelType = ct_mainmenu;
@@ -3180,6 +3202,11 @@ MNU_LoadSaveMove(UserCall /*call*/, MenuItem_p /*item*/)
     static short SaveGameLevel, SaveGameSkill;
     SWBOOL GotInput = FALSE;
 
+#ifdef EDUKE_ANDROID_VOIDSW
+    // An owner may disappear between menu frames. Do not wait for an IME
+    // result or access the old selection after a close or slot change.
+    if(swSaveNameRequest && !SW_SaveNameOwnerValid()){SW_CancelSaveName();return TRUE;}
+#endif
     if (!UsingMenus)
         return TRUE;
 
