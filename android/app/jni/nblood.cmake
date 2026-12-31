@@ -899,18 +899,10 @@ void SetupOptionsMenu(void)
     if (!Bstrcasecmp(pattern, "*.map")) androidFilterUserMapList(&fnlist,destination);]=] source_contents "${source_contents}")
 
         set(source_contents "#include <SDL.h>\n${source_contents}")
-        # Keep Blood's original save callback, slot numbering and cancel buffer.
-        # During text entry only the editing row can handle a second tap.
-        string(REPLACE "if (!gGameMenuMgr.m_bScanning && bEnable && MOUSEACTIVECONDITIONAL"
-            "if ((!gGameMenuMgr.m_bScanning || bScan) && bEnable && MOUSEACTIVECONDITIONAL" source_contents "${source_contents}")
-        string(REPLACE "        gGameMenuMgr.m_bScanning = true;" [=[
-        gGameMenuMgr.m_bScanning = true;
-        keyFlushScans();
-        keyFlushChars();
-        SDL_StartTextInput();]=] source_contents "${source_contents}")
-        string(REPLACE "gGameMenuMgr.m_bScanning = false;" "gGameMenuMgr.m_bScanning = false;\n            SDL_StopTextInput();" source_contents "${source_contents}")
-        string(REPLACE "    if (bScan && ((int)totalclock & 32))\n        gMenuTextMgr.DrawText(\"_\", m_nFont, x, m_nY, shade, pal, false);"
-            "    if (bScan) gMenuTextMgr.DrawText(at37 ? \"TAP SLOT TO SAVE\" : \"TAP SLOT TO OVERWRITE\", m_nFont, 20, 165, -64, 0, true);\n    if (bScan && ((int)totalclock & 32))\n        gMenuTextMgr.DrawText(\"_\", m_nFont, x, m_nY, shade, pal, false);" source_contents "${source_contents}")
+        # Native save slots keep their callback; Android owns the name transaction.
+        include("${CMAKE_CURRENT_LIST_DIR}/nblood_save_name.cmake")
+        NBloodConnectSaveName(source_contents)
+
 
         string(REPLACE [=[
     gMenuTextMgr.DrawText(m_pzText, m_nFont, x, m_nY, shade, pal, true);
