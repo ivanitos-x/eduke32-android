@@ -12,14 +12,14 @@ struct CGameMenuItemZEditBitmap {
 struct { bool m_bScanning=false; } gGameMenuMgr;
 static bool gSaveGameActive=true;
 static int flushScans,flushChars,clearKeys,requests,cancels,requestId,resultStatus,limit,callbacks;
-static bool requestedOverwrite;
+static bool requestedOverwrite,allowEmpty;
 static char draft[80];
 static void keyFlushScans(){++flushScans;}
 static void keyFlushChars(){++flushChars;}
 static void KB_ClearKeyDown(int){++clearKeys;}
 static void Bstrncpyz(char *d,const char *s,size_t n){std::strncpy(d,s,n);d[n-1]=0;}
 struct AndroidMenuSaveNameResult { int status=0; char name[80]{}; };
-int AndroidMenuRequestSaveName(const char *s,bool o,int n){++requests;requestId=requests; requestedOverwrite=o;limit=n;resultStatus=0;Bstrncpyz(draft,s,sizeof(draft));return requestId;}
+int AndroidMenuRequestSaveName(const char *s,bool o,int n,bool empty){++requests;requestId=requests; requestedOverwrite=o;allowEmpty=empty;limit=n;resultStatus=0;Bstrncpyz(draft,s,sizeof(draft));return requestId;}
 void AndroidMenuCancelSaveName(int id){assert(id==requestId);++cancels;requestId=0;resultStatus=-1;}
 AndroidMenuSaveNameResult AndroidMenuPollSaveName(int id){AndroidMenuSaveNameResult r; if(id!=requestId){r.status=-1;return r;}r.status=resultStatus;Bstrncpyz(r.name,draft,sizeof(r.name)); if(r.status)requestId=0;return r;}
 #include "../app/jni/nblood_save_name.inc"
@@ -27,7 +27,7 @@ static void save(CGameMenuItemZEditBitmap *r,CGameMenuEvent *e){++callbacks;asse
 int main(){
  char data[16]="<EMPTY>"; CGameMenuItemZEditBitmap row{data,16,4,save};row.at37=1;
  char backup[16];memcpy(backup,data,sizeof(data));
- NBloodBeginSaveName(&row);assert(requests==1&&limit==15&&!requestedOverwrite&&row.bScan&&gGameMenuMgr.m_bScanning&&data[0]==0);
+ NBloodBeginSaveName(&row);assert(requests==1&&allowEmpty&&limit==15&&!requestedOverwrite&&row.bScan&&gGameMenuMgr.m_bScanning&&data[0]==0);
  Bstrncpyz(draft,"Multi word name",sizeof(draft));assert(NBloodPollSaveName());assert(!strcmp(data,"Multi word name")&&callbacks==0);
  // A second row and repeated poll cannot generate an extra request or save.
  char second[16]="OLD";CGameMenuItemZEditBitmap another{second,16,9,save};NBloodBeginSaveName(&another);NBloodBeginSaveName(&row);assert(requests==1&&callbacks==0);
@@ -39,6 +39,8 @@ int main(){
  another.at35=0;NBloodBeginSaveName(&another);another.at35=1;another.at30=nullptr;NBloodBeginSaveName(&another);another.at30=save;another.at24=1;NBloodBeginSaveName(&another);assert(requests==3&&callbacks==1);
  // Lifecycle cancellation never invokes the native save callback, even if a result is queued.
  NBloodBeginSaveName(&row);resultStatus=1;NBloodCancelSaveName();assert(callbacks==1&&cancels==2&&!NBloodPollSaveName());
- assert(flushScans==8&&flushChars==8&&clearKeys==8);
- std::puts("PASS NBlood actual save-name adapter: complete IME draft, original callback, 15-char cap, cancel, stale owner, load untouched");
+ // A blank is an explicit accepted save; native renderer falls back to level name.
+ NBloodBeginSaveName(&row);assert(allowEmpty);draft[0]=0;resultStatus=1;NBloodPollSaveName();assert(callbacks==2&&data[0]==0&&!NBloodPollSaveName());
+ assert(flushScans==10&&flushChars==10&&clearKeys==10);
+ std::puts("PASS NBlood actual save-name adapter: complete IME draft, original callback, 15-char cap, blank confirmation, cancel, stale owner, load untouched");
 }

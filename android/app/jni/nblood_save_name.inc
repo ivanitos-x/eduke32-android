@@ -56,6 +56,7 @@ static void NBloodBeginSaveName(CGameMenuItemZEditBitmap *row)
     keyFlushScans();
     keyFlushChars();
     nbSaveNameRow = row;
-    nbSaveNameRequest = AndroidMenuRequestSaveName(row->at20, !row->at37, row->at24 - 1);
+    // Blood stores the level filename separately and draws it for blank names.
+    nbSaveNameRequest = AndroidMenuRequestSaveName(row->at20, !row->at37, row->at24 - 1, true);
     if (!nbSaveNameRequest) NBloodFinishSaveName(false, nullptr);
 }
