@@ -47,6 +47,7 @@ public final class GameActivity extends SDLActivity {
         runOnUiThread(() -> {
             if(isFinishing()||isDestroyed()||mLayout==null){nativeSaveNameResult(request,"",false);return;}
             if(inlineSaveInput!=null)finishInlineSave(false);
+            if(touchControls!=null)touchControls.sharedMenuOwner.cancel(TouchControls.sharedMenuSink);
             android.widget.EditText input=new android.widget.EditText(this){
                 @Override public boolean onKeyPreIme(int code,android.view.KeyEvent event){
                     if(code==android.view.KeyEvent.KEYCODE_BACK && event.getAction()==android.view.KeyEvent.ACTION_UP){finishInlineSave(false);return true;}
@@ -1100,7 +1101,9 @@ public final class GameActivity extends SDLActivity {
             if (mode != inputMode) {
                 // The central reset retires delayed pulses and gesture owners
                 // for every mode, not only transitions to/from the automap.
-                cancelPointers();
+                // Activity dispatch can already own the first DOWN in this new mode.
+                sharedMenuOwner.cancelUnlessMode(mode, sharedMenuSink);
+                cancelPointers(true);
                 inputMode = mode;
                 gameInputMode = mode == TOUCH_GAME;
                 if (gameInputMode) gameFunctions = nativeGameFunctions();
@@ -1257,7 +1260,9 @@ public final class GameActivity extends SDLActivity {
             if(p.role==LOOK) { lookAxisX=lookAxisY=0; nativeLookJoystick(0,0); }
             invalidate();
         }
-        private void cancelPointers() {
+        private void cancelPointers() { cancelPointers(false); }
+        private void cancelPointers(boolean keepSharedMenu) {
+            if(!keepSharedMenu)sharedMenuOwner.cancel(sharedMenuSink);
             activity.releaseBlankTap();
             // Retire Java's delayed key owners before dropping native holders.
             activity.releaseTapActions();
@@ -1463,7 +1468,11 @@ public final class GameActivity extends SDLActivity {
             }
         }
 
-        private int sharedMenuPointer=-1;
+        private final SharedMenuPointerOwner sharedMenuOwner=new SharedMenuPointerOwner();
+        private static final class SharedMenuSink implements SharedMenuPointerOwner.Sink {
+            @Override public void pointer(int phase,float x,float y) { nativeMenuPointer(phase,x,y); }
+        }
+        private static final SharedMenuPointerOwner.Sink sharedMenuSink=new SharedMenuSink();
         private final int[] menuSurfacePosition=new int[2];
         private float menuX(MotionEvent event,int index){
             View view=mSurface!=null?mSurface:this;
@@ -1481,28 +1490,28 @@ public final class GameActivity extends SDLActivity {
             if(GamePreset.fromId(activity.getIntent().getStringExtra("game_preset"))!=GamePreset.SHADOWWARRIOR)return;
             // Capture at Activity dispatch, before SDL or an overlay can consume the gesture.
             int mode=nativeTouchMode();
-            if((mode!=3 && mode!=4) || event.getActionMasked()==MotionEvent.ACTION_CANCEL){
-                if(sharedMenuPointer>=0)nativeMenuPointer(3,0,0);
-                sharedMenuPointer=-1;return;
-            }
             int action=event.getActionMasked(),index=event.getActionIndex();
-            if(action==MotionEvent.ACTION_DOWN && event.getPointerCount()>0){
-                sharedMenuPointer=event.getPointerId(index);
-                nativeMenuPointer(0,menuX(event,index),menuY(event,index));
-            }else if(sharedMenuPointer>=0){
-                index=event.findPointerIndex(sharedMenuPointer);
-                if(index<0){nativeMenuPointer(3,0,0);sharedMenuPointer=-1;return;}
-                if(action==MotionEvent.ACTION_MOVE)nativeMenuPointer(1,menuX(event,index),menuY(event,index));
-                else if((action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP)&&event.getActionIndex()==index){
-                    nativeMenuPointer(2,menuX(event,index),menuY(event,index));
-                    sharedMenuPointer=-1;
-                }
+            long downTime=event.getDownTime();
+            if(action==MotionEvent.ACTION_DOWN){
+                if((mode==3 || mode==4) && event.getPointerCount()>0)
+                    sharedMenuOwner.begin(mode,downTime,event.getPointerId(index),menuX(event,index),menuY(event,index),sharedMenuSink);
+                else sharedMenuOwner.cancel(sharedMenuSink);
+                return;
             }
+            int pointer=sharedMenuOwner.pointerFor(mode,downTime,sharedMenuSink);
+            if(pointer<0)return;
+            if(action==MotionEvent.ACTION_CANCEL){sharedMenuOwner.cancel(sharedMenuSink);return;}
+            index=event.findPointerIndex(pointer);
+            if(index<0){sharedMenuOwner.cancel(sharedMenuSink);return;}
+            if(action==MotionEvent.ACTION_MOVE)sharedMenuOwner.move(menuX(event,index),menuY(event,index),sharedMenuSink);
+            else if((action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP)&&event.getActionIndex()==index)
+                sharedMenuOwner.finish(menuX(event,index),menuY(event,index),sharedMenuSink);
         }
         @Override public boolean onTouchEvent(MotionEvent event) {
             updateInputMode();
             if (event.getActionMasked() == MotionEvent.ACTION_CANCEL && TouchScreenMode.routesShortcutKeys(inputMode)) {
-                cancelPointers();
+                // Raw SW cancel was already owned at Activity dispatch.
+                cancelPointers(true);
                 return true;
             }
             // A CANCEL may have no pointer coordinates, but still retires
@@ -1531,7 +1540,7 @@ public final class GameActivity extends SDLActivity {
             if(action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_POINTER_DOWN) beginPointer(event,index);
             else if(action==MotionEvent.ACTION_MOVE) for(int i=0;i<event.getPointerCount();i++) movePointer(event,i);
             else if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_POINTER_UP) endPointer(event.getPointerId(index));
-            else if(action==MotionEvent.ACTION_CANCEL) cancelPointers();
+            else if(action==MotionEvent.ACTION_CANCEL) cancelPointers(true);
             return true;
         }
     }
