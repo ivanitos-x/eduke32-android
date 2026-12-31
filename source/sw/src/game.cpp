@@ -63,7 +63,7 @@ Things required to make savegames work:
 #include "network.h"
 #include "pal.h"
 #include "fx_man.h"
-
+#include "selection_cycle.h"
 #include "mytypes.h"
 //#include "config.h"
 
@@ -5303,20 +5303,20 @@ getinput(SW_PACKET *loc, SWBOOL tied)
         }
         else
         {
-            next_weapon = -1;
-            for (i = start_weapon; TRUE; i++)
+            if (start_weapon < 0) // retain the invalid legacy-state path
             {
-                if (i >= MAX_WEAPONS_KEYS)
+                next_weapon = -1;
+                for (i = start_weapon; TRUE; i++)
                 {
-                    next_weapon = 13;
-                    break;
+                    if (i >= MAX_WEAPONS_KEYS) { next_weapon = 13; break; }
+                    if (TEST(pp->WpnFlags, BIT(i)) && pp->WpnAmmo[i]) { next_weapon = i; break; }
                 }
-
-                if (TEST(pp->WpnFlags, BIT(i)) && pp->WpnAmmo[i])
-                {
-                    next_weapon = i;
-                    break;
-                }
+            }
+            else // bounded, non-wrapping SW slots; native sentinels stay outside
+            {
+                int const choice = selection_cycle::find(start_weapon - 1, MAX_WEAPONS_KEYS - start_weapon,
+                    [](int candidate) { return candidate + 1; }, [pp](int candidate) { return TEST(pp->WpnFlags, BIT(candidate)) && pp->WpnAmmo[candidate]; });
+                next_weapon = choice == selection_cycle::none ? 13 : choice;
             }
         }
 
