@@ -1058,6 +1058,9 @@ public final class GameActivity extends SDLActivity {
         void updateInputMode() {
             int mode = nativeTouchMode();
             if (mode != inputMode) {
+                // Reset drops native holders. Retire the delayed UP too, so a
+                // second tap within the pulse interval can send a fresh DOWN.
+                if (mode == TOUCH_AUTOMAP || inputMode == TOUCH_AUTOMAP) activity.releaseTapActions();
                 cancelPointers();
                 deathTap = false;
                 inputMode = mode;
@@ -1340,7 +1343,12 @@ public final class GameActivity extends SDLActivity {
             int action = event.getActionMasked();
             mapScale.onTouchEvent(event);
             handleMapRotation(event);
-            if (event.getPointerCount() > 1 || action == MotionEvent.ACTION_CANCEL) {
+            if (action == MotionEvent.ACTION_CANCEL) {
+                activity.releaseTapActions();
+                cancelPointers();
+                return;
+            }
+            if (event.getPointerCount() > 1) {
                 mapPanPointer = -1;
                 if (keyPointers.size() != 0) {
                     keyPointers.clear();

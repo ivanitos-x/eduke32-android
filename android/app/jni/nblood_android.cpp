@@ -204,6 +204,7 @@ void key(SDL_Scancode scancode, bool down)
 void action(int number, bool down)
 {
     if (number < 0 || number >= NUMGAMEFUNCTIONS) return;
+    if (down && mode.load() == CoreInput::AutomapTouchMode && number != gamefunc_Map_Toggle) return;
     if (!CoreInput::updateHolders(actionHolders[number], down)) return;
     uint64_t const mask = uint64_t{1} << number;
     if (down)
@@ -289,6 +290,7 @@ extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeAction)(JNIEnv *, jclass, jint
         SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN,
         SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_GRAVE, SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_ESCAPE
     };
+    if (down && mode.load() == CoreInput::AutomapTouchMode && !CoreInput::automapAction(role)) return;
     if (role >= 7 && role <= 18 && keys[role - 7] != SDL_SCANCODE_UNKNOWN)
         key(keys[role - 7], down);
     else if (role >= 0 && role < 16)
@@ -329,17 +331,19 @@ extern "C" JNIEXPORT jobjectArray JNICALL BLOOD_JNI(nativeGameFunctions)(JNIEnv 
 extern "C" JNIEXPORT jint JNICALL BLOOD_JNI(nativeTouchMode)(JNIEnv *, jclass) { return mode.load(); }
 extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMove)(JNIEnv *, jclass, jfloat x, jfloat y)
 {
+    if (mode.load() == CoreInput::AutomapTouchMode) x = y = 0.f;
     moveX.store(std::lround(x * 100));
     moveY.store(std::lround(y * 100));
 }
 extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeLook)(JNIEnv *, jclass, jfloat x, jfloat y)
 {
+    if (mode.load() == CoreInput::AutomapTouchMode) return;
     lookYaw.AddRelative(-x);
     lookPitch.AddRelative(y);
 }
 extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeLookJoystick)(JNIEnv *, jclass, jfloat x, jfloat y)
 {
-    if (x == 0.f && y == 0.f)
+    if (mode.load() == CoreInput::AutomapTouchMode || (x == 0.f && y == 0.f))
     {
         lookYaw.Reset();
         lookPitch.Reset();
@@ -368,6 +372,6 @@ extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeDisplayRefreshRate)(JNIEnv *, 
 {
     if (hz >= 30.f && hz <= 1000.f) bloodDisplayHz.store(hz, std::memory_order_relaxed);
 }
-extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMapZoom)(JNIEnv *, jclass, jfloat factor) { if (mode.load() == 6) AndroidMapZoom(factor); }
-extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMapPan)(JNIEnv *, jclass, jfloat dx, jfloat dy) { if (mode.load() == 6) AndroidMapPan(dx, dy); }
-extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMapRotate)(JNIEnv *, jclass, jfloat radians) { if (mode.load() == 6) AndroidMapRotate(radians); }
+extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMapZoom)(JNIEnv *, jclass, jfloat factor) { if (mode.load() == CoreInput::AutomapTouchMode) AndroidMapZoom(factor); }
+extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMapPan)(JNIEnv *, jclass, jfloat dx, jfloat dy) { if (mode.load() == CoreInput::AutomapTouchMode) AndroidMapPan(dx, dy); }
+extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeMapRotate)(JNIEnv *, jclass, jfloat radians) { if (mode.load() == CoreInput::AutomapTouchMode) AndroidMapRotate(radians); }

@@ -54,6 +54,31 @@ int main() {
     route(b,Mode::Menu,0,false,false);
     route(b,Mode::Menu,256+5,false,true);
     assert(events.size()==10 && events[8]==std::make_pair(1,5) && events[9]==std::make_pair(0,5));
+    // Map icon, semantic custom Map and native function aliases share a holder.
+    b.standard[MapAction]=38; b.standard[BackAction]=b.back; b.custom[18]=38;
+    events.clear();
+    route(b,Mode::Game,MapAction,true,false);
+    route(b,Mode::Automap,MapAction,false,false);
+    assert(events.size()==2 && events[0]==std::make_pair(1,38) && events[1]==std::make_pair(0,38));
+    events.clear();
+    for (int a=0;a<16;++a) if (a!=MapAction && a!=BackAction) {
+        route(b,Mode::Automap,a,true,false); route(b,Mode::Game,a,false,false);
+    }
+    for (int a : {0,256+5,256+64}) route(b,Mode::Automap,a,true,true);
+    route(b,Mode::Other,MapAction,true,false);
+    assert(events.empty());
+    route(b,Mode::Automap,MapAction,true,false);
+    route(b,Mode::Automap,18,true,true);
+    route(b,Mode::Automap,256+38,true,true);
+    route(b,Mode::Game,MapAction,false,false);
+    route(b,Mode::Game,18,false,true);
+    assert(events.size()==1 && events[0]==std::make_pair(1,38));
+    release(b);
+    route(b,Mode::Game,256+38,false,true);
+    assert(events.size()==2 && events[1]==std::make_pair(0,38));
+    route(b,Mode::Automap,BackAction,true,false);
+    route(b,Mode::Game,BackAction,false,false);
+    assert(events.size()==4 && events[2]==std::make_pair(1,b.back) && events[3]==std::make_pair(0,b.back));
     float x=0,y=0; move(1,1); movement(&x,&y);
     assert(std::fabs(x-.7071f)<.001f && std::fabs(y-.7071f)<.001f);
     look(.01f,-.02f,false);

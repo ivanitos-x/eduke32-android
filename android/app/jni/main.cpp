@@ -114,6 +114,8 @@ static CoreInput::Bindings const bindings = {
 static CoreInput::Mode currentInputMode()
 {
     int const mode = AndroidPublishedTouchMode();
+    static_assert(TOUCH_SCREEN_AUTOMAP == CoreInput::AutomapTouchMode, "Java/native automap mode");
+    if (mode == TOUCH_SCREEN_AUTOMAP) return CoreInput::Mode::Automap;
     if (mode == TOUCH_SCREEN_GAME) return CoreInput::Mode::Game;
     if (mode == TOUCH_SCREEN_MENU || mode == TOUCH_SCREEN_MENU_NOBACK || mode == TOUCH_SCREEN_USERMAP)
         return CoreInput::Mode::Menu;
@@ -171,18 +173,21 @@ Java_com_codex_eduke32_GameActivity_nativePreferBigCores(JNIEnv *, jclass, jbool
 extern "C" JNIEXPORT void JNICALL
 Java_com_codex_eduke32_GameActivity_nativeMove(JNIEnv *, jclass, jfloat strafe, jfloat forward)
 {
+    if (currentInputMode() == CoreInput::Mode::Automap) return AndroidMove(0.f, 0.f);
     AndroidMove(strafe, forward);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_codex_eduke32_GameActivity_nativeLook(JNIEnv *, jclass, jfloat yaw, jfloat pitch)
 {
+    if (currentInputMode() == CoreInput::Mode::Automap) return;
     AndroidLook(yaw, pitch);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_codex_eduke32_GameActivity_nativeLookJoystick(JNIEnv *, jclass, jfloat yaw, jfloat pitch)
 {
+    if (currentInputMode() == CoreInput::Mode::Automap) return AndroidLookJoystick(0.f, 0.f);
     AndroidLookJoystick(yaw, pitch);
 }
 
@@ -210,19 +215,19 @@ Java_com_codex_eduke32_GameActivity_nativeTouchMode(JNIEnv *, jclass)
 extern "C" JNIEXPORT void JNICALL
 Java_com_codex_eduke32_GameActivity_nativeMapZoom(JNIEnv *, jclass, jfloat scale)
 {
-    AndroidMapZoom(scale);
+    if (currentInputMode() == CoreInput::Mode::Automap) AndroidMapZoom(scale);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_codex_eduke32_GameActivity_nativeMapPan(JNIEnv *, jclass, jfloat dx, jfloat dy)
 {
-    AndroidMapPan(dx, dy);
+    if (currentInputMode() == CoreInput::Mode::Automap) AndroidMapPan(dx, dy);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_codex_eduke32_GameActivity_nativeMapRotate(JNIEnv *, jclass, jfloat radians)
 {
-    AndroidMapRotate(radians);
+    if (currentInputMode() == CoreInput::Mode::Automap) AndroidMapRotate(radians);
 }
 
 #ifdef EDUKE_ANDROID_VOIDSW

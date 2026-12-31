@@ -18,7 +18,12 @@ void reset();
 // Callers serialize their own counts. Only the first press and last release emit an action.
 bool updateHolders(unsigned &count, bool down);
 
-enum class Mode { Game, Menu, Other };
+enum class Mode { Game, Menu, Other, Automap };
+// Shared Android touch contract. USER_MAP is the file picker, not the automap.
+constexpr int AutomapTouchMode = 6;
+constexpr int MapAction = 15;
+constexpr int BackAction = 8;
+constexpr bool automapAction(int action) { return action == MapAction || action == BackAction; }
 struct Bindings {
     int standard[16], custom[21], directions[4];
     int menuDown, select, back, functions;

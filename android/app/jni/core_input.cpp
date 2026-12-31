@@ -96,9 +96,10 @@ void route(const Bindings &game, Mode mode, int action, bool down, bool custom)
         auto &entry = customMapped[action];
         if (down)
         {
-            if (entry || mode != Mode::Game) return;
+            if (entry || (mode != Mode::Game && mode != Mode::Automap)) return;
             id = action >= 256 ? action-256 : unsigned(action)<21 ? game.custom[action] : -1;
             if (unsigned(id) >= unsigned(game.functions) || unsigned(id) >= 0x300) return;
+            if (mode == Mode::Automap && id != game.standard[MapAction]) return;
             entry = id+1;
         }
         else
@@ -122,6 +123,11 @@ void route(const Bindings &game, Mode mode, int action, bool down, bool custom)
             if (mode == Mode::Game)
             {
                 if (action >= 9 && action <= 12) id = game.directions[action-9];
+            }
+            else if (mode == Mode::Automap)
+            {
+                // Only MAP and Back are active. UP still releases its original binding.
+                if (!automapAction(action)) return;
             }
             else if (action < 6)
                 id = action==5 ? game.menuDown : action==1 || action==3 ? game.back : game.select;
