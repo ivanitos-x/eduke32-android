@@ -428,8 +428,11 @@ static void ProcessGroups(BUILDVFS_FIND_REC *srch, native_t maxsize)
 
             fh = openfrompath(sidx->name, BO_RDONLY|BO_BINARY, BS_IREAD);
             if (fh < 0) continue;
-            if (Bfstat(fh, &st)) continue;
-            if (!st.st_size || st.st_size > maxsize) continue;
+            if (Bfstat(fh, &st) || !st.st_size || st.st_size > maxsize)
+            {
+                close(fh);
+                continue;
+            }
 
             DLOG_F(INFO, " Checksumming %s...", sidx->name);
             do
