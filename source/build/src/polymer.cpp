@@ -3805,13 +3805,20 @@ static void         polymer_emptybuckets(void)
     prcanbucket = 0;
 }
 
+#ifdef __ANDROID__
+#include "android_polymer_bucket_key.h"
+#endif
 static hashtable_t h_buckets      = { 2048, NULL };
 
 static _prbucket*   polymer_findbucket(int16_t tilenum, char pal)
 {
     char propstr[16];
 
+#ifdef __ANDROID__
+    AndroidPolymerBucketKey(propstr, tilenum, pal);
+#else
     Bsprintf(propstr, "%d_%d", tilenum, pal);
+#endif
 
     _prbucket *bucketptr = (_prbucket *)(prbuckethead ? hash_find(&h_buckets, propstr) : -1);
 
