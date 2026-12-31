@@ -31,6 +31,9 @@ CURRENT_MAIN_UNITS = (
     'mact/src/scriplib.cpp', 'audiolib/src/formats.cpp', 'audiolib/src/vorbis.cpp',
     'audiolib/src/drivers.cpp', 'audiolib/src/fx_man.cpp', 'audiolib/src/music.cpp',
     'audiolib/src/flac.cpp', 'audiolib/src/xmp.cpp',
+    # Existing per-client wrappers preserve allocator and public API ownership.
+    'android/app/jni/core_sjson_adapter.cpp', 'android/app/jni/core_miniz_adapter.c',
+    'android/app/jni/core_stbtt_adapter.cpp', 'android/app/jni/core_md4_adapter.cpp',
 )
 # An archived main implementation either disappears into core, or is
 # replaced by a current client-local adapter for the core implementation.
@@ -51,7 +54,11 @@ def split_quoted(text):
 
 
 def source_path(path):
-    return norm(path).rsplit('/source/',1)[-1]
+    value=norm(path)
+    if '/android/app/jni/' in value:
+        candidate='android/app/jni/'+value.rsplit('/android/app/jni/',1)[-1]
+        if candidate in CURRENT_MAIN_UNITS:return candidate
+    return value.rsplit('/source/',1)[-1]
 
 
 def compile_output(row):
@@ -132,6 +139,11 @@ def archive_build_route(token, routes):
 
 
 def current_main_objects(rows):
+    anchors=[r for r in rows if source_path(r['file'])=='build/src/compat.cpp'
+             and '/cmakefiles/main.dir/' in object_from_row(r).casefold()]
+    if len(anchors)!=1:raise ValueError('Expected exactly one current main compat.cpp row')
+    base=norm(anchors[0]['file']).rsplit('/source/',1)[0]
+    cfg=norm(anchors[0]['directory'])
     out={}
     for row in rows:
         # Some rows use relative -o paths; normalize to the actual compile
@@ -142,6 +154,10 @@ def current_main_objects(rows):
         source=source_path(row['file'])
         if source not in CURRENT_MAIN_UNITS:
             continue
+        if source.startswith('android/app/jni/'):
+            expected=norm(cfg+'/CMakeFiles/main.dir/'+source.rsplit('/',1)[-1]+'.o')
+            if norm(row['file'])!=base+'/'+source or norm(row['directory'])!=cfg or obj!=expected:
+                raise ValueError(f'Stale JNI wrapper compile row for {source}: {obj}')
         if source in out:
             raise ValueError(f'Ambiguous current main compile command for {source}')
         out[source]=obj
@@ -182,6 +198,8 @@ def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=Fals
             raise ValueError(f'{game}: expected exact current shared library {expected}, found {candidates}')
     if '-Wl,--no-undefined' not in original:
         raise ValueError(f'{game}: missing no-undefined linker guard')
+    if 'main-core_md4_adapter.cpp.o' in by_name:
+        raise ValueError(f'{game}: stale/ambiguous android/app/jni/core_md4_adapter.cpp: archived alias')
     for source,expected in current_main_objects(rows).items():
         candidates=by_name.get(source.rsplit('/',1)[-1]+'.o',[])
         if len(candidates)!=1 or norm(candidates[0])!=expected:
