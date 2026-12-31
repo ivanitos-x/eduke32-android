@@ -31,6 +31,15 @@ Load loadSettings(const char *path, Settings &settings)
     return Load::Ready;
 }
 
+bool writeSettings(std::FILE *file, const Settings &settings, SettingsText format)
+{
+    if (!file) return false;
+    char const *pattern = format == SettingsText::OneDecimal
+        ? "%.1f %.1f %.1f %.1f\n" : "%.9g %.9g %.9g %.9g\n";
+    return std::fprintf(file, pattern, settings.pitch, settings.yaw,
+                        settings.forward, settings.strafe) > 0;
+}
+
 PackedMovement packMovement(float side, float forward)
 {
     if (!std::isfinite(side) || !std::isfinite(forward)) return {0, 0};

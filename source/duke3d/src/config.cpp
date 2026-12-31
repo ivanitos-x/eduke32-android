@@ -925,6 +925,7 @@ void CONFIG_WriteSettings(void) // save binds and aliases to <cfgname>_settings.
 }
 
 #ifdef __ANDROID__
+#include "android_core_input.h"
 void CONFIG_SaveAndroidTouchSettings(void)
 {
     char const *path = getenv("EDUKE32_TOUCH_SETTINGS");
@@ -937,14 +938,14 @@ void CONFIG_SaveAndroidTouchSettings(void)
         LOG_F(WARNING, "Cannot open Android touch settings for writing: %s", strerror(errno));
         return;
     }
-    bool const written = fprintf(file, "%.9g %.9g %.9g %.9g\n", droidinput.pitch_sens,
-                                 droidinput.yaw_sens, droidinput.forward_sens, droidinput.strafe_sens) > 0;
+    CoreInput::Settings const values{droidinput.pitch_sens, droidinput.yaw_sens,
+                                    droidinput.forward_sens, droidinput.strafe_sens};
+    bool const written = CoreInput::writeSettings(file, values, CoreInput::SettingsText::Exact);
     bool const closed = fclose(file) == 0;
     if (!written || !closed || rename(temp, path) != 0)
         LOG_F(WARNING, "Cannot save Android touch settings: %s", strerror(errno));
 }
 
-#include "android_core_input.h"
 void CONFIG_LoadAndroidTouchSettings(void)
 {
     char const *path = getenv("EDUKE32_TOUCH_SETTINGS");

@@ -188,7 +188,7 @@ float SW_MenuSensitivity(int index,int delta)
         value=clamp(value+0.5f*delta,1.f,9.f);
         const char *path=getenv("EDUKE32_TOUCH_SETTINGS");
         if(!path || !AndroidWriteFileAtomically(path,[&](FILE *out) {
-            return fprintf(out,"%.1f %.1f %.1f %.1f\n",sensitivity.pitch,sensitivity.yaw,sensitivity.forward,sensitivity.strafe)>0;
+            return CoreInput::writeSettings(out, sensitivity, CoreInput::SettingsText::OneDecimal);
         })) value=old;
     }
     return value;

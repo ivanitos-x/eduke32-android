@@ -1,11 +1,16 @@
 #pragma once
 #include <cstdint>
+#include <cstdio>
 #include <atomic>
 
 namespace CoreInput {
 struct Settings { float pitch=5, yaw=5, forward=5, strafe=5; };
 enum class Load { Missing, Invalid, Ready };
 Load loadSettings(const char *path, Settings &settings);
+// Serialization only: callers retain their existing atomic-write and rollback policy.
+// Keep each legacy writer byte-identical until the settings migration is explicit.
+enum class SettingsText { Exact, OneDecimal };
+bool writeSettings(std::FILE *file, const Settings &settings, SettingsText format);
 
 struct Frame { int pitch, yaw; uint64_t held, pressed; };
 // Per-client storage; caller retains ownership, routing, and reset policy.
