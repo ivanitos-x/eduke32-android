@@ -1092,6 +1092,9 @@ ResizeView(PLAYERp pp)
             KEY_PRESSED(KEYSC_ESC) = 0;
             dimensionmode = 3;
             ScrollMode2D = FALSE;
+#ifdef EDUKE_ANDROID_VOIDSW
+            SW_AndroidResetMapView(fix16_to_int(pp->q16ang));
+#endif
             SetRedrawScreen(pp);
         }
     }
@@ -2587,11 +2590,16 @@ drawscreen(PLAYERp pp)
         void MoveScrollMode2D(PLAYERp pp);
         extern SWBOOL ScrollMode2D;
 
+        int mapAngle = fix16_to_int(tq16ang);
+#ifdef EDUKE_ANDROID_VOIDSW
+        SW_AndroidMapView(&tx, &ty, &mapAngle);
+#else
         if (ScrollMode2D)
         {
             tx = Follow_posx;
             ty = Follow_posy;
         }
+#endif
 
         for (j = 0; j < MAXSPRITES; j++)
         {
@@ -2609,11 +2617,11 @@ drawscreen(PLAYERp pp)
         if (dimensionmode == 6)
         {
             videoClearViewableArea(0L);
-            renderDrawMapView(tx, ty, zoom, fix16_to_int(tq16ang));
+            renderDrawMapView(tx, ty, zoom, mapAngle);
         }
 
         // Draw the line map on top of texture 2d map or just stand alone
-        drawoverheadmap(tx, ty, zoom, fix16_to_int(tq16ang));
+        drawoverheadmap(tx, ty, zoom, mapAngle);
     }
 
     for (j = 0; j < MAXSPRITES; j++)

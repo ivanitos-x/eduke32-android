@@ -2305,6 +2305,10 @@ extern char keys[];
 extern short screenpeek;
 
 extern int dimensionmode, zoom;
+#ifdef EDUKE_ANDROID_VOIDSW
+void SW_AndroidResetMapView(int angle);
+void SW_AndroidMapView(int *x, int *y, int *angle);
+#endif
 
 #define STAT_DAMAGE_LIST_SIZE 20
 extern int16_t StatDamageList[STAT_DAMAGE_LIST_SIZE];

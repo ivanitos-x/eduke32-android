@@ -1235,6 +1235,10 @@ void InitLevelGlobals(void)
     //Zombies = 0;
     ChopTics = 0;
     dimensionmode = 3;
+#ifdef EDUKE_ANDROID_VOIDSW
+    ScrollMode2D = FALSE;
+    SW_AndroidResetMapView(0);
+#endif
     zoom = 768;
     PlayerGravity = 24;
     wait_active_check_offset = 0;
@@ -5016,10 +5020,19 @@ getinput(SW_PACKET *loc, SWBOOL tied)
         Follow_posx = pp->posx;
         Follow_posy = pp->posy;
 
+#ifdef EDUKE_ANDROID_VOIDSW
+        SW_AndroidResetMapView(fix16_to_int(pp->q16ang));
+        if (dimensionmode == 3)
+        {
+            dimensionmode = 6;
+            ScrollMode2D = TRUE;
+        }
+#else
         if (dimensionmode == 3)
             dimensionmode = 5;
         else if (dimensionmode == 5)
             dimensionmode = 6;
+#endif
         else
         {
             MirrorDelay = 1;
@@ -5038,6 +5051,9 @@ getinput(SW_PACKET *loc, SWBOOL tied)
             ScrollMode2D = !ScrollMode2D;
             Follow_posx = pp->posx;
             Follow_posy = pp->posy;
+#ifdef EDUKE_ANDROID_VOIDSW
+            SW_AndroidResetMapView(fix16_to_int(pp->q16ang));
+#endif
         }
     }
 

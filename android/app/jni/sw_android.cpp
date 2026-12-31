@@ -297,6 +297,8 @@ int AndroidLaunchShadowWarrior(int argc, char **argv)
     return result;
 }
 
+#include "sw_android_map.inc"
+
 void AndroidPublishTouchMode()
 {
     static bool wasNamingSave = false;
@@ -316,7 +318,9 @@ void AndroidPublishTouchMode()
     else if (DemoPlaying) mode = TOUCH_SCREEN_BLANK_TAP;
     else if (androidDeathScreen == AndroidDeathScreen::Prompt) mode = TOUCH_SCREEN_DEATH_PROMPT;
     else if (androidDeathScreen == AndroidDeathScreen::Camera) mode = TOUCH_SCREEN_DEATH_CAMERA;
-    touchMode.store(mode);
+    else if (dimensionmode == 5 || dimensionmode == 6) mode = TOUCH_SCREEN_AUTOMAP;
+    if (touchMode.exchange(mode) == TOUCH_SCREEN_AUTOMAP && mode != TOUCH_SCREEN_AUTOMAP)
+        AndroidResetMapGestures();
 }
 int AndroidPublishedTouchMode() { return touchMode.load(); }
 void AndroidSetConsoleShown(int shown) { consoleShown.store(shown); }
@@ -373,12 +377,9 @@ void CONTROL_Android_PollDevices(ControlInfo *info)
     CONTROL_ButtonState = frame.held | frame.pressed;
 }
 void CONTROL_Android_ClearButton(int32_t action) { CoreInput::button(action, false); }
-void AndroidResetButtons() { CoreInput::reset(); }
+void AndroidResetButtons() { CoreInput::reset(); AndroidResetMapGestures(); }
 extern "C" void AndroidPauseGame(int paused)
 {
     extern void AndroidReleaseInputs();
-    if (paused) AndroidReleaseInputs();
+    if (paused) { AndroidReleaseInputs(); AndroidResetMapGestures(); }
 }
-void AndroidMapZoom(float) {}
-void AndroidMapPan(float, float) {}
-void AndroidMapRotate(float) {}

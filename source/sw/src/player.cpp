@@ -2523,8 +2523,13 @@ MoveScrollMode2D(PLAYERp pp)
     {
         Follow_posx = pp->posx;
         Follow_posy = pp->posy;
+#ifdef EDUKE_ANDROID_VOIDSW
+        SW_AndroidResetMapView(fix16_to_int(pp->q16ang));
+#endif
     }
 
+    // Android handles the toggle once in getinput before entering this function.
+#ifndef EDUKE_ANDROID_VOIDSW
     // Toggle follow map mode on/off
     if (BUTTON(gamefunc_Map_Follow_Mode) && !BUTTONHELD(gamefunc_Map_Follow_Mode))
     {
@@ -2533,6 +2538,7 @@ MoveScrollMode2D(PLAYERp pp)
         Follow_posx = pp->posx;
         Follow_posy = pp->posy;
     }
+#endif
 
     if (BUTTON(gamefunc_Strafe))
         mfsvel -= scrl_input.dyaw>>2;
