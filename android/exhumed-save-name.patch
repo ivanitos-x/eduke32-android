@@ -1,0 +1,72 @@
+diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
+--- a/source/exhumed/src/menu.cpp
++++ b/source/exhumed/src/menu.cpp
+@@ -1947,8 +1947,27 @@
++// The shared broker owns the Android editor, but Exhumed owns the native slot alphabet.
++static bool NormalizeSlotName(char (&name)[kMaxSaveSlotChars], const char *input)
++{
++    int length = 0;
++    bool nonblank = false;
++    for (auto p = reinterpret_cast<unsigned char const *>(input); *p && length < kMaxSaveSlotChars - 1; ++p)
++    {
++        unsigned char ch = *p;
++        if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
++        if ((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || ch == ' ')
++        {
++            name[length++] = char(ch);
++            nonblank |= ch != ' ';
++        }
++    }
++    name[length] = 0;
++    return nonblank;
++}
++
+ bool NameSlot(char (&name)[kMaxSaveSlotChars])
+ {
+-    int length = strlen(name);
+     KB_FlushKeyboardQueue();
+     KB_ClearKeysDown();
+-    AndroidShowKeyboard(1);
++    int const request = AndroidMenuRequestSaveName(name, false, kMaxSaveSlotChars - 1);
++    if (request <= 0) return false;
+     while (true)
+     {
+@@ -1956,25 +1975,21 @@
+         if (MenuKey(sc_Escape))
+         {
+-            AndroidShowKeyboard(0);
++            AndroidMenuCancelSaveName(request);
++            KB_FlushKeyboardQueue();
++            KB_ClearKeysDown();
+             return false;
+         }
+-        auto ch = KB_GetCh();
+-        int x;
+-        if (ch == asc_Enter || MenuKey(sc_Return) || PageTap(x, 2) == 1)
+-        {
+-            if (length == 0)
+-                continue;
+-            AndroidShowKeyboard(0);
++        auto const result = AndroidMenuPollSaveName(request);
++        char draft[kMaxSaveSlotChars]{};
++        bool const valid = NormalizeSlotName(draft, result.name);
++        if (result.status)
++        {
++            KB_FlushKeyboardQueue();
++            KB_ClearKeysDown();
++            if (result.status != 1 || !valid) return false;
++            Bmemcpy(name, draft, sizeof(name));
+             return true;
+         }
+-        if (ch == asc_BackSpace && length > 0)
+-            name[--length] = 0;
+-        if (((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') ||
+-             (ch >= 'A' && ch <= 'Z') || ch == ' ') && length < kMaxSaveSlotChars - 1)
+-        {
+-            name[length++] = toupper(ch);
+-            name[length] = 0;
+-        }
+-        char const *const rows[] = { name[0] ? name : "_", "OK" };
++        char const *const rows[] = { draft[0] ? draft : "_", "OK" };
+         DrawPage("NAME YOUR SAVE", rows, ARRAY_SIZE(rows), 0);
+     }
