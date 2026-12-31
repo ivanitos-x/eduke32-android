@@ -9,3 +9,9 @@ extern "C" char *AndroidCompatStrToken(char *s, const char *delim, char **ptrptr
 {
     return compatStrToken(s, delim, ptrptr, chop);
 }
+
+#include "../../../source/build/src/wildmatch_kernel.inc"
+extern "C" int32_t AndroidCompatWildMatch(const char *match, const char *wild, const char *toupperlookup)
+{
+    return compatWildMatch(match, wild, toupperlookup);
+}

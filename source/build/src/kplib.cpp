@@ -2394,42 +2394,19 @@ int32_t kprender(const char *buf, int32_t leng, intptr_t frameptr, int32_t bpl,
 
 
 
+#if defined(__ANDROID__)
+#include "android_compat_path.h"
+#else
+#include "wildmatch_kernel.inc"
+#endif
+
 int32_t wildmatch(const char *match, const char *wild)
 {
-    do
-    {
-        int const match_deref = *match, wild_deref = *wild;
-
-        if (match_deref && (toupperlookup[wild_deref] == toupperlookup[match_deref] || wild_deref == '?'))
-        {
-            wild++, match++;
-            continue;
-        }
-        else if ((match_deref|wild_deref) == '\0')
-            return 1;
-        else if (wild_deref == '*')
-        {
-            do { wild++; } while (*wild == '*');
-            int const wild_deref = *wild;
-            do
-            {
-                if (wild_deref == '\0')
-                    return 1;
-                while (*match && toupperlookup[*match] != toupperlookup[wild_deref]) match++;
-                if (*match && *(match+1) && toupperlookup[*(match+1)] != toupperlookup[*(wild+1)])
-                {
-                    match++;
-                    continue;
-                }
-                break;
-            }
-            while (1);
-            if (toupperlookup[*match] == toupperlookup[wild_deref])
-                continue;
-        }
-        return 0;
-    }
-    while (1);
+#if defined(__ANDROID__)
+    return AndroidCompatWildMatch(match, wild, toupperlookup);
+#else
+    return compatWildMatch(match, wild, toupperlookup);
+#endif
 }
 
 //===================== ZIP decompression code begins ========================

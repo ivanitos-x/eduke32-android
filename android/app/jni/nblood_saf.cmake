@@ -168,6 +168,11 @@ foreach(unit vfs kplib common)
         if(NOT kplib_pin_hash STREQUAL "a01a4f8478ed52d29ae3de55e6021d2a0b76a6abffd2eb47878b80738b81913e")
             message(FATAL_ERROR "NBlood KPLIB source changed; revalidate simple decoder ABI")
         endif()
+        # Preserve the original caller table; only the pure matching loop moves.
+        set(wildmatch_header "${EDUKE_ROOT}/source/build/include/android_compat_path.h")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${wildmatch_header}")
+        eduke_kplib_replace_region(body "int32_t wildmatch(const char *match, const char *wild)" "//===================== ZIP decompression code begins"
+            "#include \"${wildmatch_header}\"\nint32_t wildmatch(const char *match, const char *wild)\n{\n    return AndroidCompatWildMatch(match, wild, toupperlookup);\n}\n\n")
         # The full source hash above pins the PNG scanline and DEFLATE
         # table routines, too; only their math moves, not the bit reader.
         set(huffman_client "${EDUKE_ROOT}/source/build/include/android_kplib_huffman_client.inc")
