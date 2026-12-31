@@ -1058,24 +1058,30 @@ FindFloorView(short match, int32_t* x, int32_t* y, int32_t z, int16_t* sectnum)
 #ifdef EDUKE_ANDROID_VOIDSW
 // Translate authentic FAF level/match tags into the generic renderer. Authored
 // translucent overrides are water; non-translucent overrides remain textured.
+static unsigned SW_LinkedSurfaceKind(short sect,bool floor)
+{
+    int j,nextj;
+    bool overrideFound=false,translucent=false;
+    TRAVERSE_SPRITE_STAT(headspritestat[STAT_CEILING_FLOOR_PIC_OVERRIDE],j,nextj){
+        if(sprite[j].sectnum!=sect||SPRITE_TAG3(j)!=int(floor))continue;
+        overrideFound=true;
+        translucent |= (SPRITE_TAG6(j)&256)!=0;
+    }
+    return AndroidSWFAF::classify(
+        (floor?sector[sect].floorpicnum:sector[sect].ceilingpicnum)==FAF_MIRROR_PIC,
+        overrideFound,translucent);
+}
+
 static unsigned SW_LinkedSurfaces(short match, short level, bool registerSurfaces)
 {
     unsigned kinds = 0;
-    int i,nexti,j,nextj;
+    int i,nexti;
     bool const floor=level==VIEW_LEVEL2;
     TRAVERSE_SPRITE_STAT(headspritestat[STAT_FAF],i,nexti){
         if(sprite[i].hitag!=level||sprite[i].lotag!=match)continue;
         int const sect=sprite[i].sectnum;
         if((unsigned)sect>=(unsigned)numsectors)continue;
-        bool overrideFound=false, translucent=false;
-        TRAVERSE_SPRITE_STAT(headspritestat[STAT_CEILING_FLOOR_PIC_OVERRIDE],j,nextj){
-            if(sprite[j].sectnum!=sect||SPRITE_TAG3(j)!=int(floor))continue;
-            overrideFound=true;
-            translucent |= (SPRITE_TAG6(j)&256)!=0;
-        }
-        auto const kind=AndroidSWFAF::classify(
-            (floor?sector[sect].floorpicnum:sector[sect].ceilingpicnum)==FAF_MIRROR_PIC,
-            overrideFound,translucent);
+        auto const kind=SW_LinkedSurfaceKind(sect,floor);
         kinds |= kind;
         if(registerSurfaces && kind==AndroidSWFAF::Water)polymer_linkedViewSurface(sect,floor);
         if(registerSurfaces && kind==AndroidSWFAF::Opaque)polymer_linkedViewSurfaceOpaque(0,sect,floor);
@@ -1107,17 +1113,17 @@ static void SW_RestoreFAF(bool floor)
         else{sec.ceilingz=save.zval[i];sec.ceilingpicnum=save.pic[i];sec.ceilingheinum=save.slope[i];}
     }
 }
-static void SW_DrawPolymerFAF(int tx,int ty,int tz,fix16_t ang,fix16_t horiz,
+static bool SW_DrawPolymerFAF(int tx,int ty,int tz,fix16_t ang,fix16_t horiz,
                              short source,short match,short level)
 {
     bool const floor=level==VIEW_LEVEL2;
     unsigned const kinds=SW_LinkedSurfaces(match,level,false);
-    if(!kinds || !SW_ValidFAFMatch(match,floor?VIEW_LEVEL1:VIEW_LEVEL2))return;
+    if(!kinds || !SW_ValidFAFMatch(match,floor?VIEW_LEVEL1:VIEW_LEVEL2))return false;
     short dest=-1;
     bool const found=floor?FindFloorView(match,&tx,&ty,tz,&dest):FindCeilingView(match,&tx,&ty,tz,&dest);
     if(!found || (unsigned)dest>=(unsigned)numsectors){
         SW_RestoreFAF(!floor);
-        return;
+        return false;
     }
     SW_LinkedSurfaces(match,level,true);
     // Opaque captures require the resolved seed: updatesector(x,y) alone can
@@ -1139,6 +1145,87 @@ static void SW_DrawPolymerFAF(int tx,int ty,int tz,fix16_t ang,fix16_t horiz,
         post_analyzesprites();
         renderDrawMasks();
         polymer_linkedViewEnd();
+    } else {
+        // A failed begin may have registered slot 0 surfaces.  Do not let
+        // a later candidate render those surfaces with an unrelated capture.
+        polymer_linkedViewReset();
+    }
+    return linked;
+}
+
+// Polymer capture candidates are authored tags, not the previous-frame gotpic
+// bit (which is neither sector-specific nor a reliable visibility signal).
+static short SW_PolymerFAFMatch(short sect, short level, bool requirePortal)
+{
+    if ((unsigned)sect >= (unsigned)numsectors) return -1;
+    bool const floor = level == VIEW_LEVEL2;
+    if (requirePortal && !SW_LinkedSurfaceKind(sect,floor))
+        return -1;
+    int i,nexti;
+    short match=-1;
+    TRAVERSE_SPRITE_STAT(headspritestat[STAT_FAF],i,nexti)
+    {
+        auto const &sp=sprite[i];
+        if(sp.sectnum!=sect || sp.hitag!=level || sp.ang==1536)continue;
+        if (!SW_LinkedSurfaces(sp.lotag,level,false) ||
+            !SW_ValidFAFMatch(sp.lotag,floor?VIEW_LEVEL1:VIEW_LEVEL2))
+            continue;
+        if (!requirePortal) return sp.lotag; // Native current-sector priority.
+        if (match!=-1 && match!=sp.lotag) return -2;
+        match=sp.lotag;
+    }
+    return match;
+}
+
+// An immediately adjacent native portal can be visible from a sector without
+// a FAF tag (e.g. Wanton Airplane). Do not walk the world or guess a remote
+// portal. Admit only a unique candidate through a reciprocal open wall.
+static short SW_AdjacentPolymerFAF(short sect, short level)
+{
+    if ((unsigned)sect >= (unsigned)numsectors) return -1;
+    auto const &src=sector[sect];
+    short match=-1;
+    for (int i=src.wallptr;i<src.wallptr+src.wallnum;++i)
+    {
+        if ((unsigned)i >= (unsigned)numwalls) continue;
+        auto const &w=wall[i];
+        if ((w.cstat & (16|32)) || (unsigned)w.nextsector >= (unsigned)numsectors ||
+            (unsigned)w.nextwall >= (unsigned)numwalls ||
+            (unsigned)w.point2 >= (unsigned)numwalls) continue;
+        auto const &reverse=wall[w.nextwall];
+        if (reverse.nextwall!=i || reverse.nextsector!=sect) continue;
+        auto const &dest=sector[w.nextsector];
+        if (w.nextwall<dest.wallptr || w.nextwall>=dest.wallptr+dest.wallnum) continue;
+        // Conservative endpoint bound; reject definitely closed apertures only.
+        int32_t sc0,sf0,dc0,df0,sc1,sf1,dc1,df1;
+        auto const &p2=wall[w.point2];
+        getzsofslope(sect,w.x,w.y,&sc0,&sf0);
+        getzsofslope(w.nextsector,w.x,w.y,&dc0,&df0);
+        getzsofslope(sect,p2.x,p2.y,&sc1,&sf1);
+        getzsofslope(w.nextsector,p2.x,p2.y,&dc1,&df1);
+        int32_t const sc=sc0<sc1?sc0:sc1,dc=dc0<dc1?dc0:dc1;
+        int32_t const sf=sf0>sf1?sf0:sf1,df=df0>df1?df0:df1;
+        if ((sc>dc?sc:dc)>=(sf<df?sf:df))continue;
+        auto const candidate=SW_PolymerFAFMatch(w.nextsector,level,true);
+        if (candidate==-2) return -1;
+        if (candidate<0) continue;
+        if (match>=0 && match!=candidate) return -1;
+        match=candidate;
+    }
+    return match;
+}
+
+static void SW_DrawPolymerOverlap(int tx,int ty,int tz,fix16_t ang,fix16_t horiz,short sect)
+{
+    for(short level=VIEW_LEVEL1;level<=VIEW_LEVEL2;++level)
+    {
+        short const match=SW_PolymerFAFMatch(sect,level,false);
+        if(match>=0 && SW_DrawPolymerFAF(tx,ty,tz,ang,horiz,sect,match,level))return;
+    }
+    for(short level=VIEW_LEVEL1;level<=VIEW_LEVEL2;++level)
+    {
+        short const match=SW_AdjacentPolymerFAF(sect,level);
+        if(match>=0 && SW_DrawPolymerFAF(tx,ty,tz,ang,horiz,sect,match,level))return;
     }
 }
 
@@ -1168,11 +1255,6 @@ ViewSectorInScene(short cursectnum, short level)
                 // found a potential match
                 match = sp->lotag;
 
-#ifdef EDUKE_ANDROID_VOIDSW
-                // Polymer does not set the Classic/Polymost gotpic signal on
-                // the first frame. An actual tagged water portal is sufficient.
-                if(videoGetRenderMode()==REND_POLYMER && SW_LinkedSurfaces(match,level,false))return match;
-#endif
                 if (!PicInView(FAF_MIRROR_PIC, TRUE))
                     return -1;
 
@@ -1194,10 +1276,7 @@ DrawOverlapRoom(int tx, int ty, int tz, fix16_t tq16ang, fix16_t tq16horiz, shor
 
 #ifdef EDUKE_ANDROID_VOIDSW
     if(videoGetRenderMode()==REND_POLYMER){
-        match=ViewSectorInScene(tsectnum,VIEW_LEVEL1);
-        if(match!=-1){SW_DrawPolymerFAF(tx,ty,tz,tq16ang,tq16horiz,tsectnum,match,VIEW_LEVEL1);return;}
-        match=ViewSectorInScene(tsectnum,VIEW_LEVEL2);
-        if(match!=-1)SW_DrawPolymerFAF(tx,ty,tz,tq16ang,tq16horiz,tsectnum,match,VIEW_LEVEL2);
+        SW_DrawPolymerOverlap(tx,ty,tz,tq16ang,tq16horiz,tsectnum);
         return;
     }
 #endif

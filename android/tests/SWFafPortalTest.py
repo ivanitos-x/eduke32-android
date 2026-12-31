@@ -3,8 +3,8 @@ from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
 src=(root/'source/sw/src/rooms.cpp').read_text()
-a=src.index('static unsigned SW_LinkedSurfaces(')
-b=src.index('#if DIAGNOSTICS',src.index('static void SW_DrawPolymerFAF(',a))
+a=src.index('static unsigned SW_LinkedSurfaceKind(')
+b=src.index('#if DIAGNOSTICS',src.index('static bool SW_DrawPolymerFAF(',a))
 c=src.index('#endif',b)+len('#endif')
 d=src.index('\n#endif',c)
 body=src[a:d]
