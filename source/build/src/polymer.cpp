@@ -1,3 +1,4 @@
+#include "polymer_sector_planes.h"
 #include "android_probe.h"
 // blah
 
@@ -4725,7 +4726,10 @@ static void         polymer_updatewall(int16_t wallnum)
     if (sec->wallptr > wallnum || wallnum >= (sec->wallptr + sec->wallnum))
         return; // yay, corrupt map
 
-    if (sec->floorz == sec->ceilingz)
+    // Equal base Z only implies zero height when the effective slopes
+    // also match. A sloped room can open away from its first wall.
+    if (polymer_sector_planes::coincident(sec->ceilingz, sec->floorz,
+            sec->ceilingstat, sec->floorstat, sec->ceilingheinum, sec->floorheinum))
     {
         if (pr_verbosity >= 2)
             VLOG_F(LOG_PR, "Skipped wall %i.", wallnum);
