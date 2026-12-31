@@ -29,9 +29,9 @@ int  CONFIG_ReadSetup(void);
 void CONFIG_WriteSetup(uint32_t flags);
 #ifdef __ANDROID__
 namespace CoreInput { enum class TouchAxis : uint8_t; }
-bool CONFIG_SetAndroidTouchStep(CoreInput::TouchAxis axis,int index);
-bool CONFIG_StepAndroidTouch(CoreInput::TouchAxis axis,int direction);
-bool CONFIG_SetAndroidTouchInvert(bool invert);
+__attribute__((visibility("hidden"))) bool CONFIG_SetAndroidTouchStep(CoreInput::TouchAxis axis,int index);
+__attribute__((visibility("hidden"))) bool CONFIG_StepAndroidTouch(CoreInput::TouchAxis axis,int direction);
+__attribute__((visibility("hidden"))) bool CONFIG_SetAndroidTouchInvert(bool invert);
 void CONFIG_LoadAndroidTouchSettings(void);
 #endif
 void CONFIG_ReadSettings(void);
