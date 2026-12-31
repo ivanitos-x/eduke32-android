@@ -2,7 +2,7 @@
 from pathlib import Path
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from legacy_link_plan import validate_plan,split_quoted,library_dir,norm,CURRENT_MAIN_UNITS,verify_shared_font_compile_graph
+from legacy_link_plan import validate_plan,split_quoted,library_dir,norm,CURRENT_MAIN_UNITS,shared_build_routes,archive_build_route,verify_shared_font_compile_graph
 
 base=Path(sys.argv[1]).resolve()
 code=sys.argv[2] if len(sys.argv)>2 else '325'
@@ -29,6 +29,32 @@ for game in ('redneck','exhumed'):
     count+=1
     clip=next(t for t in tokens if t.replace('\\','/').endswith('/clip.cpp.o'))
     reject(game,[t if t!=clip else str(base/'archived/clip.cpp.o') for t in tokens],'stale/ambiguous build/src/clip.cpp')
+    routes=shared_build_routes(rows)
+    assert len(routes)==6 and sum(obj is None for obj in routes.values())==4
+    for name,obj in routes.items():
+        archive=str(base/'old/CMakeFiles/main.dir/source/build/src'/name)
+        assert archive_build_route(archive,routes)==name
+        try:archive_build_route(str(base/'archived'/name),routes)
+        except ValueError as ex:assert 'Unexpected archived' in str(ex);count+=1
+        else:raise AssertionError('Accepted wrong archived route')
+        reject(game,[*tokens,archive],'duplicate shared-core objects')
+        core=next(r for r in rows if Path(r['file']).name+'.o'==name)
+        reject(game,tokens,'no game-local rows',rows=[r for r in rows if r!=core])
+        reject(game,tokens,'no game-local rows',rows=[*rows,core])
+        reject(game,tokens,'Stale shared Build compile row',rows=[dict(r,directory=str(base/'old')) if r==core else r for r in rows])
+        if obj is None:continue
+        try:archive_build_route(obj,routes)
+        except ValueError as ex:assert 'Unexpected archived state adapter' in str(ex);count+=1
+        else:raise AssertionError('Unexpected pre-routed state adapter')
+        actual=next(t for t in tokens if norm(t)==norm(obj))
+        stale=str(base/'archived'/Path(obj).name)
+        reject(game,[stale if t==actual else t for t in tokens],'stale/ambiguous state adapter')
+        reject(game,[t for t in tokens if t!=actual],'stale/ambiguous state adapter')
+        reject(game,[*tokens,stale],'stale/ambiguous state adapter')
+        row=next(r for r in rows if Path(r['file']).name+'.o'==Path(obj).name)
+        reject(game,tokens,'Missing current state adapters',rows=[r for r in rows if r!=row])
+        reject(game,tokens,'adapter row',rows=[*rows,row])
+        reject(game,tokens,'adapter row',rows=[dict(r,directory=str(base/'old')) if r==row else r for r in rows])
     # A different directory with the same current source basename is stale.
     fmt=next(t for t in tokens if t.replace('\\','/').endswith('/formats.cpp.o'))
     reject(game,[t if t!=fmt else str(base/'archived/formats.cpp.o') for t in tokens],'stale/ambiguous audiolib/src/formats.cpp')
@@ -96,11 +122,15 @@ if release_stage.exists():
     try:verify_shared_font_compile_graph(stale)
     except ValueError as ex:assert 'Reconfigure the current Release CMake graph' in str(ex);count+=1
     else:raise AssertionError('Pre-font Release cache unexpectedly accepted')
-    mixed=stale+[r for r in rows if isfont(r)]
+    # Model only the ownership change using the actual Release main rows.
+    # A Debug compile row is never a substitute for a Release owner.
+    fonts=[dict(r,command=r['command'].replace('main.dir','eduke_core.dir'))
+           for r in stale if isfont(r) and 'main.dir' in r['command']]
+    mixed=stale+fonts
     try:verify_shared_font_compile_graph(mixed)
     except ValueError as ex:assert 'no game-local rows' in str(ex);count+=1
     else:raise AssertionError('Duplicate mixed core/local font graph accepted')
-    modeled=[r for r in release_rows if not isfont(r)]+[r for r in rows if isfont(r)]
+    modeled=[r for r in release_rows if not isfont(r)]+fonts
     assert verify_shared_font_compile_graph(modeled)=={'textfont.cpp':['eduke_core'],'smalltextfont.cpp':['eduke_core']};count+=1
     release_libs=library_dir(release_config)
     manifest=json.loads((release_stage/'compile-manifest.json').read_text())
@@ -113,11 +143,11 @@ if release_stage.exists():
         clean=[t for t in tokens if norm(t).rsplit('/',1)[-1] not in ('textfont.cpp.o','smalltextfont.cpp.o')]
         mapped=source_map.copy()
         if game=='redneck':
-            try:validate_plan(game,clean,release_rows,release_libs,sources=mapped)
+            try:validate_plan(game,clean,modeled,release_libs,sources=mapped)
             except ValueError as ex:assert 'stale input source' in str(ex);count+=1
             else:raise AssertionError('Historical RR input source was not rejected')
             key=next(k for k in mapped if norm(k).endswith('/objects/redneck/in_android.o'))
             mapped[key]=str(release_stage/'redneck-input/in_android.cpp')
-        validate_plan(game,clean,release_rows,release_libs,sources=mapped);count+=1
+        validate_plan(game,clean,modeled,release_libs,sources=mapped);count+=1
         assert rsp.read_bytes()==original
 print(f'Legacy link plans: {count} exact real-RSP and mutation checks passed; source RSP bytes unchanged')

@@ -23,7 +23,11 @@ CURRENT_MAIN_UNITS = (
     'build/src/vfs.cpp', 'build/src/voxmodel.cpp', 'mact/src/animlib.cpp',
     'mact/src/scriplib.cpp', 'audiolib/src/formats.cpp', 'audiolib/src/vorbis.cpp',
 )
-SHARED_CORE_OBJECTS = frozenset(('crc32.cpp.o','fix16.cpp.o','textfont.cpp.o','smalltextfont.cpp.o'))
+# An archived main implementation either disappears into core, or is
+# replaced by a current client-local adapter for the core implementation.
+CORE_ONLY = ('crc32', 'fix16', 'textfont', 'smalltextfont')
+STATE_ADAPTERS = ('colmatch', 'tilepacker')
+SHARED_CORE_OBJECTS = frozenset(unit+'.cpp.o' for unit in CORE_ONLY + STATE_ADAPTERS)
 CORE_LIBRARIES = frozenset(('libeduke_core.so','libeduke_gl4es.so','libeduke_menu.so','libSDL2.so'))
 
 
@@ -41,39 +45,81 @@ def source_path(path):
     return norm(path).rsplit('/source/',1)[-1]
 
 
-def object_from_row(row):
+def compile_output(row):
     args=row.get('arguments') or split_quoted(row['command'])
     if args.count('-o')!=1 or args.index('-o')+1>=len(args):
         raise ValueError(f'Unexpected compile output for {row["file"]}')
     output=args[args.index('-o')+1]
     if not re.match(r'^(?:[A-Za-z]:/|/)',str(output).replace('\\','/')):
         output=str(row['directory'])+'/'+output
-    return norm(output)
+    return output
+
+
+def object_from_row(row):
+    return norm(compile_output(row))
+
+
+def shared_build_routes(rows):
+    """Map archived Build object names to current adapters or None for core-only.
+
+    Derive the active tree and build directory from main, so a copied compile
+    row from another configuration cannot legitimize its own stale object.
+    """
+    anchors=[r for r in rows if source_path(r['file'])=='build/src/compat.cpp'
+             and '/cmakefiles/main.dir/' in object_from_row(r).casefold()]
+    if len(anchors)!=1:
+        raise ValueError('Expected exactly one current main compat.cpp row')
+    base=norm(anchors[0]['file']).rsplit('/source/',1)[0]
+    cfg=norm(anchors[0]['directory'])
+    owners={unit+'.cpp':[] for unit in CORE_ONLY + STATE_ADAPTERS}
+    adapters={}
+    for row in rows:
+        path=norm(row['file'])
+        name=path.rsplit('/',1)[-1]
+        if name in owners and source_path(path)=='build/src/'+name:
+            obj=object_from_row(row)
+            target=re.search(r'/cmakefiles/([^/]+)\.dir/',obj,re.IGNORECASE)
+            if target is None:
+                raise ValueError(f'Cannot identify shared Build compile owner: {obj}')
+            owner=target[1].casefold()
+            if owner in ('eduke_core','main','voidsw','nblood'):
+                if owner=='eduke_core' and (path!=base+'/source/build/src/'+name or norm(row['directory'])!=cfg
+                        or not obj.startswith(norm(cfg+'/CMakeFiles/eduke_core.dir')+'/') or not obj.endswith('/source/build/src/'+name+'.o')):
+                    raise ValueError(f'Stale shared Build compile row: {obj}')
+                owners[name].append(owner)
+        elif name in (unit+'_adapter.cpp' for unit in STATE_ADAPTERS):
+            unit=name.removesuffix('_adapter.cpp')
+            obj=object_from_row(row)
+            expected=norm(cfg+f'/CMakeFiles/eduke_{unit}_adapter.dir/{name}.o')
+            if (path!=base+'/android/app/jni/'+name or norm(row['directory'])!=cfg
+                    or obj!=expected or unit in adapters):
+                raise ValueError(f'Stale or ambiguous {unit} adapter row: {obj}')
+            adapters[unit]=compile_output(row)
+    if any(v!=['eduke_core'] for v in owners.values()):
+        raise ValueError('Stale Android compile database: shared Build units must have exactly one eduke_core compile row and no game-local rows. '
+                         'Reconfigure the current Release CMake graph before planning adapters. Found owners: '+str(owners))
+    if adapters.keys()!=set(STATE_ADAPTERS):
+        raise ValueError('Missing current state adapters: '+str(sorted(set(STATE_ADAPTERS)-adapters.keys())))
+    return {unit+'.cpp.o':adapters.get(unit) for unit in CORE_ONLY + STATE_ADAPTERS}
 
 
 def verify_shared_font_compile_graph(rows):
-    """Reject a stale pre-font Release cache before mapping any legacy object.
+    # Preserve the existing font preflight API for external build scripts.
+    shared_build_routes(rows)
+    return {name:['eduke_core'] for name in ('textfont.cpp','smalltextfont.cpp')}
 
-    The source-built game clients must have no remaining local font objects,
-    and core must own exactly one compile row for each original font source.
-    This does not regenerate the graph or permit fallback to a local copy.
-    """
-    owners={name:[] for name in ('textfont.cpp','smalltextfont.cpp')}
-    for row in rows:
-        source=source_path(row['file'])
-        if source not in ('build/src/textfont.cpp','build/src/smalltextfont.cpp'):
-            continue
-        obj=object_from_row(row)
-        target=re.search(r'/cmakefiles/([^/]+)\.dir/',obj,re.IGNORECASE)
-        if target is None:
-            raise ValueError(f'Cannot identify built-in font compile owner: {obj}')
-        owner=target[1].casefold()
-        if owner in ('eduke_core','main','voidsw','nblood'):
-            owners[source.rsplit('/',1)[-1]].append(owner)
-    if any(v!=['eduke_core'] for v in owners.values()):
-        raise ValueError('Stale Android compile database: built-in bitmap fonts must have exactly one eduke_core compile row and no game-local rows. '
-                         'Reconfigure the current Release CMake graph before planning adapters. Found owners: '+str(owners))
-    return owners
+
+def archive_build_route(token, routes):
+    """Only the precise archived main path may be omitted or redirected."""
+    path=norm(token)
+    name=path.rsplit('/',1)[-1]
+    if name not in routes:
+        if name.removesuffix('.cpp.o').removesuffix('_adapter') in STATE_ADAPTERS:
+            raise ValueError(f'Unexpected archived state adapter: {token}')
+        return None
+    if '/cmakefiles/main.dir/' not in path.casefold() or not path.endswith('/source/build/src/'+name):
+        raise ValueError(f'Unexpected archived shared Build object: {token}')
+    return name
 
 
 def current_main_objects(rows):
@@ -125,6 +171,12 @@ def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=Fals
         candidates=by_name.get(source.rsplit('/',1)[-1]+'.o',[])
         if len(candidates)!=1 or norm(candidates[0])!=expected:
             raise ValueError(f'{game}: stale/ambiguous {source}: {candidates}; expected {expected}')
+    for name,expected in shared_build_routes(rows).items():
+        if expected is None:continue
+        expected=norm(expected)
+        candidates=by_name.get(expected.rsplit('/',1)[-1],[])
+        if len(candidates)!=1 or norm(candidates[0])!=expected:
+            raise ValueError(f'{game}: stale/ambiguous state adapter for {name}: {candidates}; expected {expected}')
     source_map={norm(k):norm(v) for k,v in (sources or {}).items()}
     def unique(names):
         candidates=[t for name in names for t in by_name.get(name,[])]

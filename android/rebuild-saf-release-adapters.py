@@ -17,19 +17,6 @@ def argv(s):
 def norm(s):return str(s).replace("\\","/")
 def q(s):return '"'+norm(s)+'"'
 def sha(p):return hashlib.sha256(Path(p).read_bytes()).hexdigest()
-# Omit only known old main objects whose implementation already lives in
-# libeduke_core. Keep all other legacy-local objects (including PCM).
-LEGACY_SHARED_BUILD_UNITS = ("crc32.cpp", "fix16.cpp", "textfont.cpp", "smalltextfont.cpp")
-
-def legacy_shared_build_unit(token):
-    path=norm(token)
-    if "CMakeFiles/main.dir/" not in path:
-        return None
-    for unit in LEGACY_SHARED_BUILD_UNITS:
-        if path.endswith("/source/build/src/"+unit+".o"):
-            return unit
-    return None
-
 KEYBOARD_HEADER_SHA = "4e2a4e6669314fa8694d65ffda02d8751ee6ba5d895490c9652ed95cf0e826a7"
 LEGACY_KEYBOARD_PINS = {
     ("redneck","config"): "1b1ed4a9d364449bef59852d16b46162b1d1912648f8ce314a587780aaa0a1a2",
@@ -63,7 +50,7 @@ def run(args,cwd,log):
         raise RuntimeError(str(log))
 
 def main():
-    from legacy_link_plan import validate_plan, verify_shared_font_compile_graph
+    from legacy_link_plan import validate_plan, shared_build_routes, archive_build_route
     a=argparse.ArgumentParser()
     a.add_argument("--commands",required=True,type=Path)
     a.add_argument("--legacy-reference",required=True,type=Path)
@@ -80,7 +67,7 @@ def main():
     assert re.search(r'^CMAKE_BUILD_TYPE:STRING=(Release|RelWithDebInfo)$',cache,re.M)
     lib=Path(re.search(r'^CMAKE_LIBRARY_OUTPUT_DIRECTORY:[^=]+=(.+)$',cache,re.M)[1].strip())
     rows=json.loads(opt.commands.read_text())
-    verify_shared_font_compile_graph(rows)
+    routes=shared_build_routes(rows)
     mainrows=[r for r in rows if "CMakeFiles/main.dir/" in norm(r["command"])]
     corerows=[r for r in rows if "CMakeFiles/eduke_core.dir/" in norm(r["command"])]
     def row_for(name,group="main",suffix=None):
@@ -129,36 +116,20 @@ def main():
         "main-imgui_draw.cpp.o":"imgui_draw.cpp","legacy-imgui_impl_opengl3.o":"imgui_impl_opengl3.cpp",
         "main-imgui_widgets.cpp.o":"imgui_widgets.cpp"}
     gamepath={"redneck":"rr","exhumed":"exhumed"}
-    state_adapters={}
-    for unit in ("colmatch", "tilepacker"):
-        adapter_rows=[r for r in rows if f"CMakeFiles/eduke_{unit}_adapter.dir/" in norm(r["command"])
-                      and Path(r["file"]).name==f"{unit}_adapter.cpp"]
-        if len(adapter_rows)!=1:
-            raise ValueError(f"Build exactly one {unit} adapter")
-        state_adapters[unit]=obj(adapter_rows[0])
     for game,folder in gamepath.items():
         ref=opt.legacy_reference/folder/"src"
         response=opt.response_directory/(game+"-fixed.rsp")
         tokens=[x.strip('"') for x in re.findall(r'"[^"]*"|[^\s]+',response.read_text())]
         result=[]
-        shared_build_skipped=set()
-        state_replaced=set()
+        routed=set()
         for tok in tokens:
-            state_unit=Path(tok).name.removesuffix(".cpp.o").removesuffix("_adapter")
-            if state_unit in state_adapters:
-                if (state_unit in state_replaced or "CMakeFiles/main.dir/" not in norm(tok)
-                        or not norm(tok).endswith(f"/source/build/src/{state_unit}.cpp.o")):
-                    raise ValueError((game,"Unexpected stateful object",tok))
-                result.append(state_adapters[state_unit])
-                state_replaced.add(state_unit)
-                continue
-            shared_build=legacy_shared_build_unit(tok)
-            if shared_build is not None:
-                if shared_build in shared_build_skipped:
-                    raise ValueError("Duplicate legacy shared build object: "+shared_build)
-                # Fail closed if the current core compile database lacks this unit.
-                row_for(shared_build,"core",suffix="/source/build/src/"+shared_build)
-                shared_build_skipped.add(shared_build)
+            unit=archive_build_route(tok,routes)
+            if unit is not None:
+                if unit in routed:
+                    raise ValueError((game,"Duplicate archived shared Build object",unit))
+                routed.add(unit)
+                if routes[unit] is not None:
+                    result.append(Path(routes[unit]))
                 continue
             if tok.endswith(".so"):
                 name=Path(tok).name
@@ -253,11 +224,9 @@ def main():
                     source=generated
             pal=(game=="exhumed" and source.stem in ("light","view","exhumed-view"))
             result.append(compile_job(game,source,include=ref,palette=pal,label=name))
-        if shared_build_skipped!=set(LEGACY_SHARED_BUILD_UNITS):
-            raise ValueError((game,"Missing legacy shared build objects",shared_build_skipped))
-        if state_replaced != state_adapters.keys():
-            raise ValueError((game,"Missing legacy stateful objects",state_adapters.keys()-state_replaced))
-        assert len(result)+len(shared_build_skipped)==len(tokens)
+        if routed!=routes.keys():
+            raise ValueError((game,"Missing archived shared Build objects",routes.keys()-routed))
+        assert len(result)+sum(obj is None for obj in routes.values())==len(tokens)
         assert sum(Path(x).name=="libeduke_core.so" for x in result)==1
         # Read-only provenance/ownership guard shared with incremental Debug
         # RSP audits. It does not change the planned object list or link flags.
