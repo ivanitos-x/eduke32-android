@@ -26,12 +26,42 @@ if (pSprite->statnum == kStatDecoration)
         return;
     }
     int const z = clamp(emission.atTop ? top : top + (bottom-top)/2, ceiling+1, floor-1);
-    auto const spot = bloodTorchSpot(pSprite->type, pSprite->picnum, pSprite->ang, [&](int angle, int distance) {
-        int const px = x + mulscale14(distance, sintable[(angle+512)&2047]);
-        int const py = y + mulscale14(distance, sintable[angle]);
-        return inside(px, py, sect) == 1 && z > getceilzofslope(sect, px, py)
-            && z < getflorzofslope(sect, px, py) && cansee(x, y, z, sect, px, py, z, sect);
-    });
+    int const firstWall = sector[sect].wallptr, wallCount = sector[sect].wallnum;
+    bool validBoundaries = firstWall >= 0 && wallCount > 0 && int64_t(firstWall)+wallCount <= numwalls;
+    for (int i=0;validBoundaries && i<wallCount;++i)
+        validBoundaries = (unsigned)wall[firstWall+i].point2 < (unsigned)numwalls;
+    auto const boundary = [&](int index) {
+        auto const &a = wall[firstWall+index];
+        auto const &b = wall[a.point2];
+        return BloodTorchBoundary{a.x,a.y,b.x,b.y};
+    };
+    auto const classify = [&](int index,int px,int py) {
+        auto const &w = wall[firstWall+index];
+        if (z <= getceilzofslope(sect,px,py) || z >= getflorzofslope(sect,px,py))
+            return BloodTorchBoundaryKind::Ambiguous;
+        if (w.nextwall < 0 && w.nextsector < 0)
+            return BloodTorchBoundaryKind::Solid;
+        if ((unsigned)w.nextwall >= (unsigned)numwalls || (unsigned)w.nextsector >= (unsigned)numsectors ||
+            wall[w.nextwall].nextwall != firstWall+index ||
+            ((w.cstat | wall[w.nextwall].cstat) & (CSTAT_WALL_MASKED | CSTAT_WALL_1WAY)) ||
+            z <= getceilzofslope(w.nextsector,px,py) || z >= getflorzofslope(w.nextsector,px,py))
+            return BloodTorchBoundaryKind::Ambiguous;
+        return BloodTorchBoundaryKind::OpenPortal;
+    };
+    bool const coneTorch = pSprite->type == kDecorationTorch ||
+        (pSprite->type == 0 && (pSprite->picnum == 560 || pSprite->picnum == 564));
+    int const inward = validBoundaries && coneTorch && !(pSprite->cstat & CSTAT_SPRITE_ALIGNMENT)
+        ? bloodTorchMountAngle(x,y,wallCount,boundary,classify,[](int a,int b){ return getangle(a,b); }) : -1;
+    auto const spot = validBoundaries ? bloodTorchMountedSpot(pSprite->type,pSprite->picnum,pSprite->ang,inward,[&](int angle,int distance) {
+        int64_t const wideX = int64_t(x) + mulscale14(distance,sintable[(angle+512)&2047]);
+        int64_t const wideY = int64_t(y) + mulscale14(distance,sintable[angle]);
+        if(wideX < INT32_MIN || wideX > INT32_MAX || wideY < INT32_MIN || wideY > INT32_MAX)
+            return false;
+        int const px = int(wideX), py = int(wideY);
+        return inside(px,py,sect) == 1 && z > getceilzofslope(sect,px,py)
+            && z < getflorzofslope(sect,px,py) && bloodTorchPointClear(px,py,wallCount,boundary)
+            && cansee(x,y,z,sect,px,py,z,sect);
+    }) : BloodTorchSpot{};
     if (!spot.offset)
     {
         // Small candles, glowing props and enclosed flames remain local point sources.
