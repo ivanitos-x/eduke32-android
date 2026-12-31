@@ -1009,6 +1009,15 @@ void PolymerRORCallback]=] source_contents "${source_contents}")
         set(source_contents "#include <stddef.h>\nvoid NBloodAndroidMidiDefaults(int &, char *, size_t);\n${source_contents}")
         include("${CMAKE_CURRENT_LIST_DIR}/nblood-music.cmake")
     elseif(source_name STREQUAL "actor")
+        # A triggered object can change type immediately while actPostSprite
+        # defers its stat change. Even vanilla must not index outside thingInfo.
+        set(actor_thing_guard_old "if (VanillaMode() || (pSprite->type >= kThingBase && pSprite->type < kThingMax))")
+        set(actor_thing_guard_new "if (pSprite->type >= kThingBase && pSprite->type < kThingMax)")
+        string(FIND "${source_contents}" "${actor_thing_guard_old}" actor_thing_guard_offset)
+        if(actor_thing_guard_offset LESS 0)
+            message(FATAL_ERROR "Missing pinned NBlood post-trigger thing bounds guard")
+        endif()
+        string(REPLACE "${actor_thing_guard_old}" "${actor_thing_guard_new}" source_contents "${source_contents}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/nblood_lights.inc")
         file(READ "${CMAKE_CURRENT_LIST_DIR}/nblood_lights.inc" android_lights)
         # The renderer rebuilds its light array on map and mode changes.
