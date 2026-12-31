@@ -19,7 +19,7 @@ CURRENT_MAIN_UNITS = (
     'build/src/clip.cpp', 'build/src/compat.cpp', 'build/src/glsurface.cpp', 'build/src/klzw.cpp',
     'build/src/kplib.cpp', 'build/src/mdsprite.cpp', 'build/src/mhk.cpp',
     'build/src/pngwrite.cpp', 'build/src/polymer.cpp', 'build/src/pragmas.cpp',
-    'build/src/scriptfile.cpp', 'build/src/sdlayer.cpp', 'build/src/softsurface.cpp',
+    'build/src/scriptfile.cpp', 'build/src/sdlayer.cpp', 'build/src/softsurface.cpp', 'build/src/screenshot.cpp',
     'build/src/vfs.cpp', 'build/src/voxmodel.cpp', 'mact/src/animlib.cpp',
     'mact/src/scriplib.cpp', 'audiolib/src/formats.cpp', 'audiolib/src/vorbis.cpp',
 )

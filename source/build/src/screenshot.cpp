@@ -9,6 +9,10 @@
 
 #include "screenshot.h"
 
+#ifdef EDUKE_SHARED_SCREENSHOT_RASTER
+# include "android_screenshot_raster.h"
+#endif
+
 char screenshot_dir[BMAX_PATH] = "screenshots";
 
 //
@@ -110,21 +114,30 @@ int videoCaptureScreen(const char *filename, char inverseit)
         glReadPixels(0, 0, xdim, ydim, GL_RGB, GL_UNSIGNED_BYTE, imgBuf);
         int const bytesPerLine = xdim * 3;
 
+#ifdef EDUKE_SHARED_SCREENSHOT_RASTER
+        if (inverseit)
+            EDukeScreenshotSwapRB(imgBuf, ydim * bytesPerLine);
+#else
         if (inverseit)
         {
             for (int i=0, j = ydim * bytesPerLine; i<j; i+=3)
                 swapchar(&imgBuf[i], &imgBuf[i+2]);
         }
+#endif
 
         // flip rows
         uint8_t* rowBuf = (uint8_t *) Xmalloc(bytesPerLine);
 
+#ifdef EDUKE_SHARED_SCREENSHOT_RASTER
+        EDukeScreenshotFlipRows(imgBuf, rowBuf, bytesPerLine, ydim);
+#else
         for (int i = 0, numRows = ydim >> 1; i < numRows; ++i)
         {
             Bmemcpy(rowBuf, imgBuf + i * bytesPerLine, bytesPerLine);
             Bmemcpy(imgBuf + i * bytesPerLine, imgBuf + (ydim - i - 1) * bytesPerLine, bytesPerLine);
             Bmemcpy(imgBuf + (ydim - i - 1) * bytesPerLine, rowBuf, bytesPerLine);
         }
+#endif
 
         Xfree(rowBuf);
     }
@@ -135,6 +148,14 @@ int videoCaptureScreen(const char *filename, char inverseit)
             uint8_t r, g, b;
         } palette[256];
 
+#ifdef EDUKE_SHARED_SCREENSHOT_RASTER
+        static_assert(sizeof(palette[0]) == 3 && offsetof(palette_t, r) == 0 &&
+                      offsetof(palette_t, g) == 1 && offsetof(palette_t, b) == 2,
+                      "Screenshot palette RGB byte layout");
+        EDukeScreenshotPaletteRGB(reinterpret_cast<uint8_t *>(palette),
+                                  reinterpret_cast<uint8_t const *>(curpalettefaded),
+                                  sizeof(curpalettefaded[0]), inverseit != 0);
+#else
         if (inverseit)
         {
             for (bssize_t i = 0; i < 256; ++i)
@@ -149,6 +170,7 @@ int videoCaptureScreen(const char *filename, char inverseit)
             for (bssize_t i = 0; i < 256; ++i)
                 Bmemcpy(&palette[i], &curpalettefaded[i], sizeof(palette[0]));
         }
+#endif
 
         png_set_pal((uint8_t *)palette, 256);
 
@@ -237,8 +259,12 @@ int videoCaptureScreenTGA(const char *filename, char inverseit)
 
         glReadPixels(0, 0, xdim, ydim, GL_RGB, GL_UNSIGNED_BYTE, inversebuf);
 
+#ifdef EDUKE_SHARED_SCREENSHOT_RASTER
+        EDukeScreenshotSwapRB(inversebuf, size);
+#else
         for (i = 0; i < size; i += 3)
             swapchar(&inversebuf[i], &inversebuf[i + 2]);
+#endif
 
         buildvfs_fwrite(inversebuf, xdim*ydim, 3, fil);
         Xfree(inversebuf);

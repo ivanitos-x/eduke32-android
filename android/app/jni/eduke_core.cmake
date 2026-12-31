@@ -51,6 +51,8 @@ set_property(SOURCE "${EDUKE_ROOT}/source/build/src/mdsprite.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_MD3_GEOMETRY=1)
 target_sources(eduke_core PRIVATE core_hash.cpp core_scancode_table.cpp)
 set_property(SOURCE core_scancode_table.cpp APPEND PROPERTY COMPILE_OPTIONS "-I${EDUKE_ROOT}/source/mact/include")
+target_sources(eduke_core PRIVATE core_screenshot_raster.cpp)
+set_property(SOURCE "${EDUKE_ROOT}/source/build/src/screenshot.cpp" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_SCREENSHOT_RASTER=1)
 target_sources(eduke_core PRIVATE core_png_writer.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/pngwrite.cpp" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_PNG_WRITER=1)
 target_sources(eduke_core PRIVATE core_klzw.cpp)
