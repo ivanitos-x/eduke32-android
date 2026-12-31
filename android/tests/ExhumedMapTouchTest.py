@@ -53,6 +53,7 @@ fixture=r"""
 #include "control.h"
 #include "config.h"
 #include "exhumed.h"
+extern "C" int AndroidPushKeyEvent(int, int) { return 1; }
 extern "C" int AndroidPublishedTouchMode();
 extern "C" void AndroidPublishTouchMode();
 extern "C" void AndroidAction(int,int);
@@ -106,7 +107,19 @@ int main(){
     nFreeze=1;AndroidPublishTouchMode();assert(AndroidPublishedTouchMode()==5);
     nFreeze=0;AndroidPublishTouchMode();assert(AndroidPublishedTouchMode()==6);
     nMapMode=0;AndroidPublishTouchMode();assert(AndroidPublishedTouchMode()==5);
-    ControlInfo game{};AndroidMove(.5f,.5f);CONTROL_Android_PollDevices(&game);assert(game.dx&&game.dz);
+    // Preserve exact old native scaling including diagonals and finite axes >1.
+    for (int x=-256;x<=256;++x) for (int y=-256;y<=256;++y) {
+        float side=x/113.f,forward=y/119.f;
+        ControlInfo game{17,-19,0,0};AndroidMove(side,forward);
+        CONTROL_Android_PollDevices(&game);
+        assert(game.dx==17+lrintf(side*32767.f));
+        assert(game.dz==-19-lrintf(forward*32767.f));
+    }
+    AndroidMove(.5f,.75f);AndroidMove(NAN,2);AndroidMove(2,INFINITY);
+    ControlInfo game{};CONTROL_Android_PollDevices(&game);
+    assert(game.dx==lrintf(.5f*32767.f)&&game.dz==-lrintf(.75f*32767.f));
+    AndroidPauseGame(1);AndroidPauseGame(0);
+    game={};CONTROL_Android_PollDevices(&game);assert(!game.dx&&!game.dz);
     puts("PASS Exhumed production map gestures, mode cycle, freeze/menu/console/interstitial, reset and gameplay input");
 }
 """
@@ -114,5 +127,5 @@ with tempfile.TemporaryDirectory() as tmp:
     work=Path(tmp)
     for name,data in stubs.items(): (work/name).write_text(data)
     (work/'fixture.cpp').write_text(fixture)
-    subprocess.run(['cl','/nologo','/EHsc','/std:c++17','/O2','/I'+str(work),'/I'+str(shared),str(adapter),str(root/'android/app/jni/core_map_gestures.cpp'),str(work/'fixture.cpp'),'/Fe:test.exe'],cwd=work,check=True)
+    subprocess.run(['cl','/nologo','/EHsc','/std:c++17','/O2','/I'+str(work),'/I'+str(shared),str(adapter),str(root/'android/app/jni/core_map_gestures.cpp'),str(root/'android/app/jni/core_input.cpp'),str(work/'fixture.cpp'),'/Fe:test.exe'],cwd=work,check=True)
     subprocess.run([str(work/'test.exe')],cwd=work,check=True)

@@ -5,6 +5,7 @@
 #include "SDL.h"
 #include "android_sdl_key_event.h"
 #include "android_core_input.h"
+#include "android_exact_axis_mailbox.h"
 #include "config.h"
 #include "control.h"
 #include "engine.h"
@@ -20,7 +21,7 @@ constexpr int kBlankTouch=1,kMenuTouch=3,kGameTouch=5,kMapTouch=6,kConsoleTouch=
 int gameplayTouchMode() { return nMapMode && !nFreeze ? kMapTouch : kGameTouch; }
 
 CoreInput::ButtonMailbox buttons;
-std::atomic<float> sideAxis{0}, forwardAxis{0};
+CoreInput::ExactAxisMailbox movement;
 std::atomic<float> yawStick{0}, pitchStick{0};
 std::atomic<int> yawDelta{0}, pitchDelta{0}, touchMode{1};
 std::atomic<bool> paused{false}, quitRequested{false};
@@ -94,9 +95,7 @@ extern "C" void AndroidAction(int down, int action)
 
 extern "C" void AndroidMove(float side, float forward)
 {
-    if (!std::isfinite(side) || !std::isfinite(forward)) return;
-    sideAxis.store(side);
-    forwardAxis.store(forward);
+    movement.store(side, forward);
 }
 extern "C" void AndroidLook(float yaw, float pitch)
 {
@@ -205,8 +204,9 @@ void CONTROL_Android_PollDevices(ControlInfo *info)
         CONTROL_ButtonState = buttons.held() | buttons.consumePressed();
         return;
     }
-    info->dx += lrintf(sideAxis.load() * 32767.f);
-    info->dz -= lrintf(forwardAxis.load() * 32767.f);
+    auto const axes = movement.load();
+    info->dx += lrintf(axes.side * 32767.f);
+    info->dz -= lrintf(axes.forward * 32767.f);
     info->dyaw += yawDelta.exchange(0) - lrintf(yawStick.load() * 5000.f * touchLookGain);
     info->dpitch += pitchDelta.exchange(0) + lrintf(pitchStick.load() * 8000.f * touchLookGain);
     CONTROL_ButtonState = buttons.held() | buttons.consumePressed();
