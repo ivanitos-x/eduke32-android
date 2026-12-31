@@ -201,6 +201,25 @@ def main():
             elif old.parent.name in ("shared-menus","exhumed-menu","saf-adapters","menu-music","tile-inspector"):
                 source=old.parent/(stem if stem.endswith(".cpp") else stem+".cpp")
             else:raise ValueError("Unmapped legacy object "+str(old))
+            # The native map and input adapter form one feature. Do not rebuild
+            # either consumer from a stale archived source in production.
+            if game=="exhumed" and source.stem=="map":
+                pinned=opt.legacy_reference/"exhumed/src/map.cpp"
+                if sha(pinned)!="b4c7ee4bd84b4ffcd4637e8bba3514eea82e86b525bfEE8bc8de8761b5778386".lower():
+                    raise ValueError("Revalidate pinned Exhumed map source")
+                source=pinned
+                if not opt.plan:
+                    root=Path(__file__).resolve().parents[1]
+                    generated=stage/"map-gestures"/"map.cpp"
+                    relative=generated.parent.resolve().relative_to(root).as_posix()
+                    generated.parent.mkdir(parents=True,exist_ok=True)
+                    generated.write_bytes(pinned.read_bytes().replace(b"\r\n",b"\n"))
+                    args=["git","apply","--ignore-space-change","-p4","--directory="+relative,str(root/"android/exhumed-map-gestures.patch")]
+                    subprocess.run(args[:2]+["--check"]+args[2:],cwd=root,check=True)
+                    subprocess.run(args,cwd=root,check=True)
+                    source=generated
+            elif game=="exhumed" and source.stem=="android-input":
+                source=Path(__file__).resolve().parent/"migration-0.12/exhumed-android-input.cpp"
             if (game,source.stem) in LEGACY_KEYBOARD_PINS:
                 contents=legacy_keyboard_source(opt.legacy_reference,game,source)
                 if not opt.plan:
