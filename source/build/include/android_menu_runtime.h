@@ -32,6 +32,15 @@ inline bool AndroidGameSetupRuntimeVisible(AndroidMenuItem item,bool interactive
     return item!=AndroidMenuItem::ShowUse||interactive;
 }
 
+// Stable Android renderer protocol: id 1 is reserved for the 16-bit mode.
+struct AndroidMenuRendererChoice { int protocol; const char *title, *upperTitle; };
+inline constexpr AndroidMenuRendererChoice AndroidMenuRenderers[] = {
+    {0, "Classic", "CLASSIC"},
+    {2, "Polymost", "POLYMOST"},
+    {3, "Polymer", "POLYMER"},
+};
+inline constexpr int AndroidMenuRendererCount = sizeof(AndroidMenuRenderers) / sizeof(AndroidMenuRenderers[0]);
+
 inline constexpr int AndroidMenuTextureFilterCount = 6;
 inline constexpr int AndroidMenuAnisotropyCount = 5;
 
@@ -136,6 +145,20 @@ struct AndroidMenuFrameLimits
     {
         rateCount = AndroidMenuFrameRates(values, MaxRates);
         values[rateCount] = -2;
+    }
+
+    // Only advertised refresh rates participate. Equal distances keep the
+    // first entry; Unlimited is handled by indexOf, not this fallback.
+    int nearestIndex(int target) const
+    {
+        int best = 0;
+        auto distance = [target](int rate) {
+            int64_t const delta = int64_t(rate) - target;
+            return delta < 0 ? -delta : delta;
+        };
+        for (int i = 1; i < rateCount; ++i)
+            if (distance(values[i]) < distance(values[best])) best = i;
+        return best;
     }
 
     int indexOf(int rate) const

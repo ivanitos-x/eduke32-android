@@ -179,8 +179,6 @@ static int SW_RendererIndex()
     return videoGetRenderMode() == REND_CLASSIC ? 0 : videoGetRenderMode() == REND_POLYMOST ? 1 : 2;
 }
 
-// Android's shared menu protocol reserves 1 for the 16-bit mode.
-static constexpr int swRendererIds[] = {0, 2, 3};
 
 void SW_ApplyAndroidRenderer()
 {
@@ -193,14 +191,14 @@ void SW_ApplyAndroidRenderer()
     SetupAspectRatio();
     SetRedrawScreen(Player + myconnectindex);
     if(applied) CONFIG_WriteSetup();
-    AndroidMenuReportRenderer(applied ? swRendererIds[SW_RendererIndex()] : -1);
+    AndroidMenuReportRenderer(applied ? AndroidMenuRenderers[SW_RendererIndex()].protocol : -1);
 }
 #endif
 
 static SWBOOL ApplyModeSettings(void)
 {
 #ifdef EDUKE_ANDROID_VOIDSW
-    AndroidMenuSelectRenderer(swRendererIds[SW_RendererIndex()], swRendererIds[slidersettings[sldr_videobpp]]);
+    AndroidMenuSelectRenderer(AndroidMenuRenderers[SW_RendererIndex()].protocol, AndroidMenuRenderers[slidersettings[sldr_videobpp]].protocol);
 #else
     int lastx, lasty, lastbpp, lastfs;
     int newx, newy, newbpp, newfs;
@@ -878,7 +876,7 @@ static bool SW_CommonStep(MenuGroup *group,MenuItem &item,int delta)
     bool polymer=false;
     switch(tag)
     {
-        case SW_OPT_RENDER: slidersettings[sldr_videobpp]=SW_Cycle(slidersettings[sldr_videobpp],3,delta);return true;
+        case SW_OPT_RENDER: slidersettings[sldr_videobpp]=SW_Cycle(slidersettings[sldr_videobpp],AndroidMenuRendererCount,delta);return true;
         case SW_OPT_FILTER: gltexfiltermode=SW_Cycle(gltexfiltermode,AndroidMenuTextureFilterCount,delta);AndroidVideoApplyTextureFilter();break;
         case SW_OPT_ANISO: glanisotropy=1<<SW_Cycle(AndroidVideoAnisotropyIndex(AndroidVideoAnisotropyOptions()),AndroidVideoAnisotropyOptions(),delta);AndroidVideoApplyTextureFilter();break;
         case SW_OPT_SHEAR: r_yshearing=!r_yshearing;break;
@@ -4991,7 +4989,7 @@ static const char *SW_ListValue(MenuGroup *group,const MenuItem &item, char (&bu
 {
     switch(SW_OptionTag(group,item))
     {
-        case SW_OPT_RENDER: {static const char *labels[]={"CLASSIC","POLYMOST","POLYMER"};return labels[clamp(slidersettings[sldr_videobpp],0,2)];}
+        case SW_OPT_RENDER: return AndroidMenuRenderers[clamp(slidersettings[sldr_videobpp],0,AndroidMenuRendererCount-1)].upperTitle;
         case SW_OPT_FILTER:return AndroidMenuTextureFilterName(clamp(gltexfiltermode,0,AndroidMenuTextureFilterCount-1));
         case SW_OPT_ANISO:return AndroidMenuAnisotropyName(AndroidVideoAnisotropyIndex(AndroidVideoAnisotropyOptions()));
         case SW_OPT_SHEAR:return r_yshearing?"ON":"OFF";
@@ -5020,8 +5018,7 @@ static const char *SW_ListValue(MenuGroup *group,const MenuItem &item, char (&bu
     switch(item.slider)
     {
         case sldr_videobpp: {
-            static const char *labels[]={"CLASSIC","POLYMOST","POLYMER"};
-            return labels[clamp(slidersettings[sldr_videobpp],0,2)]; }
+            return AndroidMenuRenderers[clamp(slidersettings[sldr_videobpp],0,AndroidMenuRendererCount-1)].upperTitle; }
         case sldr_fov: Bsnprintf(buf,sizeof(buf),"%d",gs.FOV); return buf;
         case sldr_scrsize: value=SLDR_SCRSIZEMAX-1-gs.BorderNum; maxValue=SLDR_SCRSIZEMAX-1; break;
         case sldr_brightness: value=gs.Brightness; maxValue=SLDR_BRIGHTNESSMAX-1; break;

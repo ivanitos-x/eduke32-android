@@ -1,0 +1,48 @@
+diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
+--- a/source/exhumed/src/menu.cpp
++++ b/source/exhumed/src/menu.cpp
+@@ -2139,16 +2139,9 @@
+     int const currentRate = r_maxfps > 0 || r_maxfps == -2 ? r_maxfps : AndroidMenuCurrentRefreshRate();
+     int selectedRate = limits.indexOf(currentRate);
+     if (selectedRate < 0)
+-    {
+-        selectedRate = 0;
+-        for (int i = 1; i < rateCount; ++i)
+-            if (klabs(rates[i] - currentRate) < klabs(rates[selectedRate] - currentRate))
+-                selectedRate = i;
+-    }
++        selectedRate = limits.nearestIndex(currentRate);
+     int count;
+     const auto items = AndroidMenuItems(AndroidMenuScreen::Video, &count);
+-    char const *const rendererNames[] = { "CLASSIC", "POLYMOST", "POLYMER" };
+-    int const rendererModes[] = { 0, 2, 3 };
+     int selectedRenderer = CurrentVideoRenderer();
+     int selectedRow = 0;
+     while (true)
+@@ -2181,7 +2174,7 @@
+             {
+                 case AndroidMenuItem::Renderer:
+                     labels[rows] = "RENDERER";
+-                    values[rows] = rendererNames[selectedRenderer];
++                    values[rows] = AndroidMenuRenderers[selectedRenderer].upperTitle;
+                     break;
+                 case AndroidMenuItem::TextureFilter:
+                     labels[rows] = "TEXTURES";
+@@ -2220,7 +2213,7 @@
+         switch (visible[row])
+         {
+             case AndroidMenuItem::Renderer:
+-                selectedRenderer = (selectedRenderer + step + ARRAY_SIZE(rendererNames)) % ARRAY_SIZE(rendererNames);
++                selectedRenderer = (selectedRenderer + step + ARRAY_SIZE(AndroidMenuRenderers)) % ARRAY_SIZE(AndroidMenuRenderers);
+                 break;
+             case AndroidMenuItem::TextureFilter:
+                 if (!classic)
+@@ -2263,7 +2256,7 @@
+                 CONFIG_WriteSetup(0);
+                 break;
+             case AndroidMenuItem::Apply:
+-                AndroidMenuSelectRenderer(rendererModes[CurrentVideoRenderer()], rendererModes[selectedRenderer]);
++                AndroidMenuSelectRenderer(AndroidMenuRenderers[CurrentVideoRenderer()].protocol, AndroidMenuRenderers[selectedRenderer].protocol);
+                 break;
+             default: break;
+         }

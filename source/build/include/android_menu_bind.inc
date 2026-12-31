@@ -2,8 +2,8 @@
 #include "android_menu_video_settings.h"
 
 static int32_t newAndroidRenderer;
-static char const *MEOSN_ANDROID_RENDERER[] = { "Classic", "Polymost", "Polymer" };
-static int32_t MEOSV_ANDROID_RENDERER[] = { 0, 2, 3 };
+static char const *MEOSN_ANDROID_RENDERER[] = { AndroidMenuRenderers[0].title, AndroidMenuRenderers[1].title, AndroidMenuRenderers[2].title };
+static int32_t MEOSV_ANDROID_RENDERER[] = { AndroidMenuRenderers[0].protocol, AndroidMenuRenderers[1].protocol, AndroidMenuRenderers[2].protocol };
 static MenuOptionSet_t MEOS_ANDROID_RENDERER = MAKE_MENUOPTIONSET(MEOSN_ANDROID_RENDERER, MEOSV_ANDROID_RENDERER, 0x2);
 static MenuOption_t MEO_ANDROID_RENDERER = MAKE_MENUOPTION(&MF_Redfont, &MEOS_ANDROID_RENDERER, &newAndroidRenderer);
 static MenuEntry_t ME_ANDROID_RENDERER =
@@ -199,10 +199,7 @@ static void Menu_OpenAndroidVideoSetup()
         return;
 
     int const actual = AndroidMenuCurrentRefreshRate();
-    newmaxfps = rates[0];
-    for (int i = 1; i < rateCount; ++i)
-        if (klabs(rates[i] - actual) < klabs(newmaxfps - actual))
-            newmaxfps = rates[i];
+    newmaxfps = rates[limits.nearestIndex(actual)];
 }
 
 static void Menu_ApplyAndroidFPSCounter()

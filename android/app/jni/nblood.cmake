@@ -879,15 +879,28 @@ void palettePostLoadLookups(void)
         include("${CMAKE_CURRENT_LIST_DIR}/nblood_menu_choices.cmake")
         NBloodConnectFrameChoices(source_contents)
         if(NBLOOD_POLYMER_PROBE)
-            string(REPLACE "\"POLYMOST\"\n};" "\"POLYMOST\",\n    \"POLYMER\"\n};" source_contents "${source_contents}")
+            set(renderer_strings_old [=[const char *pzRendererStrings[] = {
+    "CLASSIC",
+    "POLYMOST"
+};]=])
+            set(renderer_strings_new [=[const char *pzRendererStrings[] = {
+    AndroidMenuRenderers[0].upperTitle,
+    AndroidMenuRenderers[1].upperTitle,
+    AndroidMenuRenderers[2].upperTitle
+};]=])
+            string(FIND "${source_contents}" "${renderer_strings_old}" renderer_strings_position)
+            if(renderer_strings_position EQUAL -1)
+                message(FATAL_ERROR "NBlood renderer descriptor binding did not match")
+            endif()
+            string(REPLACE "${renderer_strings_old}" "${renderer_strings_new}" source_contents "${source_contents}")
             string(REPLACE "    REND_POLYMOST\n};" "    REND_POLYMOST,\n    REND_POLYMER\n};" source_contents "${source_contents}")
             string(REPLACE "NULL, pzRendererStrings, 2, 0" "NULL, pzRendererStrings, 3, 0" source_contents "${source_contents}")
             string(REPLACE "i < 2; i++)\n    {\n        if (videoGetRenderMode() == nRendererValues[i])" "i < ARRAY_SIZE(nRendererValues); i++)\n    {\n        if (videoGetRenderMode() == nRendererValues[i])" source_contents "${source_contents}")
             string(REPLACE "    UNREFERENCED_PARAMETER(pItem);\n    resolution_t p = { xres" [=[
     UNREFERENCED_PARAMETER(pItem);
-    int const current = videoGetRenderMode() == REND_CLASSIC ? 0 : videoGetRenderMode() == REND_POLYMER ? 3 : 2;
+    int const current = videoGetRenderMode() == REND_CLASSIC ? AndroidMenuRenderers[0].protocol : videoGetRenderMode() == REND_POLYMER ? AndroidMenuRenderers[2].protocol : AndroidMenuRenderers[1].protocol;
     int const selected = nRendererValues[itemOptionsDisplayModeRenderer.m_nFocus];
-    AndroidMenuSelectRenderer(current, selected == REND_CLASSIC ? 0 : selected == REND_POLYMER ? 3 : 2);
+    AndroidMenuSelectRenderer(current, selected == REND_CLASSIC ? AndroidMenuRenderers[0].protocol : selected == REND_POLYMER ? AndroidMenuRenderers[2].protocol : AndroidMenuRenderers[1].protocol);
     return;
     resolution_t p = { xres]=] source_contents "${source_contents}")
             string(REPLACE "    menuOptionsDisplayPolymost.Add(&itemOptionsDisplayPolymostYShearing, false);" "" source_contents "${source_contents}")

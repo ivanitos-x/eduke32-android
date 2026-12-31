@@ -14,7 +14,7 @@ PINS={
         '441ef4f2a9da93e8bdd14199f50c08c07dcb9e97ae8a3181841df42fcd07518e'),
     'exhumed':('exhumed','menu.cpp','rebuild-exhumed-menu.ps1',
         'a4bcacacbcc1c487d639a5139121cd4d6580fe03c488aee9d52765d1fd477548',
-        'a78ae9e66828af1172d4698de9372b8747fc20cd5f10878bd187a4616850b4e0'),
+        'b5311cceb13e248e844a936b942fcceef84eb27e591f6dcfc0555a42096b7033'),
 }
 def sha(data):return hashlib.sha256(data).hexdigest()
 def normalized(data):return data.replace(b'\r\n',b'\n')
