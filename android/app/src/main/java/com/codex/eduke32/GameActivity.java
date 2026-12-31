@@ -27,30 +27,57 @@ import org.libsdl.app.SDLActivity;
 public final class GameActivity extends SDLActivity {
     private static native void nativeSaveNameResult(int request,String name,boolean accepted);
     private static native void nativeSaveNameChanged(int request,String name);
+    private static native boolean nativeSaveNamePending(int request);
     private android.widget.EditText inlineSaveInput;
     private int inlineSaveRequest=0;
     private int previousSaveSoftInputMode;
+    private boolean inlineSavePaused = true, inlineSaveDestroying, inlineSaveShowPending;
+    private boolean ownsInlineSave(android.widget.EditText input,int request) {
+        return input!=null && inlineSaveInput==input && inlineSaveRequest==request && request>0;
+    }
+    private void showInlineSaveKeyboard() {
+        android.widget.EditText input=inlineSaveInput;int request=inlineSaveRequest;
+        if(!ownsInlineSave(input,request))return;
+        if(!nativeSaveNamePending(request)){finishInlineSave(false);return;}
+        if(inlineSavePaused||inlineSaveDestroying||!hasWindowFocus()){
+            inlineSaveShowPending=true;return;
+        }
+        inlineSaveShowPending=false;
+        input.requestFocus();
+        ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE))
+                .showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+    }
+    @SuppressWarnings("unused") // native owner invalidated its menu/slot; do not dismiss a newer editor.
+    private void cancelInlineSaveName(int request) {
+        runOnUiThread(() -> {if(ownsInlineSave(inlineSaveInput,request))finishInlineSave(false);});
+    }
     private void finishInlineSave(boolean accepted) {
         android.widget.EditText input=inlineSaveInput;int request=inlineSaveRequest;
         if(input==null||request==0)return;
         String text=input.getText().toString();
-        inlineSaveInput=null;inlineSaveRequest=0;
+        inlineSaveInput=null;inlineSaveRequest=0;inlineSaveShowPending=false;
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);
         if(input.getParent() instanceof ViewGroup)((ViewGroup)input.getParent()).removeView(input);
         getWindow().setSoftInputMode(previousSaveSoftInputMode);
-        if(mSurface!=null)mSurface.requestFocus();
         nativeSaveNameResult(request,text,accepted);
-        restoreGameWindow();
+        if(!inlineSavePaused && !inlineSaveDestroying){
+            if(mSurface!=null)mSurface.requestFocus();
+            restoreGameWindow();
+        }
     }
     @SuppressWarnings("unused") // libeduke_menu: editor is invisible; the game paints its native slot.
     private void beginInlineSaveName(int request,String initial,boolean overwrite,int maxLength) {
         runOnUiThread(() -> {
-            if(isFinishing()||isDestroyed()||mLayout==null){nativeSaveNameResult(request,"",false);return;}
+            if(isFinishing()||isDestroyed()||inlineSaveDestroying||mLayout==null){nativeSaveNameResult(request,"",false);return;}
+            // An old native request may have been canceled or replaced before this UI job ran.
+            if(!nativeSaveNamePending(request))return;
+            if(ownsInlineSave(inlineSaveInput,request)){showInlineSaveKeyboard();return;}
             if(inlineSaveInput!=null)finishInlineSave(false);
             if(touchControls!=null)touchControls.sharedMenuOwner.cancel(TouchControls.sharedMenuSink);
             android.widget.EditText input=new android.widget.EditText(this){
                 @Override public boolean onKeyPreIme(int code,android.view.KeyEvent event){
-                    if(code==android.view.KeyEvent.KEYCODE_BACK && event.getAction()==android.view.KeyEvent.ACTION_UP){finishInlineSave(false);return true;}
+                    if(code==android.view.KeyEvent.KEYCODE_BACK && event.getAction()==android.view.KeyEvent.ACTION_UP
+                            && ownsInlineSave(this,request)){finishInlineSave(false);return true;}
                     return super.onKeyPreIme(code,event);
                 }
             };
@@ -68,17 +95,19 @@ public final class GameActivity extends SDLActivity {
             input.setText(initial);input.selectAll();
             input.addTextChangedListener(new android.text.TextWatcher(){
                 public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-                public void onTextChanged(CharSequence s,int start,int before,int count){if(inlineSaveInput==input)nativeSaveNameChanged(request,s.toString());}
+                public void onTextChanged(CharSequence s,int start,int before,int count){if(ownsInlineSave(input,request))nativeSaveNameChanged(request,s.toString());}
                 public void afterTextChanged(android.text.Editable s){}
             });
             input.setOnEditorActionListener((v,action,event)->{
+                if(!ownsInlineSave(input,request))return false;
                 if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE||(event!=null&&event.getKeyCode()==android.view.KeyEvent.KEYCODE_ENTER&&event.getAction()==android.view.KeyEvent.ACTION_DOWN)){
                     finishInlineSave(true);return true;}
                 return false;
             });
             mLayout.addView(input,new RelativeLayout.LayoutParams(1,1));
-            input.setFocusableInTouchMode(true);input.requestFocus();
-            input.postDelayed(()->{if(inlineSaveInput==input){input.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);}},100);
+            input.setFocusableInTouchMode(true);
+            inlineSaveShowPending=true;
+            input.postDelayed(()->{if(ownsInlineSave(input,request))showInlineSaveKeyboard();},100);
         });
     }
     private volatile DemoExportWorker demoExport;
@@ -415,7 +444,7 @@ public final class GameActivity extends SDLActivity {
         if (controlLayout != null) return super.dispatchTouchEvent(event);
         if (demoControls != null && demoControls.touch(event)) return true;
         if(mBrokenLibraries)return super.dispatchTouchEvent(event);
-        if(inlineSaveInput!=null){if(event.getActionMasked()==MotionEvent.ACTION_UP){inlineSaveInput.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(inlineSaveInput,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);}return true;}
+        if(inlineSaveInput!=null){if(event.getActionMasked()==MotionEvent.ACTION_UP)showInlineSaveKeyboard();return true;}
         if (touchControls != null) touchControls.trackSharedMenuPointer(event);
         if (action == MotionEvent.ACTION_DOWN && nativeTouchMode() == TOUCH_BLANK) {
             beginBlankTap(); // Enter for intros, cinematics and respawn.
@@ -468,6 +497,8 @@ public final class GameActivity extends SDLActivity {
         super.onResume();
         hideGameSystemBars();
         if(mBrokenLibraries) { DiagnosticApp.stage("Game resume: native libraries unavailable");return; }
+        inlineSavePaused=false;
+        if(inlineSaveShowPending)showInlineSaveKeyboard();
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnostics != null) diagnostics.setFrameGraphForeground(hasWindowFocus());
         lastReportedRefreshRate=0;
         requestSmoothDisplayMode();
@@ -502,6 +533,9 @@ public final class GameActivity extends SDLActivity {
     }
 
     @Override protected void onPause() {
+        inlineSavePaused=true;
+        // A transient background/IME transition keeps the current draft and native owner.
+        if(inlineSaveInput!=null)inlineSaveShowPending=true;
         tileInspectorForeground = false;
         if (diagnostics != null) diagnostics.clearTileInspector();
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnostics != null) diagnostics.setFrameGraphForeground(false);
@@ -688,6 +722,7 @@ public final class GameActivity extends SDLActivity {
         }
         if (org.libsdl.app.BuildConfig.DIAGNOSTICS && diagnosticsEnabled) DiagnosticApp.stage("Window focus="+hasFocus+" orientation="+getRequestedOrientation());
         if (!hasFocus || mBrokenLibraries) return;
+        if(inlineSaveShowPending)showInlineSaveKeyboard();
         if (getRequestedOrientation() != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         // A shade gesture does not replace the SurfaceView. Avoid forcing a
@@ -901,6 +936,9 @@ public final class GameActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        inlineSaveDestroying=true;
+        inlineSaveShowPending=false;
+        if(inlineSaveInput!=null&&!mBrokenLibraries)finishInlineSave(false);
         soundtrack.control(0,0,0,false);
         final String attempt=getIntent().getStringExtra(GameSession.REQUEST);
         DiagnosticApp.phase(attempt,"GameActivity.onDestroy finishing="+isFinishing()+" registered="+(session!=null));

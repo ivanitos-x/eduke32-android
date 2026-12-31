@@ -78,6 +78,8 @@ public class AutomapMotionLifecycleTest extends FakeSDL {
         void cancel(){} boolean touch(MotionEvent event){return false;}
     }
     Overlay diagnostics, inlineSaveInput, demoControls, soundtrack=new Overlay();
+    boolean inlineSavePaused, inlineSaveShowPending;
+    void showInlineSaveKeyboard(){throw new AssertionError("unrelated save UI in touch fixture");}
     void traceSession(String label){} void trackSharedMenuPointer(MotionEvent event){}
     Object getSystemService(int name){throw new AssertionError();}
     static final int TOUCH_GAME=5, TOUCH_AUTOMAP=6, TOUCH_CONSOLE=7, TOUCH_DEATH_PROMPT=9, TOUCH_DEATH_CAMERA=10;

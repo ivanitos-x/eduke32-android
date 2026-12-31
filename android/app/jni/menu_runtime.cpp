@@ -446,7 +446,8 @@ void AndroidMenuClearPointers()
 
 namespace {
 std::mutex saveNameLock;
-int saveNameSequence=0,saveNameRequest=0;
+int saveNameSequence=0,saveNameRequest=0,saveNameLimit=79;
+bool saveNameAllowEmpty=false;
 AndroidMenuSaveNameResult saveNameResult;
 }
 AndroidMenuHitBox AndroidMenuSaveSlotRow(int index,int count,bool enabled)
@@ -455,34 +456,49 @@ AndroidMenuHitBox AndroidMenuSaveSlotRow(int index,int count,bool enabled)
     int const top=49+13*index;
     return {185,top,306,top+13,enabled};
 }
-int AndroidMenuBeginSaveName()
+int AndroidMenuBeginSaveName() { return AndroidMenuBeginSaveName(79, false); }
+int AndroidMenuBeginSaveName(int maxLength, bool allowEmpty)
 {
     std::lock_guard<std::mutex> lock(saveNameLock);
     if(saveNameSequence>=0x7ffffffe)saveNameSequence=0;
-    saveNameRequest=++saveNameSequence;saveNameResult={};return saveNameRequest;
+    saveNameRequest=++saveNameSequence;saveNameResult={};
+    saveNameLimit=std::clamp(maxLength,1,79);saveNameAllowEmpty=allowEmpty;
+    return saveNameRequest;
+}
+bool AndroidMenuSaveNamePending(int request)
+{
+    std::lock_guard<std::mutex> lock(saveNameLock);
+    return request>0 && request==saveNameRequest && saveNameResult.status==0;
+}
+bool AndroidMenuAbortSaveName(int request)
+{
+    std::lock_guard<std::mutex> lock(saveNameLock);
+    if(request<=0 || request!=saveNameRequest)return false;
+    saveNameResult={-1,{}};
+    return true;
 }
 void AndroidMenuUpdateSaveName(int request,const char *name)
 {
     std::lock_guard<std::mutex> lock(saveNameLock);
-    if(request!=saveNameRequest||saveNameResult.status||!name)return;
-    int n=0;for(auto p=(unsigned char const*)name;*p&&n<79;++p)if(*p>=32&&*p<=126)saveNameResult.name[n++]=char(*p);
+    if(request<=0||request!=saveNameRequest||saveNameResult.status||!name)return;
+    int n=0;for(auto p=(unsigned char const*)name;*p&&n<saveNameLimit;++p)if(*p>=32&&*p<=126)saveNameResult.name[n++]=char(*p);
     saveNameResult.name[n]=0;
 }
 void AndroidMenuSubmitSaveName(int request,const char *name,bool accepted)
 {
     std::lock_guard<std::mutex> lock(saveNameLock);
-    if(request!=saveNameRequest||saveNameResult.status)return;
+    if(request<=0||request!=saveNameRequest||saveNameResult.status)return;
     if(!accepted||!name){saveNameResult.status=-1;return;}
-    int n=0;for(auto p=(unsigned char const*)name;*p&&n<79;++p){
+    int n=0;for(auto p=(unsigned char const*)name;*p&&n<saveNameLimit;++p){
         if(*p>=32&&*p<=126&&(n||*p!=' '))saveNameResult.name[n++]=char(*p);
     }
     while(n>0&&saveNameResult.name[n-1]==' ')--n;
-    saveNameResult.name[n]=0;saveNameResult.status=n?1:-1;
+    saveNameResult.name[n]=0;saveNameResult.status=(n||saveNameAllowEmpty)?1:-1;
 }
 AndroidMenuSaveNameResult AndroidMenuPollSaveName(int request)
 {
     std::lock_guard<std::mutex> lock(saveNameLock);
-    if(request!=saveNameRequest)return {-1,{}};
+    if(request<=0||request!=saveNameRequest)return {-1,{}};
     auto result=saveNameResult;
     if(result.status){saveNameRequest=0;saveNameResult={};}
     return result;

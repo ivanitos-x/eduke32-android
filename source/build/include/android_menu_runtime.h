@@ -69,10 +69,17 @@ void AndroidMenuClearPointers();
 AndroidMenuHitBox AndroidMenuSaveSlotRow(int index,int count,bool enabled);
 struct AndroidMenuSaveNameResult { int status=0; char name[80]{}; }; // 0 pending, 1 accepted, -1 cancelled
 int AndroidMenuBeginSaveName();
+int AndroidMenuBeginSaveName(int maxLength, bool allowEmpty);
+bool AndroidMenuSaveNamePending(int request);
+// Owner invalidation takes precedence over an unconsumed accepted result.
+bool AndroidMenuAbortSaveName(int request);
 void AndroidMenuUpdateSaveName(int request,const char *name);
 void AndroidMenuSubmitSaveName(int request,const char *name,bool accepted);
 AndroidMenuSaveNameResult AndroidMenuPollSaveName(int request);
 int AndroidMenuRequestSaveName(const char *initial,bool overwrite,int maxLength);
+int AndroidMenuRequestSaveName(const char *initial,bool overwrite,int maxLength,bool allowEmpty);
+// Retire this native owner and dismiss only its matching Java editor.
+void AndroidMenuCancelSaveName(int request);
 void AndroidMenuTextKeyboard(bool enabled);
 
 

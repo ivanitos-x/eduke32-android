@@ -243,16 +243,37 @@ Java_com_codex_eduke32_GameActivity_nativeMenuPointer(JNIEnv *,jclass,jint phase
 // delivers exactly one confirmed name or cancellation back to the game thread.
 int AndroidMenuRequestSaveName(const char *initial,bool overwrite,int maxLength)
 {
-    int const request=AndroidMenuBeginSaveName();
+    return AndroidMenuRequestSaveName(initial,overwrite,maxLength,false);
+}
+int AndroidMenuRequestSaveName(const char *initial,bool overwrite,int maxLength,bool allowEmpty)
+{
+    int const request=AndroidMenuBeginSaveName(maxLength,allowEmpty);
     AndroidMenuUpdateSaveName(request,initial?initial:"");
+    // Use the broker's bounded ASCII draft, including old non-ASCII slot names.
+    auto const draft=AndroidMenuPollSaveName(request);
+    if(draft.status)return request;
     GameActivity game;
     if(auto method=game.method("beginInlineSaveName","(ILjava/lang/String;ZI)V")){
-        auto name=game.env->NewStringUTF(initial?initial:"");
+        auto name=game.env->NewStringUTF(draft.name);
         if(name){game.env->CallVoidMethod(game.activity,method,request,name,jboolean(overwrite),jint(maxLength));
             game.env->DeleteLocalRef(name);
             if(!game.env->ExceptionCheck())return request;}
     }
     AndroidMenuSubmitSaveName(request,nullptr,false);return request;
+}
+void AndroidMenuCancelSaveName(int request)
+{
+    if(request<=0)return;
+    // An invalidated menu/slot owner must not consume an earlier accepted UI result.
+    AndroidMenuAbortSaveName(request);
+    GameActivity game;
+    if(auto method=game.method("cancelInlineSaveName","(I)V"))
+        game.env->CallVoidMethod(game.activity,method,jint(request));
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_codex_eduke32_GameActivity_nativeSaveNamePending(JNIEnv *,jclass,jint request)
+{
+    return AndroidMenuSaveNamePending(request);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_codex_eduke32_GameActivity_nativeSaveNameChanged(JNIEnv *env,jclass,jint request,jstring name)
