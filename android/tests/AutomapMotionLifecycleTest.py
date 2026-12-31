@@ -37,6 +37,7 @@ methods = [
     "private void releaseTapActions()",
     "void updateInputMode()",
     "private void cancelPointers()",
+    "private void cancelPointers(boolean keepSharedMenu)",
     "protected void onSizeChanged(int w,int h,int oldw,int oldh)",
     "private void handleMapRotation(MotionEvent event)",
     "private void handleMapTouch(MotionEvent event)",
@@ -136,6 +137,8 @@ public class AutomapMotionLifecycleTest extends FakeSDL {
         }
         boolean isInProgress(){return active;}
     }
+    final SharedMenuPointerOwner sharedMenuOwner=new SharedMenuPointerOwner();
+    final SharedMenuPointerOwner.Sink sharedMenuSink=(phase,x,y)->{throw new AssertionError("unexpected raw menu pointer");};
     final AutomapMotionLifecycleTest activity=this;
     final Handler mainHandler=new Handler();
     final HashMap<Integer,Runnable> pendingTapReleases=new HashMap<>();
@@ -391,5 +394,7 @@ with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     test = work / "AutomapMotionLifecycleTest.java"
     test.write_text(fixture, encoding="utf-8")
-    subprocess.run([sys.argv[1] if len(sys.argv)>1 else "javac", str(test)], cwd=work, check=True)
+    owner = work / "SharedMenuPointerOwner.java"
+    owner.write_text((java_root / owner.name).read_text(encoding="utf-8").replace("package com.codex.eduke32;", "", 1), encoding="utf-8")
+    subprocess.run([sys.argv[1] if len(sys.argv)>1 else "javac", str(test), str(owner)], cwd=work, check=True)
     subprocess.run([sys.argv[2] if len(sys.argv)>2 else "java", "-cp", str(work), "AutomapMotionLifecycleTest"], cwd=work, check=True)
