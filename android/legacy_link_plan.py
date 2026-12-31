@@ -142,7 +142,7 @@ def current_main_objects(rows):
 
 
 def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=False, check_files=False,
-                  session_stage=None, legacy_reference=None):
+                  session_stage=None, legacy_reference=None, menu_stage=None):
     """Return a deterministic summary; never rewrite the supplied token sequence.
 
     sources: optional object-path -> compile source map, for Release planned
@@ -152,6 +152,7 @@ def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=Fals
     Release callers provide both their stage and the pinned legacy reference;
     Debug callers provide the last approved session stage, which may be reused
     across checkpoints only when its native session sources are unchanged.
+    menu_stage similarly identifies the approved generated menu cache.
     """
     if game not in ('redneck','exhumed'):raise ValueError(f'Invalid legacy game {game}')
     original=[str(t) for t in tokens]
@@ -240,6 +241,23 @@ def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=Fals
             if source_map.get(norm(scanner))!=expected_scan_src:
                 raise ValueError(f'{game}: stale group scanner source; expected {expected_scan_src}')
         routes.update({'bootstrap':norm(bootstrap),'grpscan':norm(scanner)})
+    if menu_stage is not None:
+        menu_dir,menu_name,object_name,folder=(
+            ('shared-menus','menus.cpp','menus.o','rr') if game=='redneck' else
+            ('exhumed-menu','menu.cpp','menu.cpp.o','exhumed'))
+        menu=unique((object_name,))
+        stage=norm(menu_stage)
+        expected=stage+('/'+menu_dir+'/' if sources is None else '/objects/'+game+'/')+object_name
+        if norm(menu)!=expected:
+            raise ValueError(f'{game}: stale menu object {menu}; expected {expected}')
+        if sources is not None:
+            if legacy_reference is None:
+                raise ValueError(f'{game}: missing pinned legacy reference')
+            expected_src=(norm(legacy_reference)+'/'+folder+'/src/'+menu_name if planned
+                          else stage+'/'+menu_dir+'/'+menu_name)
+            if source_map.get(norm(menu))!=expected_src:
+                raise ValueError(f'{game}: stale menu source; expected {expected_src}')
+        routes['menu']=norm(menu)
     if check_files:
         missing=[p for p in paths if not Path(p).is_file()]
         if missing:raise ValueError(f'{game}: missing link inputs: {missing}')
@@ -261,7 +279,8 @@ def main():
     p.add_argument('--planned',action='store_true',help='Allow ungenerated Release plan sources (not actual RSP audit)')
     p.add_argument('--check-files',action='store_true')
     p.add_argument('--session-stage',type=Path,help='Approved stage owning bootstrap and group scanner objects')
-    p.add_argument('--legacy-reference',type=Path,help='Pinned reference root for Release scanner source')
+    p.add_argument('--legacy-reference',type=Path,help='Pinned reference root for Release scanner/menu source')
+    p.add_argument('--menu-stage',type=Path,help='Approved stage owning the generated legacy menu object')
     opt=p.parse_args()
     sources=None
     if opt.manifest:
@@ -269,7 +288,7 @@ def main():
         sources={opt.manifest.parent/k:v['source'] for k,v in manifest.items()}
     summary=validate_plan(opt.game,split_quoted(opt.rsp.read_text()),json.loads(opt.commands.read_text()),
                           library_dir(opt.commands),sources=sources,planned=opt.planned,check_files=opt.check_files,
-                          session_stage=opt.session_stage,legacy_reference=opt.legacy_reference)
+                          session_stage=opt.session_stage,legacy_reference=opt.legacy_reference,menu_stage=opt.menu_stage)
     print(json.dumps(summary,sort_keys=True))
 
 if __name__=='__main__':main()

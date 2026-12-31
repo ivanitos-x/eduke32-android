@@ -68,6 +68,7 @@ def run(args,cwd,log):
 
 def main():
     from legacy_link_plan import validate_plan, shared_build_routes, archive_build_route
+    from legacy_menu_source import legacy_menu_source
     a=argparse.ArgumentParser()
     a.add_argument("--commands",required=True,type=Path)
     a.add_argument("--legacy-reference",required=True,type=Path)
@@ -201,6 +202,17 @@ def main():
                     source = stage / "grpscan" / (game + "-grpscan.cpp")
                     source.parent.mkdir(parents=True, exist_ok=True)
                     source.write_bytes(contents)
+            # Regenerate the actual menu unit from pinned source and the same
+            # patch sequence used by the canonical full-access scripts.
+            menu_dir,menu_name=(("shared-menus","menus.cpp") if game=="redneck" else ("exhumed-menu","menu.cpp"))
+            if old.parent.name==menu_dir and name==("menus.o" if game=="redneck" else "menu.cpp.o"):
+                contents=legacy_menu_source(opt.legacy_reference,game)
+                if opt.plan:
+                    source=ref/menu_name
+                else:
+                    source=stage/menu_dir/menu_name
+                    source.parent.mkdir(parents=True,exist_ok=True)
+                    source.write_bytes(contents)
             # Rebuild Redneck's shared input from the current canonical source,
             # retaining only the same death-screen hunks applied in shared-menus.
             if game=="redneck" and source.stem=="in_android":
@@ -257,7 +269,8 @@ def main():
         # RSP audits. It does not change the planned object list or link flags.
         provenance={target: job[3] for target,job in jobs.items()}
         checked=validate_plan(game,result,rows,lib,sources=provenance,planned=opt.plan,
-                              session_stage=stage,legacy_reference=opt.legacy_reference)
+                              session_stage=stage,legacy_reference=opt.legacy_reference,
+                              menu_stage=stage)
         print("Validated legacy link plan:",json.dumps(checked,sort_keys=True),flush=True)
         plans[game]=result
     print("Mapped all legacy RSP entries; compile jobs",len(jobs),"link objects", {g:sum(str(x).endswith('.o') for x in v) for g,v in plans.items()},flush=True)
