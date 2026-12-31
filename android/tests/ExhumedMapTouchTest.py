@@ -114,5 +114,5 @@ with tempfile.TemporaryDirectory() as tmp:
     work=Path(tmp)
     for name,data in stubs.items(): (work/name).write_text(data)
     (work/'fixture.cpp').write_text(fixture)
-    subprocess.run(['cl','/nologo','/EHsc','/std:c++17','/O2','/I'+str(work),'/I'+str(shared),str(adapter),str(work/'fixture.cpp'),'/Fe:test.exe'],cwd=work,check=True)
+    subprocess.run(['cl','/nologo','/EHsc','/std:c++17','/O2','/I'+str(work),'/I'+str(shared),str(adapter),str(root/'android/app/jni/core_map_gestures.cpp'),str(work/'fixture.cpp'),'/Fe:test.exe'],cwd=work,check=True)
     subprocess.run([str(work/'test.exe')],cwd=work,check=True)

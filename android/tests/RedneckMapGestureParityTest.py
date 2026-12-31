@@ -26,6 +26,7 @@ fixture=r'''
 #include <limits>
 #include <random>
 using std::clamp;
+#include "android_map_gestures.h"
 int16_t sintable[2048];
 int xdim=2400,ydim=1080;
 struct { bool scrollmode; } ud;
@@ -60,10 +61,10 @@ int main()
         case 11:{double a=delta(rng);before::AndroidAccumulateLook(before::androidPendingYaw,a);after::AndroidAccumulateLook(after::androidPendingYaw,a);break;}
         }
         assert(oldz==newz && oldx==newx && oldy==newy && olda==newa);
-        assert(before::androidPendingMapZoom.load()==after::androidPendingMapZoom.load());
-        assert(before::androidPendingMapX.load()==after::androidPendingMapX.load());
-        assert(before::androidPendingMapY.load()==after::androidPendingMapY.load());
-        assert(before::androidPendingMapRotation.load()==after::androidPendingMapRotation.load());
+        assert(before::androidPendingMapZoom.load()==after::androidMapGestureState.pendingZoom.load());
+        assert(before::androidPendingMapX.load()==after::androidMapGestureState.pendingX.load());
+        assert(before::androidPendingMapY.load()==after::androidMapGestureState.pendingY.load());
+        assert(before::androidPendingMapRotation.load()==after::androidMapGestureState.pendingRotation.load());
         assert(before::androidPendingYaw.load()==after::androidPendingYaw.load());
         assert(before::androidLookResetPending.load()==after::androidLookResetPending.load());
     }
@@ -77,10 +78,10 @@ with tempfile.TemporaryDirectory() as tmp:
     (path/'fixture.cpp').write_text(fixture)
     compiler=sys.argv[1] if len(sys.argv)>1 else 'cl'
     if compiler in ('cl','cl.exe'):
-        cmd=[compiler,'/nologo','/EHsc','/std:c++17','/O2','/I'+str(root/'source/build/include'),'fixture.cpp','/Fe:test.exe']
+        cmd=[compiler,'/nologo','/EHsc','/std:c++17','/O2','/I'+str(root/'source/build/include'),'fixture.cpp',str(root/'android/app/jni/core_map_gestures.cpp'),'/Fe:test.exe']
         exe=path/'test.exe'
     else:
-        cmd=[compiler,'-std=c++17','-O2','-I'+str(root/'source/build/include'),'fixture.cpp','-o','test']
+        cmd=[compiler,'-std=c++17','-O2','-I'+str(root/'source/build/include'),'fixture.cpp',str(root/'android/app/jni/core_map_gestures.cpp'),'-o','test']
         exe=path/'test'
     subprocess.run(cmd,cwd=path,check=True)
     subprocess.run([exe],cwd=path,check=True)

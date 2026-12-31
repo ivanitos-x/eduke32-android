@@ -1,3 +1,4 @@
+// Link android/app/jni/core_map_gestures.cpp with this fixture.
 #include <atomic>
 #include <algorithm>
 #include <cassert>
