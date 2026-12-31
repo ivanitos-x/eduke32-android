@@ -31,6 +31,7 @@
 #if DIAGNOSTICS
 #include "polymer_portal_geometry.h"
 #include "polymer_portal_columns.h"
+#include "polymer_portal_horizontal.h"
 #endif
 #include <algorithm>
 #endif
@@ -2556,6 +2557,7 @@ struct AndroidPortalApertureProbe
     portal_aperture::Bounds bounds[MAXSECTORS];
     portal_aperture::ColumnEdge columnEdges[MAXWALLS];
     portal_aperture::Columns columns[MAXSECTORS];
+    portal_aperture::HorizontalMask horizontal[MAXSECTORS];
     uint8_t queued[MAXSECTORS];
     size_t queue[MAXSECTORS];
     uint32_t lastTick=0;
@@ -2642,8 +2644,99 @@ struct AndroidPortalApertureProbe
         return project(clip,4,.004);
     }
 
+    void horizontalShadow(int start,bool useAngles,const uint64_t (&angles)[MAXSECTORS],int visited,uint64_t rate)
+    {
+        using namespace portal_aperture;
+        uint64_t const tick=timerGetNanoTicks();
+        auto withinBudget=[&](){return timerGetNanoTicks()-tick<=rate/100;};
+        bool topology=true;
+        int uncertainTopology=0;
+        // Validate reciprocal portal geometry before using any exclusion,
+        // including edges not reached by the fine graph. No cached mesh
+        // state, parallax flags, or wall texture assumptions are needed.
+        for(int s=0;s<numsectors&&topology;++s)
+        {
+            auto const &sec=sector[s];
+            int const first=sec.wallptr,end=first+sec.wallnum;
+            if(first<0||end<first||end>numwalls){topology=false;break;}
+            for(int w=first;w<end;++w)
+            {
+                if((w&31)==0&&!withinBudget())
+                {
+                    LOG_F(INFO,"Polymer horizontal SHADOW sample=%u complete=0 reason=validation-budget",samples);
+                    return;
+                }
+                auto const &a=wall[w];
+                int const next=a.nextsector;
+                if(next<0)continue;
+                if(!wallInSector(a.point2,s)||!wallInSector(a.nextwall,next))
+                {topology=false;break;}
+                auto const &b=wall[a.point2], &rev=wall[a.nextwall];
+                if(!wallInSector(rev.point2,next)){topology=false;break;}
+                // A few authored maps have valid indices but asymmetric
+                // reverse links. Keep that directed edge entirely open,
+                // rather than pretending the reciprocal model is certain.
+                if(rev.nextwall!=w||rev.nextsector!=s||rev.x!=b.x||rev.y!=b.y||
+                    wall[rev.point2].x!=a.x||wall[rev.point2].y!=a.y)++uncertainTopology;
+            }
+        }
+        if(!topology)
+        {
+            LOG_F(INFO,"Polymer horizontal SHADOW sample=%u complete=0 reason=invalid-topology",samples);
+            return;
+        }
+        auto range=[&](size_t s,size_t &first,size_t &end){
+            auto const &sec=sector[s];first=size_t(sec.wallptr);end=first+size_t(sec.wallnum);return true;
+        };
+        auto portal=[&](size_t current,size_t w,HorizontalPortal &edge){
+            auto const &a=wall[w];
+            edge.next=a.nextsector;
+            edge.oneWay=(a.cstat&32)!=0;
+            if(edge.next<0)return true;
+            auto const &b=wall[a.point2],&rev=wall[a.nextwall];
+            edge.a={a.x,a.y};edge.b={b.x,b.y};
+            edge.uncertain=rev.nextwall!=int(w)||rev.nextsector!=int(current)||rev.x!=b.x||
+                rev.y!=b.y||wall[rev.point2].x!=a.x||wall[rev.point2].y!=a.y;
+            return true;
+        };
+        size_t checks=0;
+        bool const complete=propagateHorizontal(size_t(numsectors),size_t(start),size_t(numwalls),
+            size_t(numwalls)*3,{globalposx,globalposy},horizontal,queued,queue,range,portal,withinBudget,checks);
+        int oldAny=0,fineAny=0,oldOnly=0,fineOnly=0,drawn=0,drawnFineEmpty=0,drawnOldOnly=0;
+        int details[8],detailCount=0;
+        if(complete)
+        {
+            for(int s=0;s<numsectors;++s)
+            {
+                bool const old=useAngles&&angles[s]!=0,fine=!horizontal[s].empty();
+                fineAny+=fine;
+                if(useAngles){oldAny+=old;oldOnly+=old&&!fine;fineOnly+=fine&&!old;}
+                if(bitmap_test(drawingstate,s))
+                {
+                    ++drawn;
+                    if(!fine)
+                    {
+                        ++drawnFineEmpty;
+                        drawnOldOnly+=old;
+                        if(detailCount<int(ARRAY_SIZE(details)))details[detailCount++]=s;
+                    }
+                }
+            }
+        }
+        double const elapsed=(timerGetNanoTicks()-tick)*1000./rate;
+        LOG_F(INFO,"Polymer horizontal SHADOW sample=%u start=%d pos=%d,%d,%d yawQ16=%d horizQ16=%d queued=%d drawn=%d oldComplete=%d complete=%d oldAny=%d fineAny=%d oldOnly=%d fineOnly=%d drawnFineEmpty=%d drawnOldOnly=%d uncertain=%d checks=%u ms=%.3f",
+            samples,start,globalposx,globalposy,globalposz,qglobalang,qglobalhoriz,visited,drawn,
+            int(useAngles),int(complete),oldAny,fineAny,oldOnly,fineOnly,drawnFineEmpty,drawnOldOnly,uncertainTopology,unsigned(checks),elapsed);
+        for(int i=0;i<detailCount;++i)
+        {
+            int const s=details[i];
+            LOG_F(INFO,"Polymer horizontal SHADOW sample=%u potentially-extra sector=%d ceil=%d floor=%d",
+                samples,s,int(sector[s].ceilingpicnum),int(sector[s].floorpicnum));
+        }
+    }
+
     void finish(int start, const GLfloat (&model)[16], const GLfloat (&projection)[16],
-                bool useAngles,int visited)
+                bool useAngles,const uint64_t (&angles)[MAXSECTORS],int visited)
     {
         using namespace portal_aperture;
         // This samples only an ordinary single-root game view; the normal
@@ -2664,9 +2757,10 @@ struct AndroidPortalApertureProbe
         for (int w=0;w<numwalls;++w)
             if ((wall[w].cstat&32) && (unsigned)(wall[w].overpicnum-6000)<8) return;
 #endif
-        uint64_t const tick0=timerGetNanoTicks();
         uint64_t const rate=timerGetNanoTickRate();
         if (!rate) return;
+        horizontalShadow(start,useAngles,angles,visited,rate);
+        uint64_t const tick0=timerGetNanoTicks();
         ViewTransform const view(model,projection);
         if (!view.valid) return;
         size_t count=0;
@@ -3203,7 +3297,7 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
     if (samplePortalAperture)
     {
         androidPortalApertureProbe.finish(dacursectnum,localmodelviewmatrix,
-                localprojectionmatrix,usePortalAngles,front);
+                localprojectionmatrix,usePortalAngles,portalAngles,front);
     }
 #endif
 #if defined(__ANDROID__) && DIAGNOSTICS
