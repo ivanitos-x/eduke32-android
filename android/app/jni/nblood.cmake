@@ -349,9 +349,12 @@ string(REPLACE "CONTROL_GetInput(&info);" "CONTROL_GetInput(&info);\n    int tou
 string(REPLACE "        if (CONTROL_JoystickEnabled) // controller input" [=[
         // Touch axes are available independently of a connected controller.
         input.q16turn = fix16_sadd(input.q16turn, fix16_sdiv(fix16_from_float(scaleAdjustmentToInterval(touchYaw) / 16.f), F16(32)));
-        input.q16mlook = fix16_sadd(input.q16mlook, fix16_sdiv(fix16_from_float(scaleAdjustmentToInterval(gMouseAimingFlipped ? touchPitch : -touchPitch) / 16.f), F16(128)));
+        input.q16mlook = fix16_sadd(input.q16mlook, fix16_sdiv(fix16_from_float(scaleAdjustmentToInterval(touchPitch) / 16.f), F16(128)));
 
         if (CONTROL_JoystickEnabled) // controller input]=] blood_input_contents "${blood_input_contents}")
+if(NOT blood_input_contents MATCHES "scaleAdjustmentToInterval\\(touchPitch\\)")
+    message(FATAL_ERROR "NBlood independent touch inversion no longer matches pinned input source")
+endif()
 set(blood_input_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-controls.cpp")
 file(CONFIGURE OUTPUT "${blood_input_generated}" CONTENT "#include \"control.h\"\nvoid NBloodAndroidInput(int &yaw, int &pitch);\n${blood_input_contents}" @ONLY)
 
@@ -957,12 +960,16 @@ void palettePostLoadLookups(void)
         string(REPLACE "void SetupOptionsMenu(void)\n{" [=[
 extern "C" void AndroidOpenControlLayout();
 
-static CGameMenuItemChain androidTouchLayout("ARRANGE TOUCH CONTROLS", 1, 0, 150, 320, 1,
-    nullptr, -1, [](CGameMenuItemChain *) { AndroidOpenControlLayout(); }, 0);
+#include "NBLOOD_TOUCH_MENU_PLACEHOLDER"
 
 void SetupOptionsMenu(void)
 {]=] source_contents "${source_contents}")
-        string(REPLACE "    menuOptions.Add(&itemOptionsChainControl, false);" "    menuOptions.Add(&itemOptionsChainControl, false);\n    menuOptions.Add(&androidTouchLayout, false);\n    addBloodCheats();" source_contents "${source_contents}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/nblood_touch_menu.inc")
+        string(REPLACE "NBLOOD_TOUCH_MENU_PLACEHOLDER" "${CMAKE_CURRENT_LIST_DIR}/nblood_touch_menu.inc" source_contents "${source_contents}")
+        string(REPLACE "    menuOptions.Add(&itemOptionsChainControl, false);" "    menuOptions.Add(&itemOptionsChainControl, false);\n    addBloodTouchSetup();\n    addBloodCheats();" source_contents "${source_contents}")
+        if(source_contents MATCHES "NBLOOD_TOUCH_MENU_PLACEHOLDER" OR NOT source_contents MATCHES "nblood_touch_menu.inc" OR NOT source_contents MATCHES "addBloodTouchSetup\\(\\);" OR source_contents MATCHES "androidTouchLayout")
+            message(FATAL_ERROR "NBlood Touch Setup route no longer matches pinned menu source")
+        endif()
         string(REPLACE "    menuMainWithSave.Add(&itemMainSave1, true);" "" source_contents "${source_contents}")
         string(REGEX REPLACE "    menuMainWithSave[.]Add[(]&itemMainSave[2-8], false[)];\n" "" source_contents "${source_contents}")
         string(REPLACE "    menuMainWithSave.Add(&itemBloodQAV, false);" [=[
@@ -1031,6 +1038,16 @@ void SetupOptionsMenu(void)
         NBloodConnectSaveName(source_contents)
         include("${CMAKE_CURRENT_LIST_DIR}/nblood_menu_choices.cmake")
         NBloodConnectSteppedSensitivity(source_contents)
+        set(touch_slider_value [=[        sprintf(buffer, "%i ", nValue);]=])
+        string(FIND "${source_contents}" "${touch_slider_value}" touch_slider_value_pos)
+        if(touch_slider_value_pos LESS 0)
+            message(FATAL_ERROR "NBlood touch slider display no longer matches pinned native source")
+        endif()
+        string(REPLACE "${touch_slider_value}" [=[        extern __attribute__((visibility("hidden"))) bool NBloodIsTouchSensitivitySlider(CGameMenuItemSlider const *);
+        if (NBloodIsTouchSensitivitySlider(this))
+            snprintf(buffer, sizeof(buffer), "%.1f ", 1.f + .5f * nValue);
+        else
+            sprintf(buffer, "%i ", nValue);]=] source_contents "${source_contents}")
 
 
         string(REPLACE [=[

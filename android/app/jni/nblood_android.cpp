@@ -93,6 +93,7 @@ bool NBloodDrawPolymerVoxel(tspriteptr_t sprite)
 }
 #endif
 #include "../../../source/build/include/android_core_input.h"
+#include "../../../source/build/include/android_touch_settings.h"
 #include "../../../source/build/include/android_sdl_key_event.h"
 #include "../../../source/build/include/android_touch_input.h"
 
@@ -126,21 +127,55 @@ void NBloodAndroidMidiDefaults(int &device, char *bank, size_t capacity)
 }
 
 namespace {
-float touchYawSensitivity = 5.f;
-float touchPitchSensitivity = 5.f;
+CoreInput::TouchSettingsOwner touchSettings;
 
 void loadTouchSensitivity()
 {
-    auto const *settings = std::getenv("EDUKE32_TOUCH_SETTINGS");
-    if (!settings) return;
-    CoreInput::Settings values;
-    if (CoreInput::loadSettings(settings, values) == CoreInput::Load::Ready)
-    {
-        touchPitchSensitivity = values.pitch;
-        touchYawSensitivity = values.yaw;
-    }
-    SDL_Log("Android touch sensitivity: turn=%.1f look=%.1f", touchYawSensitivity, touchPitchSensitivity);
+    touchSettings.open(std::getenv("EDUKE32_TOUCH_SETTINGS"), CoreInput::Settings{});
+    auto const settings = touchSettings.snapshot();
+    SDL_Log("Android touch sensitivity: turn=%.1f look=%.1f run=%.1f strafe=%.1f", settings.axes.yaw,
+        settings.axes.pitch, settings.axes.forward, settings.axes.strafe);
 }
+
+float touchAxisValue(CoreInput::Settings const &axes, int axis)
+{
+    switch (static_cast<CoreInput::TouchAxis>(axis))
+    {
+        case CoreInput::TouchAxis::Forward: return axes.forward;
+        case CoreInput::TouchAxis::Strafe: return axes.strafe;
+        case CoreInput::TouchAxis::Pitch: return axes.pitch;
+        case CoreInput::TouchAxis::Yaw: return axes.yaw;
+    }
+    return 5.f;
+}
+}
+
+__attribute__((visibility("hidden"))) int NBloodTouchGetStep(int axis)
+{
+    return CoreInput::touchSliderIndex(touchAxisValue(touchSettings.snapshot().axes, axis));
+}
+
+__attribute__((visibility("hidden"))) int NBloodTouchSetStep(int axis, int step)
+{
+    if (unsigned(axis) <= unsigned(CoreInput::TouchAxis::Yaw) && unsigned(step) < CoreInput::TouchSliderSteps)
+    {
+        float const expected = 1.f + .5f * step;
+        if (touchAxisValue(touchSettings.snapshot().axes, axis) != expected)
+            touchSettings.setStep(static_cast<CoreInput::TouchAxis>(axis), step);
+    }
+    return NBloodTouchGetStep(axis);
+}
+
+__attribute__((visibility("hidden"))) bool NBloodTouchGetInvert()
+{
+    return touchSettings.snapshot().inverted(gMouseAimingFlipped != 0);
+}
+
+__attribute__((visibility("hidden"))) bool NBloodTouchSetInvert(bool invert)
+{
+    if (NBloodTouchGetInvert() != invert)
+        touchSettings.setInvert(invert ? CoreInput::TouchInvert::Inverted : CoreInput::TouchInvert::Normal);
+    return NBloodTouchGetInvert();
 }
 
 static int LaunchBlood(int argc, char **argv)
@@ -266,6 +301,7 @@ void NBloodAndroidApplyTickMovement(GINPUT &input)
 #endif
     float side, forward;
     CoreInput::movement(&side, &forward);
+    CoreInput::scaleTouchMovement(side, forward, touchSettings.snapshot().axes);
     auto const mixed = NBloodTouchMove::mix(input.forward, input.strafe,
         side, forward, input.syncFlags.run);
     input.forward = mixed.forward;
@@ -299,8 +335,10 @@ void NBloodAndroidInput(int &yaw, int &pitch)
         if (directions & NBloodTouchMove::Back) CONTROL_ButtonState |= uint64_t{1} << gamefunc_Move_Backward;
         if (directions & NBloodTouchMove::Forward) CONTROL_ButtonState |= uint64_t{1} << gamefunc_Move_Forward;
     }
-    yaw = lookYaw.Read(touchYawSensitivity, AndroidLookAxis::YawScale);
-    pitch = lookPitch.Read(touchPitchSensitivity, AndroidLookAxis::PitchScale);
+    auto const settings = touchSettings.snapshot();
+    yaw = lookYaw.Read(settings.axes.yaw, AndroidLookAxis::YawScale, settings.axes.yaw / 5.f);
+    pitch = lookPitch.Read(settings.axes.pitch, AndroidLookAxis::PitchScale, settings.axes.pitch / 5.f);
+    if (!settings.inverted(gMouseAimingFlipped != 0)) pitch = -pitch;
 }
 
 #define BLOOD_JNI(name) Java_com_codex_eduke32_GameActivity_##name
