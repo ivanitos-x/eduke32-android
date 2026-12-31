@@ -376,21 +376,32 @@ static int LaunchDuke(int argc, char **argv)
                 SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Could not load the BloodCM weapon variants module");
         }
 
+        // SAF and local working folders resolve different paths but pass the
+        // same ordered options. All strings remain alive through AndroidRunEngine.
+        char const *const configName = preset == "bloodcm" ? "bloodcm-android.cfg" :
+                                preset == "redneck" ? "rednukem.cfg" :
+                                preset == "exhumed" ? "pcexhumed.cfg" : "eduke32.cfg";
+        auto const workingArguments = [&](std::string const &cfg, char const *group, char const *script) {
+            std::vector<char const *> args{"eduke32", "-usecwd", "-nosetup", "-cfg", cfg.c_str()};
+            if (preset == "bloodcm")
+            {
+                args.insert(args.end(), {"-gamegrp", group, "-x", script, "-h", "bloodcm.def"});
+                if (!bloodcmWeaponModule.empty())
+                    args.insert(args.end(), {"-mx", bloodcmWeaponModule.c_str()});
+            }
+            for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
+            return args;
+        };
+
         if (getenv("EDUKE32_SAF_READ_TREE"))
         {
             char const *profile=getenv("EDUKE32_SAF_PROFILE");
             if(!profile || !*profile)return 1;
             if(chdir(profile)!=0)return 1;
             unsetenv("DUKE3DGRP");
-            std::string cfg=preset=="bloodcm"?"bloodcm-android.cfg":preset=="redneck"?"rednukem.cfg":
-                preset=="exhumed"?"pcexhumed.cfg":"eduke32.cfg";
-            std::vector<char const *> args={"eduke32","-usecwd","-nosetup","-cfg",cfg.c_str()};
-            if(preset=="bloodcm"){
-                args.insert(args.end(),{"-gamegrp","BloodCM.grp","-x","blcons/bloodcm.con","-h","bloodcm.def"});
-                if(!bloodcmWeaponModule.empty())args.insert(args.end(),{"-mx",bloodcmWeaponModule.c_str()});
-                g_bloodCMCompat=1;
-            }
-            for(int i=1;i<argc;i++)args.push_back(argv[i]);
+            std::string const cfg(configName);
+            auto args = workingArguments(cfg, "BloodCM.grp", "blcons/bloodcm.con");
+            if (preset == "bloodcm") g_bloodCMCompat = 1;
             return AndroidRunEngine(int(args.size()),args.data());
         }
 
@@ -401,10 +412,6 @@ static int LaunchDuke(int argc, char **argv)
                 return 1;
             }
             unsetenv("DUKE3DGRP");
-            std::string cfg = preset == "bloodcm" ? "bloodcm-android.cfg" :
-                              preset == "redneck" ? "rednukem.cfg" :
-                              preset == "exhumed" ? "pcexhumed.cfg" : "eduke32.cfg";
-            std::vector<char const *> directArgs={"eduke32","-usecwd","-nosetup","-cfg",cfg.c_str()};
             std::string group,script;
             if(preset=="bloodcm") {
                 group=AndroidFindChild(folder,"BloodCM.grp");
@@ -414,12 +421,10 @@ static int LaunchDuke(int argc, char **argv)
                 }
                 // Group lookup expects a name in the current search directory.
                 group.erase(0, folder.size() + 1);
-                directArgs.insert(directArgs.end(),{"-gamegrp",group.c_str(),"-x",script.c_str(),"-h","bloodcm.def"});
-                if (!bloodcmWeaponModule.empty())
-                    directArgs.insert(directArgs.end(), {"-mx", bloodcmWeaponModule.c_str()});
-                g_bloodCMCompat=1;
+                g_bloodCMCompat = 1;
             }
-            for(int i=1;i<argc;++i)directArgs.push_back(argv[i]);
+            std::string const cfg(configName);
+            auto directArgs = workingArguments(cfg, group.c_str(), script.c_str());
             SDL_Log("PC working directory (read/write): %s",folder.c_str());
             return AndroidRunEngine((int)directArgs.size(),directArgs.data());
         }
