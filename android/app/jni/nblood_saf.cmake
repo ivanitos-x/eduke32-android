@@ -23,6 +23,24 @@ foreach(unit vfs kplib common)
         if(NOT grp_vfs_hash STREQUAL "41f4c5fe164bdc48bf5d874fbf3025a8398653d17f7c9d61a2b491f66b83f20e")
             message(FATAL_ERROR "Revalidate pinned NBlood GRP directory source before sharing")
         endif()
+        # Same pinned file-list algorithm; retain per-client list ownership and allocation.
+        set(vfs_list_client "${EDUKE_ROOT}/source/build/include/android_vfs_list_client.inc")
+        set(vfs_list_plan "${EDUKE_ROOT}/source/build/include/android_vfs_list_plan.h")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${vfs_list_client}" "${vfs_list_plan}")
+        string(FIND "${body}" "int32_t klistaddentry(" vfs_list_start)
+        string(FIND "${body}" "void klistfree(" vfs_list_end)
+        if(vfs_list_start LESS 0 OR vfs_list_end LESS_EQUAL vfs_list_start)
+            message(FATAL_ERROR "Missing pinned NBlood file-list insertion function")
+        endif()
+        math(EXPR vfs_list_bytes "${vfs_list_end} - ${vfs_list_start}")
+        string(SUBSTRING "${body}" ${vfs_list_start} ${vfs_list_bytes} vfs_list_old)
+        string(REPLACE "\r\n" "\n" vfs_list_old "${vfs_list_old}")
+        string(SHA256 vfs_list_hash "${vfs_list_old}")
+        if(NOT vfs_list_hash STREQUAL "265bfb2a7709bd1fb7cfd5d59a7da8bf0d8a0968d8dc210b1ec445fee679e9f2")
+            message(FATAL_ERROR "Revalidate pinned NBlood file-list insertion before sharing")
+        endif()
+        eduke_kplib_replace_region(body "int32_t klistaddentry(" "void klistfree("
+            "#include \"${vfs_list_client}\"\n\n")
         # Return success only after the ZIP directory has been committed.
         set(zip_mount_original [=[            kzaddstack(zfn);
             Xfree(zfn);
