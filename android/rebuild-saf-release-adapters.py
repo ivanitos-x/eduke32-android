@@ -73,6 +73,7 @@ def main():
     from legacy_link_plan import validate_plan, shared_build_routes, archive_build_route
     from legacy_menu_source import legacy_menu_source
     from legacy_redneck_selection_source import legacy_redneck_selection_source
+    from legacy_music_source import legacy_music_source
     a=argparse.ArgumentParser()
     a.add_argument("--commands",required=True,type=Path)
     a.add_argument("--legacy-reference",required=True,type=Path)
@@ -235,6 +236,18 @@ def main():
                     source=stage/"shared-menus"/"sector.cpp"
                     source.parent.mkdir(parents=True,exist_ok=True)
                     source.write_bytes(contents)
+            # Regenerate exactly the previously linked music source so the
+            # new common header is compiled without inheriting stale archives.
+            music_dir,music_name,music_obj=(("menu-music","sounds.cpp","sounds.o") if game=="redneck"
+                                            else ("exhumed-menu","cd.cpp","cd.cpp.o"))
+            if old.parent.name==music_dir and name==music_obj:
+                contents=legacy_music_source(opt.legacy_reference,game)
+                if opt.plan:
+                    source=ref/music_name
+                else:
+                    source=stage/music_dir/music_name
+                    source.parent.mkdir(parents=True,exist_ok=True)
+                    source.write_bytes(contents)
             # Rebuild Redneck's shared input from the current canonical source,
             # retaining only the same death-screen hunks applied in shared-menus.
             if game=="redneck" and source.stem=="in_android":
@@ -292,7 +305,7 @@ def main():
         provenance={target: job[3] for target,job in jobs.items()}
         checked=validate_plan(game,result,rows,lib,sources=provenance,planned=opt.plan,
                               session_stage=stage,legacy_reference=opt.legacy_reference,
-                              menu_stage=stage,selection_stage=stage)
+                              menu_stage=stage,selection_stage=stage,music_stage=stage)
         print("Validated legacy link plan:",json.dumps(checked,sort_keys=True),flush=True)
         plans[game]=result
     print("Mapped all legacy RSP entries; compile jobs",len(jobs),"link objects", {g:sum(str(x).endswith('.o') for x in v) for g,v in plans.items()},flush=True)

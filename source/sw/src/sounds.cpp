@@ -417,7 +417,7 @@ ExternalSoundMod(void)
 
 extern short Level;
 
-static inline SWBOOL LoadSongUpgrade(char const * fn)
+static inline SWBOOL LoadSongUpgrade(char const * fn, bool fallback = true)
 {
 #if defined HAVE_FLAC || defined HAVE_VORBIS
     static char const * extensions[] =
@@ -451,13 +451,45 @@ static inline SWBOOL LoadSongUpgrade(char const * fn)
     Xfree(testfn);
 #endif
 
-    return LoadSong(fn);
+    return fallback && LoadSong(fn);
 }
 
 #ifdef EDUKE_ANDROID_VOIDSW
 #include "android_music_player.h"
+#include "android_music_candidates.h"
+#include "android_runtime_options.h"
 static bool androidTrack;
 extern char *SW_AndroidMidiOverride();
+// The mixer decoder returns only after the initial MP3 frame is validated.
+decltype(FX_Play) MV_PlayMP3;
+static bool SW_TryNativeMp3(char const *name, char const *songName, int track, SWBOOL loop)
+{
+    return AndroidTryMusicCandidates(name, ".mp3", [&](std::string const &candidate) {
+        auto const file = kopen4load(candidate.c_str(), 0);
+        if (file == buildvfs_kfd_invalid) return false;
+        int const size = kfilelength(file);
+        if (size < 4) { kclose(file); return false; }
+        auto const ptr = (char *)AllocMem(size);
+        if (!ptr) { kclose(file); return false; }
+        int const read = kread(file, ptr, size);
+        kclose(file);
+        if (read != size) { FreeMem(ptr); return false; }
+        int const voice = MV_PlayMP3(ptr, size, loop ? FX_LOOP : FX_ONESHOT, 0, 0,
+                                 gs.MusicVolume, gs.MusicVolume, gs.MusicVolume, FX_MUSIC_PRIORITY, fix16_one, MUSIC_ID);
+        if (voice <= FX_Ok) { FreeMem(ptr); return false; }
+        // PlaySong stopped the old voice before resolution. If a previous CD
+        // decoder failed, its unplayed allocation is discarded only on success.
+        FreeMem(SongPtr);
+        SongPtr = ptr;
+        SongLength = size;
+        SongVoice = voice;
+        SongType = SongTypeWave;
+        SongTrack = track;
+        Xfree(SongName);
+        SongName = Xstrdup(songName ? songName : candidate.c_str());
+        return true;
+    });
+}
 #endif
 
 SWBOOL
@@ -502,6 +534,7 @@ PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
 #ifdef EDUKE_ANDROID_VOIDSW
     androidTrack = !forcedMidi && AndroidSoundtrack::control(AndroidSoundtrack::Play, cdaudio_track, gs.MusicVolume, loop);
     if (androidTrack) return TRUE;
+    char mp3CDStem[MAXWAVEFORMTRACKLENGTH+5]{};
 #endif
 
     if (!SW_SHAREWARE)
@@ -521,6 +554,10 @@ PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
 
                 numPos[0] = '0' + (cdaudio_track / 10) % 10;
                 numPos[1] = '0' + cdaudio_track % 10;
+#ifdef EDUKE_ANDROID_VOIDSW
+                memcpy(mp3CDStem, waveformtrack, tracknamebaselen);
+                memcpy(mp3CDStem + tracknamebaselen, ".mid", 5);
+#endif
 
                 for (i = 0; i < ARRAY_SIZE(tracktypes); ++i)
                 {
@@ -539,6 +576,12 @@ PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
                             SongName = Xstrdup(waveformtrack);
                             return TRUE;
                         }
+#ifdef EDUKE_ANDROID_VOIDSW
+                        // A rejected decoder never owns the buffer.
+                        FreeMem(SongPtr);
+                        SongPtr = nullptr;
+                        SongLength = 0;
+#endif
                     }
                 }
 
@@ -553,7 +596,25 @@ PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
     }
 
 #ifdef EDUKE_ANDROID_VOIDSW
-    if (!song_file_name || !(forcedMidi ? LoadSong(song_file_name) : LoadSongUpgrade(song_file_name)))
+    bool loaded = song_file_name && (forcedMidi ? LoadSong(song_file_name) : LoadSongUpgrade(song_file_name, false));
+    if (!loaded && !forcedMidi)
+    {
+        // Existing Java FLAC/OGG, native CD candidates and named upgrades
+        // retain priority. An explicit session request keeps its old route.
+        loaded = song_file_name && LoadSong(song_file_name);
+        auto const ext = song_file_name ? Bstrrchr(song_file_name, '.') : nullptr;
+        bool const midiName = !song_file_name || (ext && (!Bstrcasecmp(ext, ".mid") || !Bstrcasecmp(ext, ".midi")));
+        bool const midiData = loaded && SongLength >= 4 && !memcmp(SongPtr, "MThd", 4);
+        if (midiName && (!loaded || midiData) && !std::getenv("EDUKE_SESSION_TRACK") && AndroidMusicMp3Enabled())
+        {
+            if (mp3CDStem[0])
+            {
+                if (SW_TryNativeMp3(mp3CDStem, nullptr, cdaudio_track, loop)) return TRUE;
+            }
+            if (SW_TryNativeMp3(song_file_name, song_file_name, 0, loop)) return TRUE;
+        }
+    }
+    if (!loaded)
 #else
     if (!song_file_name || !LoadSongUpgrade(song_file_name))
 #endif
