@@ -1,5 +1,6 @@
 #include "android_runtime_options.h"
 #include "polymer.h"
+#include "android_polymer_menu_resolution.h"
 
 extern void CONFIG_WriteSettings(void);
 extern void G_RefreshLights(void);
@@ -25,7 +26,8 @@ static void BloodPolymerChange(int *setting, int value)
 static void BloodPolymerSetup()
 {
     static char const *modes[] = { "OFF", "FULL", "MAP ONLY" };
-    static char const *sizes[] = { "128PX", "256PX", "512PX", "1024PX", "2048PX", "4096PX", "8192PX" };
+    static char const *sizes[] = { "128PX", "256PX", "512PX" };
+    static_assert(ARRAY_SIZE(sizes)==AndroidPolymerShadowResolutionCount);
     static CGameMenuItemTitle title("POLYMER SETUP", 1, 160, 20, 2038);
     static CGameMenuItemZCycle lights("DYNAMIC LIGHTS:", 3, 66, 42, 180, 0,
         [](CGameMenuItemZCycle *it) { BloodPolymerChange(&pr_lighting, it->m_nFocus); }, modes, ARRAY_SIZE(modes), 0);
@@ -36,7 +38,10 @@ static void BloodPolymerSetup()
     static CGameMenuItemSlider count("SHADOW CNT:", 3, 66, 93, 180, 1, 1, 64, 1,
         [](CGameMenuItemSlider *it) { BloodPolymerChange(&pr_shadowcount, it->nValue); }, -1, -1, kMenuSliderValue);
     static CGameMenuItemZCycle detail("SHADOW RES:", 3, 66, 110, 180, 0,
-        [](CGameMenuItemZCycle *it) { BloodPolymerChange(&pr_shadowdetail, it->m_nFocus); }, sizes, ARRAY_SIZE(sizes), 0);
+        [](CGameMenuItemZCycle *it) {
+            if (AndroidPolymerShadowResolutionChange(pr_shadowdetail,glinfo.maxTextureSize,it->m_nFocus))
+                BloodPolymerChange(&pr_shadowdetail, it->m_nFocus);
+        }, sizes, ARRAY_SIZE(sizes), 0);
     static CGameMenuItemZBool playerShadow("PLAYER SHADOW:", 3, 66, 144, 180, false,
         [](CGameMenuItemZBool *it) { pr_playerShadow = it->at20; CONFIG_WriteSettings(); }, "ON", "OFF");
     playerShadow.pPreDrawCallback = [](CGameMenuItem *) { playerShadow.at20 = pr_playerShadow; };
@@ -50,10 +55,8 @@ static void BloodPolymerSetup()
         passes.nValue = r_pr_maxlightpasses;
         shadows.at20 = pr_shadows;
         count.nValue = pr_shadowcount;
-        detail.m_nItems = ARRAY_SIZE(sizes);
-        while (detail.m_nItems > 1 && (128 << (detail.m_nItems - 1)) > glinfo.maxTextureSize)
-            --detail.m_nItems;
-        detail.m_nFocus = clamp(pr_shadowdetail, 0, detail.m_nItems - 1);
+        detail.m_nItems = AndroidPolymerShadowResolutionOptions(glinfo.maxTextureSize);
+        detail.m_nFocus = AndroidPolymerShadowResolutionIndex(pr_shadowdetail,glinfo.maxTextureSize);
         passes.bEnable = passes.bCanSelect = pr_lighting != 0;
         detail.bEnable = detail.bCanSelect = count.bEnable = count.bCanSelect = pr_shadows != 0;
         passes.bNoDraw = !passes.bEnable;

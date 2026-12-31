@@ -245,6 +245,7 @@ static MenuFont_t &MF_SaveSlot = MF_Minifont;
 #endif
 #ifdef __ANDROID__
 #include "android_menu_mouse_sensitivity.h"
+#include "android_polymer_menu_resolution.h"
 #endif
 #include "android_death_prompt.h"
 
@@ -1259,9 +1260,18 @@ static MenuEntry_t ME_POLYMER_SHADOWS = MAKE_MENUENTRY("Dynamic shadows:", &MF_R
 static MenuRangeInt32_t MEO_POLYMER_SHADOWCOUNT = MAKE_MENURANGE(&pr_shadowcount, &MF_Redfont, 1, 64, 1, 64, DisplayTypeInteger);
 static MenuEntry_t ME_POLYMER_SHADOWCOUNT = MAKE_MENUENTRY("Shadow cnt:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_POLYMER_SHADOWCOUNT, RangeInt32);
 
+#ifdef __ANDROID__
+static char const *MEOSN_POLYMER_SHADOWDETAIL [] = { "128px", "256px", "512px" };
+static_assert(ARRAY_SIZE(MEOSN_POLYMER_SHADOWDETAIL)==AndroidPolymerShadowResolutionCount);
+#else
 static char const *MEOSN_POLYMER_SHADOWDETAIL [] = { "128px", "256px", "512px", "1024px", "2048px", "4096px", "8192px" };
+#endif
 static MenuOptionSet_t MEOS_POLYMER_SHADOWDETAIL = MAKE_MENUOPTIONSET(MEOSN_POLYMER_SHADOWDETAIL, NULL, 0x2);
+#ifdef __ANDROID__
+static MenuOption_t MEO_POLYMER_SHADOWDETAIL = MAKE_MENUOPTION(&MF_Redfont, &MEOS_POLYMER_SHADOWDETAIL, nullptr);
+#else
 static MenuOption_t MEO_POLYMER_SHADOWDETAIL = MAKE_MENUOPTION(&MF_Redfont, &MEOS_POLYMER_SHADOWDETAIL, &pr_shadowdetail);
+#endif
 static MenuEntry_t ME_POLYMER_SHADOWDETAIL = MAKE_MENUENTRY("Shadow res:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_POLYMER_SHADOWDETAIL, Option);
 #endif
 
@@ -2820,6 +2830,10 @@ static void Menu_Pre(MenuID_t cm)
             MenuEntry_HideOnCondition(&ME_POLYMER_SHADOWCOUNT, !pr_shadows);
             MenuEntry_HideOnCondition(&ME_POLYMER_SHADOWDETAIL, !pr_shadows);
 
+#ifdef __ANDROID__
+            MEOS_POLYMER_SHADOWDETAIL.numOptions = AndroidPolymerShadowResolutionOptions(glinfo.maxTextureSize);
+            MEO_POLYMER_SHADOWDETAIL.currentOption = AndroidPolymerShadowResolutionIndex(pr_shadowdetail,glinfo.maxTextureSize);
+#else
             for (i = (int32_t) ARRAY_SIZE(MEOSN_POLYMER_SHADOWDETAIL) - 1; i >= 0; --i)
             {
                 if ((128 << i) <= glinfo.maxTextureSize)
@@ -2828,6 +2842,7 @@ static void Menu_Pre(MenuID_t cm)
                     break;
                 }
             }
+#endif
         }
 
         break;
@@ -4327,6 +4342,14 @@ static int32_t Menu_EntryOptionModify(MenuEntry_t *entry, int32_t newOption)
         return AndroidBuildCheatActivate(cheatId,newOption) ? 0 : -1;
     if(entry==&ME_TOUCHSETUP_INVERT)
         return (droidinput.invertLook==newOption||CONFIG_SetAndroidTouchInvert(newOption!=0))?0:-1;
+#ifdef POLYMER
+    if (entry==&ME_POLYMER_SHADOWDETAIL)
+    {
+        if (!AndroidPolymerShadowResolutionChange(pr_shadowdetail,glinfo.maxTextureSize,newOption)) return -1;
+        pr_shadowdetail=newOption;
+        return 0;
+    }
+#endif
 #endif
 
     if (entry == &ME_GAMESETUP_DEMOREC)
@@ -4722,6 +4745,10 @@ This is polled when the menu code is populating the screen but for some reason d
 
 static int32_t Menu_EntryOptionSource(MenuEntry_t *entry, int32_t currentValue)
 {
+#if defined(__ANDROID__) && defined(POLYMER)
+    if (entry==&ME_POLYMER_SHADOWDETAIL)
+        return AndroidPolymerShadowResolutionIndex(pr_shadowdetail,glinfo.maxTextureSize);
+#endif
     if (entry == &ME_GAMESETUP_WEAPSWITCH_PICKUP)
         return (ud.weaponswitch & 1) ? ((ud.weaponswitch & 4) ? 2 : 1) : 0;
     else if (entry == &ME_SOUND_DUKETALK)

@@ -170,6 +170,7 @@ static void UpdateValidModes(int bpp, int fs)
 #include "android_death_prompt.h"
 #include "android_death_draw.inc"
 #include "android_menu_video_settings.h"
+#include "android_polymer_menu_resolution.h"
 #include "android_runtime_options.h"
 #include "android_touch_settings.h"
 
@@ -894,8 +895,10 @@ static bool SW_CommonStep(MenuGroup *group,MenuItem &item,int delta)
         case SW_OPT_SHADOWS: shadows=!shadows;polymer=true;break;
         case SW_OPT_SHADOWCOUNT: count=clamp(count+delta,1,64);polymer=true;break;
         case SW_OPT_SHADOWRES: {
-            int sizeCount=1;while(sizeCount<7 && (128<<sizeCount)<=glinfo.maxTextureSize) ++sizeCount;
-            detail=SW_Cycle(detail,sizeCount,delta);polymer=true;break; }
+            int const sizeCount=AndroidPolymerShadowResolutionOptions(glinfo.maxTextureSize);
+            detail=SW_Cycle(AndroidPolymerShadowResolutionIndex(detail,glinfo.maxTextureSize),sizeCount,delta);
+            if (!AndroidPolymerShadowResolutionChange(pr_shadowdetail,glinfo.maxTextureSize,detail)) return true;
+            polymer=true;break; }
         case SW_OPT_RESET: polymer_resetMenuDefaults();break;
         case SW_OPT_RUN: case SW_OPT_STRAFE: case SW_OPT_LOOK: case SW_OPT_TURN: SW_MenuSensitivity(tag-SW_OPT_RUN,delta);return true;
         case SW_OPT_INVERT: SW_ToggleMenuTouchInvert();return true;
@@ -4999,7 +5002,7 @@ static const char *SW_ListValue(MenuGroup *group,const MenuItem &item, char (&bu
         case SW_OPT_PASSES:Bsnprintf(buf,sizeof(buf),"%d",r_pr_maxlightpasses);return buf;
         case SW_OPT_SHADOWS:return pr_shadows?"ON":"OFF";
         case SW_OPT_SHADOWCOUNT:Bsnprintf(buf,sizeof(buf),"%d",pr_shadowcount);return buf;
-        case SW_OPT_SHADOWRES:Bsnprintf(buf,sizeof(buf),"%d PX",128<<clamp(pr_shadowdetail,0,6));return buf;
+        case SW_OPT_SHADOWRES:Bsnprintf(buf,sizeof(buf),"%d PX",AndroidPolymerShadowResolutionPixels(pr_shadowdetail,glinfo.maxTextureSize));return buf;
         case SW_OPT_RUN: case SW_OPT_STRAFE: case SW_OPT_LOOK: case SW_OPT_TURN:
             Bsnprintf(buf,sizeof(buf),"%.1f",SW_MenuSensitivity(SW_OptionTag(group,item)-SW_OPT_RUN,0));return buf;
         case SW_OPT_INVERT:return SW_MenuTouchInverted()?"ON":"OFF";
