@@ -310,6 +310,10 @@ void palettePostLoadTables(void)
     whitecol = paletteGetClosestColor(255, 255, 255);
     redcol = paletteGetClosestColor(255, 0, 0);
 
+#ifdef EDUKE_SHARED_PALETTE_LOOKUP
+    AndroidPaletteAccumulateFullbright(PaletteIndexFullbright, palette, palookup0, numshades);
+
+#else
     // Bmemset(PaletteIndexFullbright, 0, sizeof(PaletteIndexFullbright));
     for (bssize_t c = 0; c < 255; ++c) // skipping transparent color
     {
@@ -329,6 +333,12 @@ void palettePostLoadTables(void)
         PostLoad_NotFullbright: ;
     }
 
+#endif
+#ifdef EDUKE_SHARED_PALETTE_LOOKUP
+    if (realmaxshade == 0)
+        frealmaxshade = (float)(realmaxshade = AndroidPaletteFindRealMaxShade(PaletteIndexFullbright, palette, palookup0, numshades, blackcol));
+
+#else
     if (realmaxshade == 0)
     {
         uint8_t const * const blackcolor = &palette[blackcol*3];
@@ -347,6 +357,7 @@ void palettePostLoadTables(void)
         frealmaxshade = (float)(realmaxshade = s+1);
     }
 
+#endif
     for (size_t i = 0; i<256; i++)
     {
         if (editorcolorsdef[i])
@@ -359,6 +370,9 @@ void palettePostLoadTables(void)
 
 void paletteFixTranslucencyMask(void)
 {
+#ifdef EDUKE_SHARED_PALETTE_LOOKUP
+    AndroidPaletteFixTransparency(palookup, MAXPALOOKUPS, blendtable, MAXBLENDTABS, numshades, blackcol);
+#else
     for (auto thispalookup : palookup)
     {
         if (thispalookup == NULL)
@@ -382,6 +396,7 @@ void paletteFixTranslucencyMask(void)
         }
         transluc[(255<<8) + 255] = transluc[(blackcol<<8) + blackcol];
     }
+#endif
 }
 
 // Load LOOKUP.DAT, which contains lookup tables and additional base palettes.
