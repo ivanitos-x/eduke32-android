@@ -1,4 +1,5 @@
 #include "android_music_player.h"
+#include "android_activity_call.h"
 #include <SDL_system.h>
 #include <jni.h>
 #include "_multivc.h"
@@ -13,16 +14,9 @@ fix16_t MV_VolumeSmoothFactor = fix16_one;
 namespace AndroidSoundtrack {
 bool control(Operation command, int track, int volume, bool loop)
 {
-    auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
-    if (!env) return false;
-    auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
-    if (!activity) return false;
-    auto cls = env->GetObjectClass(activity);
-    auto method = env->GetMethodID(cls, "androidMusic", "(IIIZ)Z");
-    bool ok = method && env->CallBooleanMethod(activity, method, command, track, volume, loop);
-    if (env->ExceptionCheck()) { env->ExceptionClear(); ok = false; }
-    env->DeleteLocalRef(cls);
-    env->DeleteLocalRef(activity);
-    return ok;
+    AndroidActivityCall call;
+    auto method = call.method("androidMusic", "(IIIZ)Z");
+    bool const ok = method && call.env->CallBooleanMethod(call.activity, method, command, track, volume, loop);
+    return !call.clearException() && ok;
 }
 }

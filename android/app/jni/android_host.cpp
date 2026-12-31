@@ -1,4 +1,5 @@
 #include "android_host.h"
+#include "android_activity_call.h"
 
 #include <android/asset_manager_jni.h>
 #include <cstdlib>
@@ -77,31 +78,20 @@ extern "C" uint32_t AndroidSurfaceEventActions(Uint8 event, uint32_t policy)
 
 extern "C" void AndroidOpenControlLayout()
 {
-    auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
-    auto activity = env ? static_cast<jobject>(SDL_AndroidGetActivity()) : nullptr;
-    if (!activity) return;
-    auto type = env->GetObjectClass(activity);
-    auto method = type ? env->GetMethodID(type, "openControlLayout", "()V") : nullptr;
-    if (method) env->CallVoidMethod(activity, method);
-    env->DeleteLocalRef(type);
-    env->DeleteLocalRef(activity);
-    if (env->ExceptionCheck())
-    {
-        env->ExceptionClear();
+    AndroidActivityCall call;
+    if (auto method = call.method("openControlLayout", "()V"))
+        call.env->CallVoidMethod(call.activity, method);
+    if (call.clearException())
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Cannot open the touch layout editor");
-    }
 }
 
 extern "C" bool AndroidInstallBundledSoundFont(char const *path)
 {
-    auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
-    auto activity = env ? static_cast<jobject>(SDL_AndroidGetActivity()) : nullptr;
-    if (!activity) return false;
-    auto type = env->GetObjectClass(activity);
-    auto method = type ? env->GetMethodID(type, "getAssets", "()Landroid/content/res/AssetManager;") : nullptr;
-    auto object = method ? env->CallObjectMethod(activity, method) : nullptr;
-    auto *assets = object ? AAssetManager_fromJava(env, object) : nullptr;
-    auto *asset = assets ? AAssetManager_open(assets, "GeneralUser GS SoftSynth v1.44.sf2", AASSET_MODE_STREAMING) : nullptr;
+    AndroidActivityCall call;
+    auto method = call.method("getAssets", "()Landroid/content/res/AssetManager;");
+    auto object = method ? call.env->CallObjectMethod(call.activity, method) : nullptr;
+    auto *assets = object && !call.env->ExceptionCheck() ? AAssetManager_fromJava(call.env, object) : nullptr;
+    auto *asset = assets && !call.env->ExceptionCheck() ? AAssetManager_open(assets, "GeneralUser GS SoftSynth v1.44.sf2", AASSET_MODE_STREAMING) : nullptr;
     bool ready = false;
     if (asset)
     {
@@ -122,9 +112,7 @@ extern "C" bool AndroidInstallBundledSoundFont(char const *path)
             });
         AAsset_close(asset);
     }
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    env->DeleteLocalRef(object);
-    env->DeleteLocalRef(type);
-    env->DeleteLocalRef(activity);
+    if (call.clearException()) ready = false;
+    if (object) call.env->DeleteLocalRef(object);
     return ready;
 }

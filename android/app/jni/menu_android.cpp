@@ -1,4 +1,5 @@
 #include "android_runtime_options.h"
+#include "android_activity_call.h"
 #include "android_menu_runtime.h"
 #include "android_sdl_key_event.h"
 
@@ -23,28 +24,12 @@ namespace
 {
 std::atomic<int> pendingRenderer{-1};
 
-struct GameActivity
+struct GameActivity : AndroidActivityCall
 {
-    JNIEnv *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
-    jobject activity = env ? static_cast<jobject>(SDL_AndroidGetActivity()) : nullptr;
-    jclass type = activity ? env->GetObjectClass(activity) : nullptr;
-
     ~GameActivity()
     {
-        if (type)
-            env->DeleteLocalRef(type);
-        if (activity)
-            env->DeleteLocalRef(activity);
-        if (env && env->ExceptionCheck())
-        {
-            env->ExceptionClear();
+        if (clearException())
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Android video menu call failed");
-        }
-    }
-
-    jmethodID method(const char *name, const char *signature) const
-    {
-        return type ? env->GetMethodID(type, name, signature) : nullptr;
     }
 
     void set(const char *name, int value) const
@@ -66,8 +51,13 @@ int AndroidMenuFrameRates(int *rates, int capacity)
         auto values = static_cast<jintArray>(game.env->CallObjectMethod(game.activity, method));
         if (values)
         {
-            const int count = std::min(capacity, game.env->GetArrayLength(values));
-            game.env->GetIntArrayRegion(values, 0, count, rates);
+            int count = 0;
+            if (!game.env->ExceptionCheck())
+            {
+                count = std::min(capacity, game.env->GetArrayLength(values));
+                if (!game.env->ExceptionCheck())
+                    game.env->GetIntArrayRegion(values, 0, count, rates);
+            }
             game.env->DeleteLocalRef(values);
             if (count > 0 && !game.env->ExceptionCheck())
                 return count;
@@ -83,7 +73,7 @@ int AndroidMenuCurrentRefreshRate()
     if (auto method = game.method("getMenuCurrentRefreshRate", "()I"))
     {
         const int rate = game.env->CallIntMethod(game.activity, method);
-        if (rate >= 30 && rate <= 1000)
+        if (!game.env->ExceptionCheck() && rate >= 30 && rate <= 1000)
             return rate;
     }
     return 60;
