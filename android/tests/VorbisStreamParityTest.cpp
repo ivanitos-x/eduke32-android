@@ -55,6 +55,67 @@ void require(bool condition, char const *reason)
     std::abort();
 }
 
+// Cold metadata parser regression: real Ogg bit cursors, same comment APIs
+// for local and shared builds, plus exact trace across valid/truncated packets.
+void commentScenario(std::ofstream &out)
+{
+    auto emitInt = [&](int value) { out.write(reinterpret_cast<char *>(&value),sizeof(value)); };
+    for (int i = 0; i < 128; ++i)
+    {
+        vorbis_comment input{}, first{}, second{};
+        vorbis_comment_init(&input);
+        vorbis_comment_add(&input,"TiTLe=Synthetic");
+        vorbis_comment_add_tag(&input,"loopstart","4");
+        vorbis_comment_add_tag(&input,"LOOPSTART","19");
+        std::vector<char> value(1 + 2*i, char('A' + i%26));
+        value.back() = '\0';
+        vorbis_comment_add_tag(&input,"PAYLOAD",value.data());
+        require(vorbis_comment_query_count(&input,"LoOpStArT")==2, "case insensitive count");
+        char *start=vorbis_comment_query(&input,"loopstart",0);
+        require(start==input.user_comments[1]+10 && !strcmp(start,"4"),"borrowed comment string");
+        require(!strcmp(vorbis_comment_query(&input,"loopstart",1),"19"),"duplicate ordering");
+        require(!vorbis_comment_query(&input,"loopstart",2) && !vorbis_comment_query_count(&input,"missing"),"missing tag");
+
+        oggpack_buffer writer{};
+        oggpack_writeinit(&writer);
+        require(_vorbis_pack_comment(&writer,&input)==0,"pack comment");
+        const auto *raw=oggpack_get_buffer(&writer);
+        Bytes bytes(raw+7,raw+oggpack_bytes(&writer));
+        vorbis_comment_clear(&input);
+        require(!input.vendor && !input.user_comments && !input.comment_lengths && !input.comments,"comment clear");
+
+        auto parse = [&](vorbis_comment &comment,int n){
+            oggpack_buffer reader{};
+            oggpack_readinit(&reader,bytes.data(),n);
+            int rc = _vorbis_unpack_comment(&comment,&reader);
+            emitInt(rc); emitInt(int(oggpack_bytes(&reader))); emitInt(int(oggpack_bits(&reader)));
+            emitInt(comment.comments);
+            if (comment.vendor) out.write(comment.vendor,strlen(comment.vendor)+1);
+            for (int c=0;c<comment.comments;c++)
+            {
+                emitInt(comment.comment_lengths[c]);
+                out.write(comment.user_comments[c],comment.comment_lengths[c]+1);
+            }
+            return rc;
+        };
+        require(parse(first,int(bytes.size()))==0 && parse(second,int(bytes.size()))==0,"two independent parses");
+        require(first.user_comments!=second.user_comments && first.vendor!=second.vendor,"separate comment allocations");
+        require(!strcmp(vorbis_comment_query(&second,"title",0),"Synthetic"),"unpacked title");
+        vorbis_comment_clear(&first);
+        require(!strcmp(vorbis_comment_query(&second,"payload",0),value.data()),"second allocation survives clear");
+        vorbis_comment_clear(&second);
+        for (unsigned n=0;n<bytes.size();n++)
+        {
+            vorbis_comment malformed{};
+            const int rc=parse(malformed,int(n));
+            require(rc==OV_EBADHEADER,"truncated comment fails");
+            require(!malformed.vendor && !malformed.user_comments && !malformed.comment_lengths && !malformed.comments,"error clears allocation");
+            vorbis_comment_clear(&malformed);
+        }
+        oggpack_writeclear(&writer);
+    }
+}
+
 void appendPages(ogg_stream_state &stream, Bytes &output)
 {
     ogg_page page{};
@@ -876,6 +937,13 @@ int main(int argc, char **argv)
     {
         writeBytes(argv[2], encode(false));
         writeBytes(argv[3], encode(true));
+        return 0;
+    }
+    if (argc == 3 && std::strcmp(argv[1], "comments") == 0)
+    {
+        std::ofstream trace(argv[2], std::ios::binary);
+        commentScenario(trace);
+        require(bool(trace),"comment trace");
         return 0;
     }
     if (argc == 3 && std::strcmp(argv[1], "book") == 0)

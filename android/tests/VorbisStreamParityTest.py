@@ -93,6 +93,15 @@ with tempfile.TemporaryDirectory() as directory:
     print(f'PASS exact Ogg bit packing, framing, PCM, seeking and stream status ({len(traces[0])} bytes, '
           f'SHA-256 {sha256(traces[0]).hexdigest()})')
 
+    comments = []
+    for dest in (reference, stage):
+        trace = dest / 'comments.trace'
+        subprocess.run([str(dest / 'stream.exe'), 'comments', str(trace)], **opts)
+        comments.append(trace.read_bytes())
+    assert comments[0] and comments[0] == comments[1], 'comment values or truncated cursor trace differs'
+    print(f'PASS 128 metadata fixtures, duplicate tags, separate allocation, all byte truncations '
+          f'({len(comments[0])} bytes, SHA-256 {sha256(comments[0]).hexdigest()})')
+
     books = []
     for dest in (reference,stage):
         trace = dest / 'book.trace'
