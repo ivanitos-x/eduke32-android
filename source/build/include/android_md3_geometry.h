@@ -48,3 +48,21 @@ extern "C" void EDukeMD2ConvertGeometry(const AndroidMD2Geometry *geometry);
 extern "C" bool EDukeMD2ValidateHeader(const md2head_t *header, int64_t fileLength);
 extern "C" bool EDukeMD2ValidateIndices(const md2tri_t *triangles, int32_t triangleCount,
                                         int32_t positionCount, int32_t texcoordCount);
+
+// MD3 file layout plans are arithmetic only; the client owns every seek,
+// read, allocation and model/GL lifetime. Negative fileLength is unknown.
+struct AndroidMD3HeaderPlan
+{
+    int32_t frameBytes, tagBytes;
+};
+struct AndroidMD3SurfacePlan
+{
+    int32_t offsets[4], lengths[4], totalBytes, nextOffset;
+};
+extern "C" bool EDukeMD3PlanHeader(const md3head_t *header, int64_t fileLength,
+                                    AndroidMD3HeaderPlan *plan);
+extern "C" bool EDukeMD3PlanSurface(const md3head_t *header, const md3surf_t *surface,
+                                     int32_t surfaceOffset, bool hasNext, int64_t fileLength,
+                                     AndroidMD3SurfacePlan *plan);
+extern "C" bool EDukeMD3ValidateIndices(const md3tri_t *triangles, int32_t triangleCount,
+                                        int32_t vertexCount);

@@ -1249,6 +1249,9 @@ static inline void quicksort(uint16_t *indexes, float *depths, int32_t first, in
 //--------------------------------------- MD3 LIBRARY BEGINS ---------------------------------------
 static void md3free(md3model_t *m);
 
+#ifdef EDUKE_SHARED_MD3_GEOMETRY
+#include "android_md3_loader_client.inc"
+#else
 static md3model_t *md3load(buildvfs_kfd fil)
 {
     int32_t i, surfi, ofsurf, offs[4], leng[4];
@@ -1397,6 +1400,7 @@ static md3model_t *md3load(buildvfs_kfd fil)
 
     return m;
 }
+#endif
 
 #ifdef POLYMER
 #include "android_md3_geometry_client.inc"

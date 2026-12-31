@@ -89,3 +89,91 @@ extern "C" bool EDukeMD2ValidateIndices(const md2tri_t *triangles, int32_t trian
                 return false;
     return true;
 }
+
+static_assert(sizeof(md3frame_t) == 56 && sizeof(md3tag_t) == 112 &&
+              sizeof(md3shader_t) == 68 && SIZEOF_MD3SURF_T == 108 &&
+              SIZEOF_MD3HEAD_T == offsetof(md3head_t, frames));
+
+static bool md3ReadFits(int64_t offset, int64_t bytes, int64_t fileLength)
+{
+    // Retain zero-byte seek/read behavior; those offsets are ignored by the
+    // original loader. All arithmetic still has to fit the signed VFS API.
+    if (offset < INT32_MIN || offset > INT32_MAX || bytes < 0 || bytes > INT32_MAX)
+        return false;
+    return !bytes || (offset >= 0 && offset + bytes <= INT32_MAX &&
+                      (fileLength < 0 || offset + bytes <= fileLength));
+}
+
+extern "C" bool EDukeMD3PlanHeader(const md3head_t *header, int64_t fileLength,
+                                    AndroidMD3HeaderPlan *plan)
+{
+    if (!header || !plan) return false;
+    auto const &h = *header;
+    // Both loaders/renderers require a surface and a frame. Tags are read
+    // exactly as before (numtags, not numtags * numframes).
+    if (h.numframes <= 0 || h.numsurfs <= 0 || h.numtags < 0)
+        return false;
+    int64_t const frames = int64_t(h.numframes) * int64_t(sizeof(md3frame_t));
+    int64_t const tags = int64_t(h.numtags) * int64_t(sizeof(md3tag_t));
+    if (!md3ReadFits(h.ofsframes, frames, fileLength) ||
+        !md3ReadFits(h.ofstags, tags, fileLength) ||
+        !md3ReadFits(h.ofssurfs, SIZEOF_MD3SURF_T, fileLength) ||
+        uint64_t(h.numsurfs) > SIZE_MAX / int64_t(sizeof(md3surf_t)) ||
+        int64_t(h.numsurfs) * int64_t(sizeof(md3surf_t)) > INT32_MAX ||
+        (fileLength >= 0 && int64_t(h.numsurfs) * SIZEOF_MD3SURF_T > fileLength))
+        return false;
+    *plan = {int32_t(frames), int32_t(tags)};
+    return true;
+}
+
+extern "C" bool EDukeMD3PlanSurface(const md3head_t *header, const md3surf_t *surface,
+                                     int32_t surfaceOffset, bool hasNext, int64_t fileLength,
+                                     AndroidMD3SurfacePlan *plan)
+{
+    if (!header || !surface || !plan || header->numframes <= 0) return false;
+    auto const &s = *surface;
+    if (s.numframes < 0 || s.numverts < 0 || s.numtris < 0 || s.numshaders < 0 ||
+        (s.numverts && s.numframes < header->numframes))
+        return false;
+    // Downstream Polymer's geometry allocation has a signed element product.
+    int64_t const framesVerts = int64_t(s.numverts) * header->numframes;
+    if (framesVerts > INT32_MAX / 15 || uint64_t(framesVerts) > SIZE_MAX / (15 * sizeof(float)))
+        return false;
+    int64_t const verts = int64_t(s.numverts) * s.numframes;
+    if (verts > INT32_MAX / int64_t(sizeof(md3xyzn_t)))
+        return false;
+    int64_t const offsets[] = {int64_t(surfaceOffset) + s.ofstris, int64_t(surfaceOffset) + s.ofsshaders,
+                               int64_t(surfaceOffset) + s.ofsuv, int64_t(surfaceOffset) + s.ofsxyzn};
+    int64_t const lengths[] = {int64_t(s.numtris) * int64_t(sizeof(md3tri_t)), int64_t(s.numshaders) * int64_t(sizeof(md3shader_t)),
+                               int64_t(s.numverts) * int64_t(sizeof(md3uv_t)), verts * int64_t(sizeof(md3xyzn_t))};
+    int64_t total = 0;
+    AndroidMD3SurfacePlan result{};
+    for (int i = 0; i < 4; ++i)
+    {
+        if (!md3ReadFits(offsets[i], lengths[i], fileLength)) return false;
+        total += lengths[i];
+        result.offsets[i] = int32_t(offsets[i]);
+        result.lengths[i] = int32_t(lengths[i]);
+    }
+    int64_t const next = int64_t(surfaceOffset) + s.ofsend;
+    if (total > INT32_MAX || uint64_t(total) > SIZE_MAX ||
+        next < INT32_MIN || next > INT32_MAX ||
+        (hasNext && !md3ReadFits(next, SIZEOF_MD3SURF_T, fileLength)))
+        return false;
+    result.totalBytes = int32_t(total);
+    result.nextOffset = int32_t(next);
+    *plan = result;
+    return true;
+}
+
+extern "C" bool EDukeMD3ValidateIndices(const md3tri_t *triangles, int32_t triangleCount,
+                                        int32_t vertexCount)
+{
+    if (triangleCount < 0 || vertexCount < 0 || (!triangles && triangleCount))
+        return false;
+    for (int32_t i = 0; i < triangleCount; ++i)
+        for (int j = 0; j < 3; ++j)
+            if (uint32_t(triangles[i].i[j]) >= uint32_t(vertexCount))
+                return false;
+    return true;
+}

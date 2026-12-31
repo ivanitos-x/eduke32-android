@@ -34,7 +34,8 @@ def loaders(text):
 # Only the shared MD2 conversion and the two explicitly audited safety guards
 # may differ. MD2LoaderBoundsTest exercises the new guards; remove those exact
 # statements here to retain the original byte-identical VFS/loader oracle.
-client_loaders = loaders(current)
+# The shared MD3 loader is tested independently by MD3LoaderPlanTest.
+client_loaders = loaders(current).replace('#ifdef EDUKE_SHARED_MD3_GEOMETRY\n#include "android_md3_loader_client.inc"\n#else\n', '')
 header_guard = '\n#ifdef EDUKE_SHARED_MD3_GEOMETRY\n    if (!EDukeMD2ValidateHeader(&head, kfilelength(fil))) { Xfree(m); return nullptr; }\n#endif'
 index_guard = '#ifdef EDUKE_SHARED_MD3_GEOMETRY\n    if (!EDukeMD2ValidateIndices(m->tris, head.numtris, head.numverts, head.numuv)) { md2free(m); return nullptr; }\n#endif\n\n'
 assert client_loaders.count(header_guard) == client_loaders.count(index_guard) == 1
