@@ -167,6 +167,7 @@ static void UpdateValidModes(int bpp, int fs)
 }
 #ifdef EDUKE_ANDROID_VOIDSW
 #include "android_menu_runtime.h"
+#include "android_cheats.h"
 #include "android_death_prompt.h"
 #include "android_death_draw.inc"
 #include "android_menu_video_settings.h"
@@ -452,7 +453,7 @@ MenuGroup optiongroup = {100, 5, "^Options", options_i, pic_optionstitl, 0, m_de
 #ifdef EDUKE_ANDROID_VOIDSW
 // Five common Options rows plus terminator.
 static MenuItem swAndroidOptions[6]{};
-static MenuItem swAndroidCheats[4]{};
+static MenuItem swAndroidCheats[AndroidCheatCount+1]{};
 static MenuItem swAndroidGameSetup[ARRAY_SIZE(options_i)]{};
 static MenuItem swAndroidTouchSetup[5]{};
 static MenuItem swSharedVideo[16]{},swSharedPolymer[8]{},swSharedSens[8]{};
@@ -466,6 +467,12 @@ static MenuGroup swCheatsGroup={100,5,"^Cheats",swAndroidCheats,pic_optionstitl,
 extern void GodCheat(PLAYERp, char *);
 extern void ClipCheat(PLAYERp, char *);
 extern void ItemCheat(PLAYERp, char *);
+extern void WeaponCheat(PLAYERp, char *);
+extern void MapCheat(PLAYERp, char *);
+
+static constexpr AndroidCheatMask SW_CheatCapabilities = AndroidCheatBit(AndroidCheat::GodMode)
+    | AndroidCheatBit(AndroidCheat::NoClip) | AndroidCheatBit(AndroidCheat::AllWeapons)
+    | AndroidCheatBit(AndroidCheat::FullMap) | AndroidCheatBit(AndroidCheat::ItemsWeaponsKeys);
 
 static bool SW_CanCheat()
 {
@@ -480,14 +487,29 @@ static bool SW_CanCheat()
            User[p.PlayerSprite] != nullptr;
 }
 
-static SWBOOL SW_InvokeCheat(void (*handler)(PLAYERp, char *))
+static bool SW_CheatAllowed(void *,AndroidCheat) { return SW_CanCheat(); }
+static bool SW_CheatExecute(void *,AndroidCheat id)
 {
-    if (!SW_CanCheat()) return FALSE;
-    char unused[1] = {};
-    handler(Player + myconnectindex, unused);
-    return TRUE;
+    void (*handler)(PLAYERp, char *)=nullptr;
+    switch(id)
+    {
+        case AndroidCheat::GodMode: handler=GodCheat;break;
+        case AndroidCheat::NoClip: handler=ClipCheat;break;
+        case AndroidCheat::AllWeapons: handler=WeaponCheat;break;
+        case AndroidCheat::FullMap: handler=MapCheat;break;
+        case AndroidCheat::ItemsWeaponsKeys: handler=ItemCheat;break;
+        default: return false;
+    }
+    char unused[1]={};
+    handler(Player + myconnectindex,unused);
+    return true;
 }
-static SWBOOL SW_GrantItems() { return SW_InvokeCheat(ItemCheat); }
+static SWBOOL SW_InvokeCheat(AndroidCheat id)
+{
+    return AndroidCheatInvoke(SW_CheatCapabilities,id,nullptr,SW_CheatAllowed,SW_CheatExecute);
+}
+static SWBOOL SW_GrantItems() { return SW_InvokeCheat(AndroidCheat::ItemsWeaponsKeys); }
+static SWBOOL SW_GrantWeapons() { return SW_InvokeCheat(AndroidCheat::AllWeapons); }
 extern "C" void AndroidOpenControlLayout();
 extern float SW_MenuSensitivity(int index,int delta);
 extern SWBOOL LocationInfo;
@@ -495,7 +517,7 @@ static SWBOOL SW_OpenControlLayout() { AndroidOpenControlLayout(); return TRUE; 
 enum SWMenuOption { SW_OPT_RENDER=100,SW_OPT_FILTER,SW_OPT_ANISO,SW_OPT_SHEAR,SW_OPT_FPS,
     SW_OPT_LIGHTS,SW_OPT_PASSES,SW_OPT_SHADOWS,SW_OPT_SHADOWCOUNT,SW_OPT_SHADOWRES,SW_OPT_RESET,
     SW_OPT_RUN,SW_OPT_STRAFE,SW_OPT_LOOK,SW_OPT_TURN,SW_OPT_INVERT,SW_OPT_DIAG,SW_OPT_FRAMELIMIT,
-    SW_OPT_CHEAT_GOD,SW_OPT_CHEAT_CLIP };
+    SW_OPT_CHEAT_GOD,SW_OPT_CHEAT_CLIP,SW_OPT_CHEAT_MAP };
 static MenuItem SW_Option(const char *text,int tag)
 {
     MenuItem item={DefOption(0,text),OPT_XS,OPT_LINE(0),1,m_defshade,tag,NULL,NULL,NULL};
@@ -571,11 +593,23 @@ static void SW_InitSharedOptions()
 #endif
     swAndroidGameSetup[gameCount]={};
     SW_BindSharedPages();
-    swAndroidCheats[0]=SW_Option("God Mode",SW_OPT_CHEAT_GOD);
-    swAndroidCheats[1]=SW_Option("No Clip",SW_OPT_CHEAT_CLIP);
-    swAndroidCheats[2]=SW_Option("Items, weapons, keys",0);
-    swAndroidCheats[2].custom=SW_GrantItems;
-    swAndroidCheats[3]={};
+    const AndroidCheatDescriptor *cheats[AndroidCheatCount]{};
+    int const cheatCount=AndroidCheatRows(SW_CheatCapabilities,cheats,ARRAY_SIZE(cheats));
+    for(int i=0;i<cheatCount;++i)
+    {
+        auto const &row=*cheats[i];
+        switch(row.id)
+        {
+            case AndroidCheat::GodMode: swAndroidCheats[i]=SW_Option(row.label,SW_OPT_CHEAT_GOD);break;
+            case AndroidCheat::NoClip: swAndroidCheats[i]=SW_Option(row.label,SW_OPT_CHEAT_CLIP);break;
+            case AndroidCheat::FullMap: swAndroidCheats[i]=SW_Option(row.label,SW_OPT_CHEAT_MAP);break;
+            case AndroidCheat::AllWeapons: swAndroidCheats[i]=SW_Option(row.label,0);swAndroidCheats[i].custom=SW_GrantWeapons;break;
+            case AndroidCheat::ItemsWeaponsKeys: swAndroidCheats[i]=SW_Option(row.label,0);swAndroidCheats[i].custom=SW_GrantItems;break;
+            default: swAndroidCheats[i]={};break;
+        }
+    }
+    swAndroidCheats[cheatCount]={};
+    if(swCheatsGroup.cursor>=cheatCount)swCheatsGroup.cursor=0;
     swAndroidTouchSetup[0]=SW_Link("Sensitivity",&swSensGroup);
     swAndroidTouchSetup[1]=SW_Option("Arrange controls",0);
     swAndroidTouchSetup[1].custom=SW_OpenControlLayout;
@@ -862,8 +896,9 @@ static bool SW_CommonStep(MenuGroup *group,MenuItem &item,int delta)
         case SW_OPT_RESET: polymer_resetMenuDefaults();break;
         case SW_OPT_RUN: case SW_OPT_STRAFE: case SW_OPT_LOOK: case SW_OPT_TURN: SW_MenuSensitivity(tag-SW_OPT_RUN,delta);return true;
         case SW_OPT_INVERT: gs.MouseInvert=!gs.MouseInvert;buttonsettings[btn_mouse_invert]=gs.MouseInvert;break;
-        case SW_OPT_CHEAT_GOD: return SW_InvokeCheat(GodCheat);
-        case SW_OPT_CHEAT_CLIP: return SW_InvokeCheat(ClipCheat);
+        case SW_OPT_CHEAT_GOD: return SW_InvokeCheat(AndroidCheat::GodMode);
+        case SW_OPT_CHEAT_CLIP: return SW_InvokeCheat(AndroidCheat::NoClip);
+        case SW_OPT_CHEAT_MAP: return SW_InvokeCheat(AndroidCheat::FullMap);
 #if DIAGNOSTICS
         case SW_OPT_DIAG: AndroidSetDiagnostics(!AndroidDiagnosticsEnabled());return true;
 #endif
@@ -2019,7 +2054,7 @@ MNU_OrderCustom(UserCall call, MenuItem *item)
             " Charlie Wiederhold",
             " Gennadii \"termit\" Potapov",
             " Mitchell \"mjr4077au\" Richters",
-            " Par \"Parkar\" Karlsson", // "Pär \"Parkar\" Karlsson",
+            " Par \"Parkar\" Karlsson", // "PГ¤r \"Parkar\" Karlsson",
             " Sergei Shubin",
             " \"tmyqlfpir\"",
             "-",
@@ -4936,6 +4971,7 @@ static const char *SW_ListValue(MenuGroup *group,const MenuItem &item, char (&bu
         case SW_OPT_INVERT:return gs.MouseInvert?"ON":"OFF";
         case SW_OPT_CHEAT_GOD:return SW_CanCheat()?(GodMode?"ON":"OFF"):nullptr;
         case SW_OPT_CHEAT_CLIP:return SW_CanCheat()?(TEST(Player[myconnectindex].Flags,PF_CLIP_CHEAT)?"ON":"OFF"):nullptr;
+        case SW_OPT_CHEAT_MAP:return SW_CanCheat()?(!automapping?"ON":"OFF"):nullptr;
 #if DIAGNOSTICS
         case SW_OPT_DIAG:return AndroidDiagnosticsEnabled()?"ON":"OFF";
 #endif

@@ -1,0 +1,105 @@
+--- a/source/exhumed/src/menu.cpp
++++ b/source/exhumed/src/menu.cpp
+@@ -1,10 +1,12 @@
+ #include "android_runtime_options.h"
+ #include "android_menu_video_settings.h"
++#include "android_cheats.h"
+ #include "osdcmds.h"
+ extern "C" void AndroidShowKeyboard(int);
+ extern "C" void AndroidOpenControlLayout();
+ extern void DoCredits();
+ extern void UpdateScreenSize();
++extern int lLocalCodes; // native deferred cheat button mailbox (exhumed.cpp)
+ //-------------------------------------------------------------------------
+ /*
+ Copyright (C) 2010-2019 EDuke32 developers and contributors
+@@ -2247,3 +2249,65 @@
++static constexpr AndroidCheatMask ExhumedCheatCapabilities = AndroidCheatBit(AndroidCheat::GodMode)
++    | AndroidCheatBit(AndroidCheat::NoClip) | AndroidCheatBit(AndroidCheat::AllWeapons)
++    | AndroidCheatBit(AndroidCheat::AllKeys) | AndroidCheatBit(AndroidCheat::Inventory)
++    | AndroidCheatBit(AndroidCheat::FullMap);
++static constexpr int ExhumedDeferredCheatBits = kButtonCheatGodMode | kButtonCheatGuns
++    | kButtonCheatKeys | kButtonCheatItems;
++static bool ExhumedCheatDeferred(AndroidCheat id)
++{
++    return id==AndroidCheat::GodMode || id==AndroidCheat::AllWeapons
++        || id==AndroidCheat::AllKeys || id==AndroidCheat::Inventory;
++}
++static bool ExhumedCanCheat(bool inLevel)
++{
++    return inLevel && !bInDemo && !nNetPlayerCount && nTotalPlayers<=1;
++}
++static bool ExhumedCheatAllowed(void *context,AndroidCheat id)
++{
++    if(!ExhumedCanCheat(*static_cast<bool *>(context)))return false;
++    // The native simulation consumes one queued cheat per tick (else-if).
++    // Do not queue a second deferred action until the player resumes play.
++    return !ExhumedCheatDeferred(id) || !(lLocalCodes & ExhumedDeferredCheatBits);
++}
++static bool ExhumedCheatExecute(void *,AndroidCheat id)
++{
++    switch(id)
++    {
++        case AndroidCheat::GodMode: OSD_Dispatch("god");return true;
++        case AndroidCheat::NoClip: OSD_Dispatch("noclip");return true;
++        case AndroidCheat::AllWeapons: DoPassword(2);return true;
++        case AndroidCheat::AllKeys: DoPassword(5);return true;
++        case AndroidCheat::Inventory: DoPassword(9);return true;
++        case AndroidCheat::FullMap: DoPassword(8);return true;
++        default:return false;
++    }
++}
++static const char *ExhumedCheatValue(AndroidCheat id)
++{
++    if(ExhumedCheatDeferred(id) && (lLocalCodes & ExhumedDeferredCheatBits))return "PENDING";
++    if(id==AndroidCheat::NoClip)return bSlipMode?"ON":"OFF";
++    // Positive invincibility is a timed item effect, not permanent Deity mode.
++    if(id==AndroidCheat::GodMode && (unsigned)nLocalPlayer<kMaxPlayers)
++        return PlayerList[nLocalPlayer].invincibility<0?"ON":"OFF";
++    return nullptr;
++}
++static void RunCheatsPage(bool inLevel)
++{
++    if(!ExhumedCanCheat(inLevel))
++    {
++        char const *const unavailable[]={"START A SINGLE PLAYER GAME","BACK"};
++        ChoosePage("CHEATS",unavailable,ARRAY_SIZE(unavailable));
++        return;
++    }
++    const AndroidCheatDescriptor *rows[AndroidCheatCount]{};
++    char const *labels[AndroidCheatCount+1]{},*values[AndroidCheatCount+1]{};
++    int const count=AndroidCheatRows(ExhumedCheatCapabilities,rows,ARRAY_SIZE(rows));
++    for(int i=0;i<count;++i){labels[i]=rows[i]->label;values[i]=ExhumedCheatValue(rows[i]->id);}
++    labels[count]="BACK";
++    int const choice=ChoosePage("CHEATS",labels,count+1,values);
++    if(choice>=0 && choice<count)
++        AndroidCheatInvoke(ExhumedCheatCapabilities,rows[choice]->id,&inLevel,ExhumedCheatAllowed,ExhumedCheatExecute);
++}
++
+ void RunOptionsPage(bool inLevel)
+ {
+     int count;
+@@ -2310,22 +2374,7 @@
+             }
+             case AndroidMenuItem::Sound: RunSoundPage(); break;
+             case AndroidMenuItem::TouchSetup: AndroidOpenControlLayout(); break;
+-            case AndroidMenuItem::Cheats:
+-            {
+-                char const *const cheats[] = { "GOD MODE", "NO CLIPPING", "BACK" };
+-                if (inLevel && !bInDemo && !nNetPlayerCount && nTotalPlayers <= 1)
+-                {
+-                    int const choice = ChoosePage("CHEATS", cheats, ARRAY_SIZE(cheats));
+-                    if (choice == 0) OSD_Dispatch("god");
+-                    else if (choice == 1) OSD_Dispatch("noclip");
+-                }
+-                else
+-                {
+-                    char const *const unavailable[] = { "START A SINGLE PLAYER GAME", "BACK" };
+-                    ChoosePage("CHEATS", unavailable, ARRAY_SIZE(unavailable));
+-                }
+-                break;
+-            }
++            case AndroidMenuItem::Cheats: RunCheatsPage(inLevel);break;
+             default: break;
+         }
+     }
