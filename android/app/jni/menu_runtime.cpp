@@ -1,4 +1,5 @@
 #include "android_menu_runtime.h"
+#include "android_cheats.h"
 
 #include <algorithm>
 #include <atomic>
@@ -115,6 +116,60 @@ const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count)
 
     *count = 0;
     return nullptr;
+}
+
+namespace
+{
+using Cheat = AndroidCheat;
+constexpr AndroidCheatDescriptor cheatRows[] = {
+    {Cheat::GodMode, "GOD MODE", true},
+    {Cheat::NoClip, "NO CLIP", true},
+    {Cheat::AllWeapons, "ALL WEAPONS", false},
+    {Cheat::FullAmmo, "FULL AMMO", false},
+    {Cheat::UnlimitedAmmo, "UNLIMITED AMMO", true},
+    {Cheat::FullHealth, "FULL HEALTH", false},
+    {Cheat::FullArmor, "FULL ARMOR", false},
+    {Cheat::AllKeys, "ALL KEYS", false},
+    {Cheat::Inventory, "INVENTORY", false},
+    {Cheat::FullMap, "FULL MAP", true},
+    {Cheat::FreezeAI, "FREEZE AI", true},
+    {Cheat::Everything, "GIVE EVERYTHING", false},
+    {Cheat::ItemsWeaponsKeys, "ITEMS, WEAPONS, KEYS", false},
+};
+static_assert(sizeof(cheatRows) / sizeof(cheatRows[0]) == AndroidCheatCount,
+              "Every shared semantic cheat must have exactly one descriptor");
+constexpr bool orderedCheatRows()
+{
+    for (int i = 0; i < AndroidCheatCount; ++i)
+        if (static_cast<int>(cheatRows[i].id) != i) return false;
+    return true;
+}
+static_assert(orderedCheatRows(), "Shared cheat row order and semantic IDs must agree");
+}
+
+const AndroidCheatDescriptor *AndroidCheatGet(AndroidCheat id)
+{
+    return AndroidCheatBit(id) ? &cheatRows[static_cast<unsigned>(id)] : nullptr;
+}
+
+int AndroidCheatRows(AndroidCheatMask supported, const AndroidCheatDescriptor **rows, int capacity)
+{
+    if (!rows || capacity <= 0) return 0;
+    int count = 0;
+    for (auto const &row : cheatRows)
+        if (supported & AndroidCheatBit(row.id))
+        {
+            rows[count++] = &row;
+            if (count == capacity) break;
+        }
+    return count;
+}
+
+bool AndroidCheatInvoke(AndroidCheatMask supported, AndroidCheat id, void *context,
+                        AndroidCheatAllowed allowed, AndroidCheatExecute execute)
+{
+    return (supported & AndroidCheatBit(id)) && allowed && execute &&
+           allowed(context, id) && execute(context, id);
 }
 
 const char *AndroidMenuTextureFilterName(int index)
