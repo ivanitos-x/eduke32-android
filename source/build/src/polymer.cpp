@@ -208,8 +208,6 @@ constexpr const GLbitfield prindexringmapflags = GL_MAP_WRITE_BIT | GL_MAP_PERSI
 _prbucket *prbuckethead;
 int32_t    prcanbucket;
 
-static bool prdidsky;
-
 #ifdef __ANDROID__
 // Keep a program bound between world surfaces. GL4ES otherwise switches back
 // to its fixed-function pipeline after every polygon, then immediately returns
@@ -458,6 +456,13 @@ int32_t         globaloldoverridematerial;
 
 int32_t         rotatespritematerialbits;
 
+// The persistent sky selection belongs to the main view, not a linked capture.
+static bool     prdidsky;
+static int16_t  cursky;
+static char     curskypal;
+static int8_t   curskyshade;
+static float    curskyangmul = 1;
+
 // RENDER TARGETS
 _prrt           *prrts;
 #ifdef __ANDROID__
@@ -473,6 +478,40 @@ struct LinkedRoomTarget
     uint32_t lastAllocation;
     bool hasSurface, hasOpaque, ready;
 };
+// A linked view may select a different panorama while drawing its destination.
+// Keep that selection local to the successful capture; indoor main views reuse
+// their previous sky, so leaking the destination sky changes the main view.
+static bool androidSkyShadeSet;
+static bool androidHasCeilingSky;
+static uint8_t androidSkyXPanning, androidSkyYPanning;
+struct LinkedSkySelection
+{
+    int16_t tile;
+    char pal;
+    int8_t shade;
+    float angleMultiplier;
+    bool shadeSet, hasCeiling, didSky;
+    uint8_t xpanning, ypanning;
+};
+static LinkedSkySelection linkedParentSky;
+static void polymer_saveLinkedSky()
+{
+    linkedParentSky = { cursky, curskypal, curskyshade, curskyangmul,
+                        androidSkyShadeSet, androidHasCeilingSky, prdidsky,
+                        androidSkyXPanning, androidSkyYPanning };
+}
+static void polymer_restoreLinkedSky()
+{
+    cursky = linkedParentSky.tile;
+    curskypal = linkedParentSky.pal;
+    curskyshade = linkedParentSky.shade;
+    curskyangmul = linkedParentSky.angleMultiplier;
+    androidSkyShadeSet = linkedParentSky.shadeSet;
+    androidHasCeilingSky = linkedParentSky.hasCeiling;
+    prdidsky = linkedParentSky.didSky;
+    androidSkyXPanning = linkedParentSky.xpanning;
+    androidSkyYPanning = linkedParentSky.ypanning;
+}
 struct LinkedRoomSurface { uint8_t target, alpha; bool opaque; }; // Target index plus one.
 // Wall views never borrow a floor/ceiling capture, even on allocation failure.
 #ifdef EDUKE_ANDROID_VOIDSW
@@ -498,6 +537,7 @@ static void polymer_freeLinkedTarget(LinkedRoomTarget &target, bool idle);
 static void polymer_restoreLinkedParent()
 {
     glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, linkedRoomParent);
+    polymer_restoreLinkedSky();
 #ifdef EDUKE_ANDROID_VOIDSW
     if (linkedRoomCapture >= kPolymerLinkedWaterViews)
         glDepthMask(linkedWallDepthWrite);
@@ -548,6 +588,7 @@ static bool polymer_linkedViewBeginSlot(int slot)
 {
     auto &target = linkedRoomTargets[slot];
     if (linkedRoomCapture >= 0 || !target.hasSurface || !polymer_prepareLinkedTarget(target)) return false;
+    polymer_saveLinkedSky();
     glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT,&linkedRoomParent);
     glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, target.texture.fbo);
     linkedRoomCapture = slot;
@@ -681,13 +722,7 @@ static int16_t androidSectorMaskCounts[ARRAY_SIZE(mirrors) + 1];
 
 TESStesselator*  prtess;
 
-static int16_t  cursky;
-static char     curskypal;
-static int8_t   curskyshade;
 #ifdef __ANDROID__
-static bool androidSkyShadeSet;
-static bool androidHasCeilingSky;
-static uint8_t androidSkyXPanning, androidSkyYPanning;
 #if defined(EDUKE_ANDROID_VOIDSW) && DIAGNOSTICS
 static SWSkyTraceGate swSkyTraceGate[3];
 static SWSkyRoute swSkyFallbackRoute=SWSkyRoute::Planner;
@@ -702,7 +737,6 @@ static inline void androidSelectArtSky(int16_t picnum, uint8_t pal, int8_t shade
     androidSkyYPanning = ypanning;
 }
 #endif
-static float    curskyangmul = 1;
 
 _pranimatespritesinfo asi;
 

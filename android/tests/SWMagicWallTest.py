@@ -102,6 +102,7 @@ struct _prplane {struct {unsigned mirrormap; uint8_t diffusemodulation[4];} mate
 fixture += section(engine,'int32_t wallvisible(', '\n}') + '\n}\n'
 
 fixture += section(poly,'struct WaterScreenBounds','void polymer_linkedWaterVisibility(')
+fixture += section(poly,'// The persistent sky selection','// RENDER TARGETS')
 fixture += section(poly,'struct LinkedRoomTarget','\n#endif\n\n// CONTROL')
 fixture += r'''
 static void polymer_freeLinkedTarget(LinkedRoomTarget &t,bool idle){assert(idle);t={};}

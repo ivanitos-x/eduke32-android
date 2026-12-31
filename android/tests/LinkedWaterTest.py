@@ -16,6 +16,7 @@ ndk = Path(sys.argv[2]).resolve()
 root = Path(__file__).resolve().parents[2]
 polymer=(root / 'source/build/src/polymer.cpp').read_text(encoding='utf-8')
 traversal=polymer[polymer.index('struct WaterScreenBounds'):polymer.index('\n#endif',polymer.index('coverage[s] = visible[s]'))]
+sky_state=polymer[polymer.index("// The persistent sky selection"):polymer.index("// RENDER TARGETS",polymer.index("// The persistent sky selection"))]
 targets=polymer[polymer.index('struct LinkedRoomTarget'):polymer.index('\n#endif\n\n// CONTROL')]
 projection=polymer[polymer.index('static float polymer_verticalFov'):polymer.index('void                polymer_setaspect')]
 shear=(root / 'source/build/src/polymer_android_shear.h').read_text().split('// Eye space', 1)[1]
@@ -261,7 +262,7 @@ with tempfile.TemporaryDirectory(prefix='water-host-') as name:
     p=Path(name)
     harness_setup, harness_checks = checks.split('void exercise', 1)
     (p/'test.cpp').write_text(
-        stub + data + projection + shear + targets + traversal
+        stub + data + projection + shear + sky_state + targets + traversal
         + harness_setup + draw + '\nvoid exercise' + harness_checks
     )
     (p/'crt.def').write_text('LIBRARY msvcrt.dll\nEXPORTS\natan2\natan\ntan\nasin\nsin\ncos\nsqrt\nmemset\n')
