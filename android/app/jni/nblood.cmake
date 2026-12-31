@@ -2245,6 +2245,27 @@ void polymer_setrorcallback(BloodPortalCallback callback) { bloodPortalCallback 
     string(REPLACE "${kvx_cleanup}" "${kvx_cleanup_shared}" voxel_contents "${voxel_contents}")
 
     set(voxel_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-voxmodel.cpp")
+    # Share the source-identical file loader/free without sharing mutable
+    # model state across DSOs. RFF retains its native no-cache conversion path.
+    string(FIND "${voxel_contents}" "void voxfree(voxmodel_t *m)" voxel_lifecycle_begin)
+    string(FIND "${voxel_contents}" "voxmodel_t *loadkvxfrombuf(" voxel_lifecycle_end)
+    if(voxel_lifecycle_begin LESS 0 OR voxel_lifecycle_end LESS_EQUAL voxel_lifecycle_begin)
+        message(FATAL_ERROR "Missing pinned NBlood voxel model lifecycle")
+    endif()
+    math(EXPR voxel_lifecycle_length "${voxel_lifecycle_end}-${voxel_lifecycle_begin}")
+    string(SUBSTRING "${voxel_contents}" ${voxel_lifecycle_begin} ${voxel_lifecycle_length} voxel_lifecycle)
+    string(SHA256 voxel_lifecycle_hash "${voxel_lifecycle}")
+    if(NOT voxel_lifecycle_hash STREQUAL "063077317c5d542e1d79f3bfdd7bb90fd7c95809a2e8ea526b0fe26c3e1376c9")
+        message(FATAL_ERROR "Revalidate NBlood voxel model lifecycle before sharing")
+    endif()
+    string(REPLACE "${voxel_lifecycle}" "#include \"${EDUKE_ROOT}/source/build/include/voxel_model_lifecycle.inc\"\n\n"
+        voxel_contents "${voxel_contents}")
+    # kvx_cleanup_shared has already passed the exact pinned buffer cleanup hash.
+    string(REPLACE "${kvx_cleanup_shared}" [=[    voxmodel_t *const vm = vox2poly();
+    voxelFinalizeLoadedModel(vm, 1);
+    voxelResetLoadScratch();
+    return vm;]=] voxel_contents "${voxel_contents}")
+
     file(CONFIGURE OUTPUT "${voxel_generated}" CONTENT "${voxel_contents}" @ONLY)
     set_property(SOURCE "${voxel_generated}" APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_VOXEL_BITMAP=1 EDUKE_SHARED_VOXEL_FACES=1 EDUKE_SHARED_VOXEL_MESH=1)
     target_sources(nblood PRIVATE "${voxel_generated}")
