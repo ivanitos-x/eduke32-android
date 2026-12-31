@@ -13,11 +13,26 @@ struct BloodEmission
     int range;
     int color;
     bool atTop;
+    // Optional art-relative anchor, used only for verified lantern heads.
+    int anchorRow = 0, anchorHeight = 0;
 };
+
+static inline int32_t bloodEmissionLightZ(BloodEmission const &emission, int32_t top, int32_t bottom, bool yflip)
+{
+    if (emission.anchorHeight > 0)
+    {
+        if (bottom <= top) return top;
+        int const row = yflip ? emission.anchorHeight - emission.anchorRow : emission.anchorRow;
+        // Widen both subtraction and interpolation, then stay within the extents.
+        return int32_t(int64_t(top) + (int64_t(bottom) - top) * row / emission.anchorHeight);
+    }
+    return emission.atTop ? top : top + (bottom-top)/2;
+}
 
 static inline BloodEmission bloodEmission(int stat, int type, int tile, bool enabled)
 {
     constexpr int flame = 144 | (64 << 8) | (24 << 16);
+    constexpr int lantern = 144 | (120 << 8) | (64 << 16); // Warm enclosed glass.
     if (stat == kStatDecoration)
     {
         if (!enabled) return {};
@@ -30,6 +45,9 @@ static inline BloodEmission bloodEmission(int stat, int type, int tile, bool ena
             case 580: case 584: // LIGHTER1/2
                 return {true, 640, flame, true};
             case 938: return {true, 320, flame, true}; // LIGHT4
+            // Let the bright glass retain its native palette/shaft shade. Only add world light.
+            case 640: return {false, 640, lantern, false, 12, 75}; // Pole lantern.
+            case 641: return {false, 640, lantern, false, 118, 128}; // Same lamp head on chain.
             case 601: case 1701: return {true, 0, 0, false}; // skull, vase
             case 2101: case 3566: case 3533: return {true, 768, flame, false};
         }

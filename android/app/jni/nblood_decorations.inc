@@ -25,7 +25,7 @@ if (pSprite->statnum == kStatDecoration)
         clearDecoration();
         return;
     }
-    int const z = clamp(emission.atTop ? top : top + (bottom-top)/2, ceiling+1, floor-1);
+    int const z = clamp(bloodEmissionLightZ(emission, top, bottom, (pSprite->cstat & CSTAT_SPRITE_YFLIP) != 0), ceiling+1, floor-1);
     int const firstWall = sector[sect].wallptr, wallCount = sector[sect].wallnum;
     bool validBoundaries = firstWall >= 0 && wallCount > 0 && int64_t(firstWall)+wallCount <= numwalls;
     for (int i=0;validBoundaries && i<wallCount;++i)

@@ -36,4 +36,47 @@ int main()
     static_assert(!bloodTorchSpot(0, 564, 0, [](int, int) { return false; }).offset);
     static_assert(!bloodTorchSpot(kDecorationCandle, 570, 0, open).offset);
     static_assert(!bloodTorchSpot(0, 938, 0, open).offset);
+    // Only the two verified lit lanterns gain the point-emission binding.
+    for (int tile : {638,639,642,643,644})
+    {
+        auto adjacent = bloodEmission(kStatDecoration,0,tile,true);
+        assert(!adjacent.bright && !adjacent.range);
+    }
+    for (int tile : {640,641})
+    {
+        auto lit = bloodEmission(kStatDecoration,0,tile,true);
+        assert(!lit.bright && lit.range == 640 && lit.color == (144 | (120 << 8) | (64 << 16)));
+        assert(!bloodEmission(kStatDecoration,0,tile,false).range);
+        assert(!bloodEmission(kStatDecoration,0,tile,false).bright);
+        assert(!bloodEmission(kStatDecoration,416,tile,true).range);
+        assert(!bloodEmission(kStatTrap,416,tile,true).range);
+        assert(!bloodEmission(kStatFX,0,tile,true).bright);
+        assert(!bloodTorchSpot(0,tile,0,open).offset);
+    }
+    auto pole = bloodEmission(kStatDecoration,0,640,true);
+    auto chain = bloodEmission(kStatDecoration,0,641,true);
+    // At repeat 64 the Build sprite Z spans 256 units per art row.
+    int32_t const poleTop=-31488, poleBottom=-12288;
+    assert(bloodEmissionLightZ(pole,poleTop,poleBottom,false)==poleTop + 12*256);
+    assert(bloodEmissionLightZ(pole,poleTop,poleBottom,true)==poleBottom - 12*256);
+    assert(bloodEmissionLightZ(chain,-1024,31744,false)==-1024 + 118*256);
+    assert(bloodEmissionLightZ(chain,-1024,31744,true)==31744 - 118*256);
+    for (auto lit : {pole,chain})
+    {
+        assert(bloodEmissionLightZ(lit,INT32_MIN,INT32_MAX,false) > INT32_MIN);
+        assert(bloodEmissionLightZ(lit,INT32_MIN,INT32_MAX,false) < INT32_MAX);
+        assert(bloodEmissionLightZ(lit,INT32_MIN,INT32_MAX,true) > INT32_MIN);
+        assert(bloodEmissionLightZ(lit,INT32_MIN,INT32_MAX,true) < INT32_MAX);
+        assert(bloodEmissionLightZ(lit,10,9,false)==10);
+        assert(bloodEmissionLightZ(lit,1,1,true)==1);
+    }
+    // No new positioning rule for any prior point/torch sprite.
+    for (int tile : {560,564,580,584,938,2101,3566,3533})
+    {
+        auto lit = bloodEmission(kStatDecoration,0,tile,true);
+        assert(!lit.anchorHeight);
+        for (bool flipped : {false,true})
+            assert(bloodEmissionLightZ(lit,-150,150,flipped)==(lit.atTop?-150:0));
+    }
+
 }
