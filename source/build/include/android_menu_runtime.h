@@ -34,7 +34,7 @@ inline bool AndroidGameSetupRuntimeVisible(AndroidMenuItem item,bool interactive
 
 // Stable Android renderer protocol: id 1 is reserved for the 16-bit mode.
 struct AndroidMenuRendererChoice { int protocol; const char *title, *upperTitle; };
-inline constexpr AndroidMenuRendererChoice AndroidMenuRenderers[] = {
+static constexpr AndroidMenuRendererChoice AndroidMenuRenderers[] = {
     {0, "Classic", "CLASSIC"},
     {2, "Polymost", "POLYMOST"},
     {3, "Polymer", "POLYMER"},
