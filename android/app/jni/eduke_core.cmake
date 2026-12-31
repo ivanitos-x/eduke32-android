@@ -299,3 +299,8 @@ set_property(SOURCE "${EDUKE_ROOT}/source/imgui/src/imgui_draw.cpp" APPEND PROPE
 target_sources(eduke_core PRIVATE core_sector_graph.cpp core_engine_lookup.cpp core_legacy_map_records.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/engine.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_ENGINE_LOOKUP=1 EDUKE_SHARED_LEGACY_MAP_RECORDS=1)
+
+# Cold WAV header parsing; voice state and sample delivery remain local.
+target_sources(eduke_core PRIVATE core_wav_metadata.cpp)
+set_property(SOURCE "${EDUKE_ROOT}/source/audiolib/src/formats.cpp"
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_WAV_METADATA=1)

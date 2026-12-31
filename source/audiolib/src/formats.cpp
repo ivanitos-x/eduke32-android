@@ -29,6 +29,9 @@
 #include "multivoc.h"
 #include "pitch.h"
 #include "pragmas.h"
+#if defined(__ANDROID__) && defined(EDUKE_SHARED_WAV_METADATA)
+#include "android_wav_metadata.h"
+#endif
 
 static playbackstatus MV_GetNextWAVBlock(VoiceNode *voice)
 {
@@ -355,6 +358,15 @@ int MV_PlayWAV(char *ptr, uint32_t length, int loopstart, int loopend, int pitch
     if (!MV_Installed)
         return MV_Error;
 
+#if defined(__ANDROID__) && defined(EDUKE_SHARED_WAV_METADATA)
+    AndroidWavMetadata metadata{};
+    if (!AndroidWavParseMetadata(ptr, length, &metadata))
+        return MV_SetErrorCode(MV_InvalidFile);
+    riff_header riff{}; riff.format_size=metadata.formatSize;
+    format_header format{}; format.nChannels=metadata.channels; format.nBitsPerSample=metadata.bits;
+    format.nSamplesPerSec=metadata.samplesPerSec;
+    data_header data{}; data.size=metadata.dataSize;
+#else
     riff_header   riff;
     memcpy(&riff, ptr, sizeof(riff_header));
     riff.file_size   = B_LITTLE32(riff.file_size);
@@ -380,6 +392,8 @@ int MV_PlayWAV(char *ptr, uint32_t length, int loopstart, int loopend, int pitch
     if (format.wFormatTag != 1 || (format.nChannels != 1 && format.nChannels != 2) ||
         ((format.nBitsPerSample != 8) && (format.nBitsPerSample != 16)) || memcmp(data.DATA, "data", 4) != 0)
         return MV_SetErrorCode(MV_InvalidFile);
+
+#endif
 
     // Request a voice from the voice pool
 
