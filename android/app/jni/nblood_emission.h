@@ -5,8 +5,8 @@
 #include <limits>
 
 // Native Blood art IDs. Fullbright is independent of a world light.
-// Ranges are in Build units. Small decorative lights use a shorter reach
-// than the 1024-unit BloodCM flare. Never treat switch/trap art as a lamp.
+// Ranges are in Build units. Small flames retain their short reach; enclosed
+// lanterns illuminate a broader area. Never treat switch/trap art as a lamp.
 struct BloodEmission
 {
     bool bright;
@@ -46,8 +46,8 @@ static inline BloodEmission bloodEmission(int stat, int type, int tile, bool ena
                 return {true, 640, flame, true};
             case 938: return {true, 320, flame, true}; // LIGHT4
             // Let the bright glass retain its native palette/shaft shade. Only add world light.
-            case 640: return {false, 640, lantern, false, 12, 75}; // Pole lantern.
-            case 641: return {false, 640, lantern, false, 118, 128}; // Same lamp head on chain.
+            case 640: return {false, 1920, lantern, false, 12, 75}; // Pole lantern.
+            case 641: return {false, 1920, lantern, false, 118, 128}; // Same lamp head on chain.
             case 601: case 1701: return {true, 0, 0, false}; // skull, vase
             case 2101: case 3566: case 3533: return {true, 768, flame, false};
         }

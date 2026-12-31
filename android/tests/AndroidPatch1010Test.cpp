@@ -45,10 +45,14 @@ int main()
     for (int tile : {640,641})
     {
         auto lit = bloodEmission(kStatDecoration,0,tile,true);
-        assert(!lit.bright && lit.range == 640 && lit.color == (144 | (120 << 8) | (64 << 16)));
+        assert(!lit.bright && lit.range == 1920 && lit.color == (144 | (120 << 8) | (64 << 16)));
         assert(!bloodEmission(kStatDecoration,0,tile,false).range);
         assert(!bloodEmission(kStatDecoration,0,tile,false).bright);
         assert(!bloodEmission(kStatDecoration,416,tile,true).range);
+        assert(bloodEmission(kStatDecoration,kDecorationTorch,tile,true).range == 640);
+        assert(bloodEmission(kStatDecoration,kDecorationCandle,tile,true).range == 320);
+        assert(!bloodEmission(kStatDecoration,kDecorationTorch,tile,false).range);
+        assert(!bloodEmission(kStatDecoration,kDecorationCandle,tile,false).range);
         assert(!bloodEmission(kStatTrap,416,tile,true).range);
         assert(!bloodEmission(kStatFX,0,tile,true).bright);
         assert(!bloodTorchSpot(0,tile,0,open).offset);
@@ -75,6 +79,8 @@ int main()
     {
         auto lit = bloodEmission(kStatDecoration,0,tile,true);
         assert(!lit.anchorHeight);
+        assert(lit.range == (tile == 938 ? 320 : (tile == 2101 || tile == 3566 || tile == 3533) ? 768 : 640));
+        assert(lit.color == (144 | (64 << 8) | (24 << 16)));
         for (bool flipped : {false,true})
             assert(bloodEmissionLightZ(lit,-150,150,flipped)==(lit.atTop?-150:0));
     }
