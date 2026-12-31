@@ -167,7 +167,7 @@ def current_main_objects(rows):
 
 
 def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=False, check_files=False,
-                  session_stage=None, legacy_reference=None, menu_stage=None):
+                  session_stage=None, legacy_reference=None, menu_stage=None, art_metadata_stage=None):
     """Return a deterministic summary; never rewrite the supplied token sequence.
 
     sources: optional object-path -> compile source map, for Release planned
@@ -285,6 +285,16 @@ def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=Fals
             if source_map.get(norm(menu))!=expected_src:
                 raise ValueError(f'{game}: stale menu source; expected {expected_src}')
         routes['menu']=norm(menu)
+    if art_metadata_stage is not None:
+        tile=unique(('tiles.cpp.o',))
+        expected=norm(art_metadata_stage)+'/legacy-art-metadata/tiles.cpp.o'
+        if sources is not None:
+            # Release uses its existing current-main tiles policy, not Debug archive.
+            row,=[r for r in rows if source_path(r['file'])=='build/src/tiles.cpp' and '/cmakefiles/main.dir/' in object_from_row(r)]
+            expected=object_from_row(row)
+        if norm(tile)!=expected:
+            raise ValueError(f'{game}: stale ART metadata object {tile}; expected {expected}')
+        routes['art_metadata']=norm(tile)
     if check_files:
         missing=[p for p in paths if not Path(p).is_file()]
         if missing:raise ValueError(f'{game}: missing link inputs: {missing}')
@@ -308,6 +318,7 @@ def main():
     p.add_argument('--session-stage',type=Path,help='Approved stage owning bootstrap and group scanner objects')
     p.add_argument('--legacy-reference',type=Path,help='Pinned reference root for Release scanner/menu source')
     p.add_argument('--menu-stage',type=Path,help='Approved stage owning the generated legacy menu object')
+    p.add_argument('--art-metadata-stage',type=Path,help='Approved stage owning the historical ART metadata object')
     opt=p.parse_args()
     sources=None
     if opt.manifest:
@@ -315,7 +326,7 @@ def main():
         sources={opt.manifest.parent/k:v['source'] for k,v in manifest.items()}
     summary=validate_plan(opt.game,split_quoted(opt.rsp.read_text()),json.loads(opt.commands.read_text()),
                           library_dir(opt.commands),sources=sources,planned=opt.planned,check_files=opt.check_files,
-                          session_stage=opt.session_stage,legacy_reference=opt.legacy_reference,menu_stage=opt.menu_stage)
+                          session_stage=opt.session_stage,legacy_reference=opt.legacy_reference,menu_stage=opt.menu_stage,art_metadata_stage=opt.art_metadata_stage)
     print(json.dumps(summary,sort_keys=True))
 
 if __name__=='__main__':main()

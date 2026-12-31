@@ -184,6 +184,10 @@ def main():
                 # Release already uses the current direct-main DEF parser; retain
                 # its existing compile policy even when fed a staged Debug RSP.
                 result.append(obj(row_for("defs.cpp",suffix="/source/build/src/defs.cpp")));continue
+            if old.parent.name == "legacy-art-metadata" and name == "tiles.cpp.o":
+                # Release already compiles current-main tiles (including ART metadata);
+                # never link the specialized historical Debug object here.
+                result.append(obj(row_for("tiles.cpp",suffix="/source/build/src/tiles.cpp")));continue
             if name in special:
                 result.append(obj(row_for(special[name])));continue
             stem=name[:-2]
