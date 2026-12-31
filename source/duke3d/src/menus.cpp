@@ -242,6 +242,9 @@ static MenuFont_t &MF_SaveSlot = MF_Minifont;
 #else
 #include "android_menu_navigation.h"
 #endif
+#ifdef __ANDROID__
+#include "android_menu_mouse_sensitivity.h"
+#endif
 #include "android_death_prompt.h"
 
 static MenuMenuFormat_t MMF_Top_Main =             { {  MENU_MARGIN_CENTER<<16, 55<<16, }, -(170<<16) };
@@ -984,7 +987,11 @@ static MenuEntry_t *MEL_MOUSESETUPBTNS[ARRAY_SIZE(MenuMouseData)];
 
 static MenuLink_t MEO_MOUSESETUP_BTNS = { MENU_MOUSEBTNS, MA_Advance, };
 static MenuEntry_t ME_MOUSESETUP_BTNS = MAKE_MENUENTRY( "Button assignment", &MF_Redfont, &MEF_BigOptionsRtSections, &MEO_MOUSESETUP_BTNS, Link );
+#ifdef __ANDROID__
+static MenuRangeFloat_t MEO_MOUSESETUP_SENSITIVITY = MAKE_MENURANGE( &CONTROL_MouseSensitivity, &MF_Redfont, 1.f, 50.f, 50.f, 50, DisplayTypeInteger|EnforceIntervals );
+#else
 static MenuRangeFloat_t MEO_MOUSESETUP_SENSITIVITY = MAKE_MENURANGE( &CONTROL_MouseSensitivity, &MF_Redfont, 1.f, 50.f, 50.f, 100, DisplayTypeInteger|EnforceIntervals );
+#endif
 static MenuEntry_t ME_MOUSESETUP_SENSITIVITY = MAKE_MENUENTRY( "Sensitivity:", &MF_Redfont, &MEF_BigOptionsRtSections, &MEO_MOUSESETUP_SENSITIVITY, RangeFloat );
 
 #ifndef EDUKE32_RETAIL_MENU
@@ -998,11 +1005,26 @@ static MenuEntry_t ME_MOUSESETUP_MOUSEAIMING = MAKE_MENUENTRY( "Vertical aiming:
 static MenuOption_t MEO_MOUSESETUP_INVERT = MAKE_MENUOPTION( &MF_Redfont, &MEOS_YesNo, &ud.mouseflip );
 static MenuEntry_t ME_MOUSESETUP_INVERT = MAKE_MENUENTRY( "Inverted aiming:", &MF_Redfont, &MEF_BigOptionsRtSections, &MEO_MOUSESETUP_INVERT, Option );
 
+#ifdef __ANDROID__
+static MenuRangeFloat_t MEO_MOUSESETUP_XSENSITIVITY = MAKE_MENURANGE( &CONTROL_MouseAxesSensitivity[0], &MF_Redfont, 0.f, 50.f, 50.f, 51, DisplayTypeInteger|EnforceIntervals );
+#else
 static MenuRangeFloat_t MEO_MOUSESETUP_XSENSITIVITY = MAKE_MENURANGE( &CONTROL_MouseAxesSensitivity[0], &MF_Redfont, 0.f, 50.f, 50.f, 101, DisplayTypeInteger|EnforceIntervals );
+#endif
 static MenuEntry_t ME_MOUSESETUP_HORIZONTALSENSITIVITY = MAKE_MENUENTRY( "Horiz sens.:", &MF_Redfont, &MEF_BigOptionsRtSections, &MEO_MOUSESETUP_XSENSITIVITY, RangeFloat );
 
+#ifdef __ANDROID__
+static MenuRangeFloat_t MEO_MOUSESETUP_YSENSITIVITY = MAKE_MENURANGE( &CONTROL_MouseAxesSensitivity[1], &MF_Redfont, 0.f, 50.f, 50.f, 51, DisplayTypeInteger|EnforceIntervals );
+#else
 static MenuRangeFloat_t MEO_MOUSESETUP_YSENSITIVITY = MAKE_MENURANGE( &CONTROL_MouseAxesSensitivity[1], &MF_Redfont, 0.f, 50.f, 50.f, 101, DisplayTypeInteger|EnforceIntervals );
+#endif
 static MenuEntry_t ME_MOUSESETUP_VERTICALSENSITIVITY = MAKE_MENUENTRY( "Vert sens.:", &MF_Redfont, &MEF_BigOptionsRtSections, &MEO_MOUSESETUP_YSENSITIVITY, RangeFloat );
+
+#ifdef __ANDROID__
+static bool AndroidMouseSensitivityRow(MenuRangeFloat_t const *object)
+{
+    return object==&MEO_MOUSESETUP_SENSITIVITY || object==&MEO_MOUSESETUP_XSENSITIVITY || object==&MEO_MOUSESETUP_YSENSITIVITY;
+}
+#endif
 
 static MenuEntry_t *MEL_MOUSESETUP[] = {
     &ME_MOUSESETUP_SENSITIVITY,
@@ -6501,7 +6523,17 @@ static int32_t M_RunMenu_Menu(Menu_t *cm, MenuMenu_t *menu, MenuEntry_t *current
                             switch (object->flags & DisplayTypeMask)
                             {
                                 case DisplayTypeInteger:
-                                    Bsprintf(tempbuf, "%.2f", *object->variable);
+#ifdef __ANDROID__
+                                    if (AndroidMouseSensitivityRow(object))
+                                    {
+                                        if (AndroidMouseSensitivity::fractionalEndpoint(*object->variable,object->min))
+                                            Bsprintf(tempbuf, "%.1f", *object->variable);
+                                        else
+                                            Bsprintf(tempbuf, "%.0f", *object->variable);
+                                    }
+                                    else
+#endif
+                                        Bsprintf(tempbuf, "%.2f", *object->variable);
                                     break;
                                 case DisplayTypePercent:
                                     Bsprintf(tempbuf, "%ld%%", lrintf(*object->variable * 100.f / onehundredpercent));
@@ -7398,6 +7430,9 @@ static void Menu_RunInput_EntryRangeInt32_Movement(MenuEntry_t *entry, MenuRange
 
 static void Menu_RunInput_EntryRangeFloat_MovementVerify(MenuEntry_t *entry, MenuRangeFloat_t *object, float newValue)
 {
+#ifdef __ANDROID__
+    if (AndroidMouseSensitivityRow(object)) newValue=AndroidMouseSensitivity::snap(newValue,object->min,object->max);
+#endif
     if (!Menu_EntryRangeFloatModify(entry, newValue))
     {
         *object->variable = newValue;
@@ -7407,6 +7442,13 @@ static void Menu_RunInput_EntryRangeFloat_MovementVerify(MenuEntry_t *entry, Men
 
 static void Menu_RunInput_EntryRangeFloat_MovementArbitrary(MenuEntry_t *entry, MenuRangeFloat_t *object, float newValue)
 {
+#ifdef __ANDROID__
+    if (AndroidMouseSensitivityRow(object))
+    {
+        Menu_RunInput_EntryRangeFloat_MovementVerify(entry,object,newValue);
+        return;
+    }
+#endif
     if (object->flags & EnforceIntervals)
     {
         float const range = object->max - object->min;
@@ -7420,6 +7462,22 @@ static void Menu_RunInput_EntryRangeFloat_MovementArbitrary(MenuEntry_t *entry, 
 
 static void Menu_RunInput_EntryRangeFloat_Movement(MenuEntry_t *entry, MenuRangeFloat_t *object, MenuMovement_t direction)
 {
+#ifdef __ANDROID__
+    if (AndroidMouseSensitivityRow(object))
+    {
+        float value=*object->variable;
+        switch (direction)
+        {
+            case MM_Left: value=AndroidMouseSensitivity::step(value,object->min,object->max,-1); break;
+            case MM_Right: value=AndroidMouseSensitivity::step(value,object->min,object->max,1); break;
+            case MM_AllTheWayLeft: value=object->min; break;
+            case MM_AllTheWayRight: value=object->max; break;
+            default: return;
+        }
+        Menu_RunInput_EntryRangeFloat_MovementVerify(entry,object,value);
+        return;
+    }
+#endif
     float const oldValue = *object->variable;
     float const range = object->max - object->min;
     float const maxInterval = (float)(object->steps - 1);
