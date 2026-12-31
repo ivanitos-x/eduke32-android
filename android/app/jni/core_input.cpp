@@ -110,8 +110,8 @@ void resetButtons() { buttons.reset(); }
 
 Frame poll(float pitch, float yaw, float stickTicks)
 {
-    return {vertical.Read(pitch, AndroidLookAxis::PitchScale * stickTicks),
-            -horizontal.Read(yaw, AndroidLookAxis::YawScale * stickTicks),
+    return {vertical.Read(pitch, AndroidLookAxis::PitchScale * stickTicks, pitch / 5.f),
+            -horizontal.Read(yaw, AndroidLookAxis::YawScale * stickTicks, yaw / 5.f),
             buttons.held(), buttons.consumePressed()};
 }
 

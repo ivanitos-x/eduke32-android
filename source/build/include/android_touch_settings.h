@@ -1,5 +1,6 @@
 #pragma once
 #include "android_core_input.h"
+#include <cmath>
 
 namespace CoreInput {
 // UI order is semantic, independent of the file's historical pitch/yaw/forward/strafe order.
@@ -13,6 +14,16 @@ struct TouchSettings {
 enum class TouchEdit : uint8_t { Applied, Unchanged, Invalid, Unavailable };
 constexpr int TouchSliderSteps=17;
 int touchSliderIndex(float value);
+// Preserve the calibrated/quantized default axes bit-for-bit. Only explicit
+// nondefault gains can change the vector; its magnitude remains bounded.
+inline void scaleTouchMovement(float &side,float &forward,Settings const &settings)
+{
+    if(settings.strafe==5.f&&settings.forward==5.f)return;
+    side*=settings.strafe/5.f;
+    forward*=settings.forward/5.f;
+    float const magnitude=std::sqrt(side*side+forward*forward);
+    if(magnitude>1.f){side/=magnitude;forward/=magnitude;}
+}
 
 // One owner per active game session; no writes during open or snapshot.
 // All upgraded writers must use this contract before exposing inversion editing.

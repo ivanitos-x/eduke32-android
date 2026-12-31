@@ -24,13 +24,15 @@ public:
         double previous = relative.load();
         while (!relative.compare_exchange_weak(previous, previous + delta)) {}
     }
-    int Read(float sensitivity, float stickScale)
+    int Read(float sensitivity, float stickScale, float relativeGain = 1.f)
     {
         float const target = stick.load();
         if (target == 0.f || resetFilter.exchange(false))
             filtered = 0.0;
         filtered += (target * sensitivity / 5.f - filtered) * 0.45;
-        return static_cast<int>(std::nearbyintf(relative.exchange(0.) * 1600.f + filtered * stickScale));
+        double relativeMotion=relative.exchange(0.) * 1600.f;
+        if(relativeGain!=1.f)relativeMotion*=relativeGain;
+        return static_cast<int>(std::nearbyintf(relativeMotion + filtered * stickScale));
     }
 
     static constexpr float YawScale = 4000.f * 2.5f;
