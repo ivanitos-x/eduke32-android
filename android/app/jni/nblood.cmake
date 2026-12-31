@@ -872,6 +872,8 @@ void palettePostLoadLookups(void)
         if(frame_limit_hook EQUAL -1)
             message(FATAL_ERROR "NBlood frame limit callback did not match")
         endif()
+        include("${CMAKE_CURRENT_LIST_DIR}/nblood_menu_choices.cmake")
+        NBloodConnectFrameChoices(source_contents)
         if(NBLOOD_POLYMER_PROBE)
             string(REPLACE "\"POLYMOST\"\n};" "\"POLYMOST\",\n    \"POLYMER\"\n};" source_contents "${source_contents}")
             string(REPLACE "    REND_POLYMOST\n};" "    REND_POLYMOST,\n    REND_POLYMER\n};" source_contents "${source_contents}")
@@ -1027,6 +1029,8 @@ void SetupOptionsMenu(void)
         # Native save slots keep their callback; Android owns the name transaction.
         include("${CMAKE_CURRENT_LIST_DIR}/nblood_save_name.cmake")
         NBloodConnectSaveName(source_contents)
+        include("${CMAKE_CURRENT_LIST_DIR}/nblood_menu_choices.cmake")
+        NBloodConnectSteppedSensitivity(source_contents)
 
 
         string(REPLACE [=[
