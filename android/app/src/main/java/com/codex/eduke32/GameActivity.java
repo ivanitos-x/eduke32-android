@@ -350,7 +350,13 @@ public final class GameActivity extends SDLActivity {
         Runnable previous=pendingTapReleases.remove(action);
         if(previous!=null) mainHandler.removeCallbacks(previous);
         else nativeAction(action,true);
-        Runnable release=()->{ pendingTapReleases.remove(action); nativeAction(action,false); };
+        // Only the currently owned callback may retire this action.
+        // A canceled timer must never release a newer press of the same key.
+        Runnable[] owner = new Runnable[1];
+        Runnable release = () -> {
+            if (pendingTapReleases.remove(action, owner[0])) nativeAction(action, false);
+        };
+        owner[0] = release;
         pendingTapReleases.put(action,release);
         mainHandler.postDelayed(release,100);
     }
@@ -1040,6 +1046,8 @@ public final class GameActivity extends SDLActivity {
         private static final int TOUCH_DEATH_PROMPT = 9, TOUCH_DEATH_CAMERA = 10;
         private float deathTouchX, deathTouchY;
         private boolean deathTap;
+        private int deathPointerId = -1;
+        private long deathDownTime;
         private static final int[] GAME_ICONS = ControlLayoutView.EXTRA_ICONS;
         private static final int[] MAP_ICONS = {ControlArtwork.PARENT_FOLDER,
                 ControlArtwork.UP, ControlArtwork.DOWN, ControlArtwork.START};
@@ -1083,11 +1091,9 @@ public final class GameActivity extends SDLActivity {
             // A blank screen can open and close between two visibility polls.
             if (mode != TOUCH_BLANK) activity.releaseBlankTap();
             if (mode != inputMode) {
-                // Reset drops native holders. Retire the delayed UP too, so a
-                // second tap within the pulse interval can send a fresh DOWN.
-                if (mode == TOUCH_AUTOMAP || inputMode == TOUCH_AUTOMAP) activity.releaseTapActions();
+                // The central reset retires delayed pulses and gesture owners
+                // for every mode, not only transitions to/from the automap.
                 cancelPointers();
-                deathTap = false;
                 inputMode = mode;
                 gameInputMode = mode == TOUCH_GAME;
                 if (gameInputMode) gameFunctions = nativeGameFunctions();
@@ -1246,6 +1252,9 @@ public final class GameActivity extends SDLActivity {
         }
         private void cancelPointers() {
             activity.releaseBlankTap();
+            // Retire Java's delayed key owners before dropping native holders.
+            activity.releaseTapActions();
+            cancelDeathGesture();
             tapId = -1;
             if (activity.interactive()) nativeWorldTap(-1,-1,0,0);
             mapPanPointer = -1;
@@ -1395,37 +1404,55 @@ public final class GameActivity extends SDLActivity {
             mapPanY = y;
         }
 
+        private void cancelDeathGesture() {
+            deathPointerId = -1;
+            deathDownTime = 0;
+            deathTap = false;
+        }
+
         private void handleDeathPromptTouch(MotionEvent event) {
-            float x = event.getX(), y = event.getY();
-            float density = getResources().getDisplayMetrics().density;
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    deathTouchX = x;
-                    deathTouchY = y;
-                    deathTap = true;
-                    break;
-                case MotionEvent.ACTION_MOVE:
-                    if ((deathTouchX < 28 * density && x - deathTouchX > 72 * density)
-                            || (deathTouchX > getWidth() - 28 * density && deathTouchX - x > 72 * density)) {
-                        deathTap = false;
-                        activity.sendMenuBack();
-                        deathTouchX = getWidth() / 2f;
-                    } else if (Math.hypot(x - deathTouchX, y - deathTouchY)
-                            > android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
-                        deathTap = false;
-                    }
-                    break;
-                case MotionEvent.ACTION_UP:
-                    if (deathTap) {
-                        activity.pulseAction(ACTION_MENU_SELECT);
-                    }
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                cancelDeathGesture();
+                if (event.getPointerCount() == 0) return;
+                int index = event.getActionIndex();
+                deathPointerId = event.getPointerId(index);
+                deathDownTime = event.getDownTime();
+                deathTouchX = event.getX(index);
+                deathTouchY = event.getY(index);
+                deathTap = true;
+                return;
+            }
+            // After focus/layout/mode cancellation, a late UP or MOVE is not
+            // a new death-screen gesture. Pointer IDs can be reused.
+            if (deathPointerId < 0 || event.getDownTime() != deathDownTime) return;
+            if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_CANCEL
+                    || action == MotionEvent.ACTION_POINTER_UP) {
+                cancelDeathGesture();
+                return;
+            }
+            int index = event.findPointerIndex(deathPointerId);
+            if (index < 0) {
+                cancelDeathGesture();
+                return;
+            }
+            float x = event.getX(index), y = event.getY(index);
+            if (action == MotionEvent.ACTION_MOVE) {
+                float density = getResources().getDisplayMetrics().density;
+                if ((deathTouchX < 28 * density && x - deathTouchX > 72 * density)
+                        || (deathTouchX > getWidth() - 28 * density && deathTouchX - x > 72 * density)) {
+                    cancelDeathGesture();
+                    activity.sendMenuBack();
+                } else if (Math.hypot(x - deathTouchX, y - deathTouchY)
+                        > android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
+                    // Losing tap eligibility is not loss of ownership: an
+                    // active edge swipe may still cross the Back threshold.
                     deathTap = false;
-                    break;
-                case MotionEvent.ACTION_POINTER_DOWN:
-                case MotionEvent.ACTION_CANCEL:
-                    deathTap = false;
-                    deathTouchX = getWidth() / 2f;
-                    break;
+                }
+            } else if (action == MotionEvent.ACTION_UP && event.getActionIndex() == index) {
+                boolean select = deathTap;
+                cancelDeathGesture();
+                if (select) activity.pulseAction(ACTION_MENU_SELECT);
             }
         }
 
@@ -1469,6 +1496,13 @@ public final class GameActivity extends SDLActivity {
             updateInputMode();
             if (event.getActionMasked() == MotionEvent.ACTION_CANCEL && TouchScreenMode.routesShortcutKeys(inputMode)) {
                 cancelPointers();
+                return true;
+            }
+            // A CANCEL may have no pointer coordinates, but still retires
+            // the death-screen stream before the generic empty-event guard.
+            if (event.getActionMasked() == MotionEvent.ACTION_CANCEL
+                    && (inputMode == TOUCH_DEATH_PROMPT || inputMode == TOUCH_DEATH_CAMERA)) {
+                handleDeathPromptTouch(event);
                 return true;
             }
             if (event.getPointerCount() == 0) return false;

@@ -1,4 +1,4 @@
-"""Host contract test of verbatim GameActivity blank-tap and automap methods.
+"""Host contract test of verbatim GameActivity blank, death, shortcut and automap routing.
 
 MotionEvent, native JNI calls, Handler and ScaleGestureDetector are fakes.
 This tests Java routing/reset/pan/rotation and delayed action bookkeeping,
@@ -40,6 +40,9 @@ methods = [
     "protected void onSizeChanged(int w,int h,int oldw,int oldh)",
     "private void handleMapRotation(MotionEvent event)",
     "private void handleMapTouch(MotionEvent event)",
+    "private void cancelDeathGesture()",
+    "private void handleDeathPromptTouch(MotionEvent event)",
+    "public boolean onTouchEvent(MotionEvent event)",
 ]
 fixture = r"""
 import java.util.*;
@@ -49,7 +52,12 @@ class FakeSDL {
     public boolean dispatchTouchEvent(AutomapMotionLifecycleTest.MotionEvent event){forwarded++;return false;}
     protected void onPause(){}
 }
-class android { static class view { static class inputmethod { static class InputMethodManager {
+class android { static class view {
+static class ViewConfiguration {
+    static ViewConfiguration get(Object context){return new ViewConfiguration();}
+    int getScaledTouchSlop(){return 8;}
+}
+static class inputmethod { static class InputMethodManager {
     static int SHOW_IMPLICIT=1;
     void showSoftInput(Object target,int flags){throw new AssertionError();}
 }}}}
@@ -71,17 +79,36 @@ public class AutomapMotionLifecycleTest extends FakeSDL {
     Overlay diagnostics, inlineSaveInput, demoControls, soundtrack=new Overlay();
     void traceSession(String label){} void trackSharedMenuPointer(MotionEvent event){}
     Object getSystemService(int name){throw new AssertionError();}
-    static final int TOUCH_GAME=5, TOUCH_AUTOMAP=6;
+    static final int TOUCH_GAME=5, TOUCH_AUTOMAP=6, TOUCH_CONSOLE=7, TOUCH_DEATH_PROMPT=9, TOUCH_DEATH_CAMERA=10;
+    static class TouchScreenMode { static boolean routesShortcutKeys(int mode){return mode==5||mode==8;} }
+    static class Resources {
+        static class Metrics { float density=1; }
+        Metrics getDisplayMetrics(){return new Metrics();}
+    }
+    Resources getResources(){return new Resources();}
+    Object getContext(){return this;}
+    FakeSDL mSurface;
+    void trackTap(MotionEvent e){throw new AssertionError("unexpected gameplay tap");}
+    void beginPointer(MotionEvent e,int i){throw new AssertionError("unexpected gameplay down");}
+    void movePointer(MotionEvent e,int i){throw new AssertionError("unexpected gameplay move");}
+    void endPointer(int id){throw new AssertionError("unexpected gameplay up");}
+    void sendMenuBack(){pulseAction(8);}
     static class MotionEvent {
         static final int ACTION_DOWN=0,ACTION_UP=1,ACTION_MOVE=2,ACTION_CANCEL=3,
             ACTION_POINTER_DOWN=5,ACTION_POINTER_UP=6;
-        final int action; final int[] ids; final float[] x,y;
+        final int action, index; final int[] ids; final float[] x,y; final long downTime;
         MotionEvent(int action,int[] ids,float[] x,float[] y) {
-            this.action=action;this.ids=ids;this.x=x;this.y=y;
+            this(action,0,1,ids,x,y);
+        }
+        MotionEvent(int action,int index,long downTime,int[] ids,float[] x,float[] y) {
+            this.action=action;this.index=index;this.downTime=downTime;this.ids=ids;this.x=x;this.y=y;
         }
         int getActionMasked(){return action;}
         int getPointerCount(){return ids.length;}
         int getPointerId(int i){return ids[i];}
+        int getActionIndex(){return index;}
+        long getDownTime(){return downTime;}
+        int findPointerIndex(int id){for(int i=0;i<ids.length;i++)if(ids[i]==id)return i;return -1;}
         float getX(){return getX(0);} float getY(){return getY(0);}
         float getX(int i){return x[i];} float getY(int i){return y[i];}
     }
@@ -122,6 +149,11 @@ public class AutomapMotionLifecycleTest extends FakeSDL {
     int width=1000,height=500,resetCount,panCount,rotateCount;
     float panX,panY,rotation;
     boolean gameInputMode=true,deathTap,mapRotationActive;
+    int deathPointerId=-1;
+    long deathDownTime;
+    float deathTouchX,deathTouchY;
+    boolean nativeResetClearsKeys=true;
+    final Set<Integer> nativeHeld=new HashSet<>();
     double mapPreviousAngle;
     String[] gameFunctions;
     int getWidth(){return width;} int getHeight(){return height;}
@@ -133,10 +165,16 @@ public class AutomapMotionLifecycleTest extends FakeSDL {
     void nativeWorldTap(int a,int b,int c,int d){}
     int nativeTouchMode(){return mode;}
     String[] nativeGameFunctions(){return new String[0];}
-    void nativeAction(int a,boolean d){actions.add(a+":"+d);}
+    void nativeAction(int a,boolean d){actions.add(a+":"+d);if(d)nativeHeld.add(a);else nativeHeld.remove(a);}
     void nativeMove(float x,float y){check(x==0&&y==0);}
     void nativeLookJoystick(float x,float y){check(x==0&&y==0);}
-    void nativeReset(){check(blankTap!=BlankTap.HELD);resetCount++;if(recordReset)actions.add("reset");}
+    void nativeReset(){
+        check(blankTap!=BlankTap.HELD);
+        check(pendingTapReleases.isEmpty() && nativeHeld.isEmpty());
+        check(deathPointerId<0);
+        if(nativeResetClearsKeys) nativeHeld.clear();
+        resetCount++;if(recordReset)actions.add("reset");
+    }
     boolean recordReset;
     void touch(int action){check(dispatchTouchEvent(one(action,0,2,3)));}
     void blankTests(){
@@ -186,6 +224,105 @@ public class AutomapMotionLifecycleTest extends FakeSDL {
         check(!dispatchTouchEvent(one(MotionEvent.ACTION_DOWN,0,0,0)) && forwarded==1);
         System.out.println("PASS blank Enter pairing, interrupted streams, delayed release and reset order");
     }
+    void pulseTests() {
+        recordReset=true;
+        // Models the important native distinction: CoreInput releases
+        // mapped keys on reset; Blood SDL key events need explicit Java UP.
+        for(boolean coreRelease:new boolean[]{true,false}) {
+            nativeResetClearsKeys=coreRelease;
+            for(int reason=0;reason<6;reason++) {
+                mode=TOUCH_GAME;updateInputMode();actions.clear();
+                pulseAction(8);
+                Runnable old=pendingTapReleases.get(8);
+                pulseAction(8); // same-generation repeat extends the pulse
+                Runnable retired=pendingTapReleases.get(8);
+                check(old!=retired && actions.equals(List.of("8:true")));
+                old.run(); // already-canceled callback can't release current owner
+                check(actions.equals(List.of("8:true")) && pendingTapReleases.get(8)==retired);
+                switch(reason) {
+                    case 0: mode=3;updateInputMode();break;
+                    case 1: onSizeChanged(1200,600,1000,500);break;
+                    case 2: onPause();break;
+                    case 3: focus(false);break;
+                    case 4: onTouchEvent(one(MotionEvent.ACTION_CANCEL,1,0,0));break;
+                    case 5: cancelPointers();break;
+                }
+                check(actions.get(1).equals("8:false") && actions.get(2).equals("reset"));
+                check(nativeHeld.isEmpty() && pendingTapReleases.isEmpty() && mainHandler.pending.isEmpty());
+                pulseAction(8);
+                Runnable current=pendingTapReleases.get(8);
+                retired.run(); // late callback must not retire the new generation
+                check(pendingTapReleases.get(8)==current && nativeHeld.contains(8));
+                mainHandler.removeCallbacks(current);current.run();
+                actions.removeIf("reset"::equals);
+                check(actions.equals(List.of("8:true","8:false","8:true","8:false")));
+                check(pendingTapReleases.isEmpty() && nativeHeld.isEmpty());
+            }
+        }
+        System.out.println("PASS shortcut pulses: all reset reasons, explicit UP-before-reset and stale callback ownership");
+    }
+    static MotionEvent deathEvent(int action,long stamp,int id,float x,float y) {
+        return new MotionEvent(action,0,stamp,new int[]{id},new float[]{x},new float[]{y});
+    }
+    void drainPulses(){
+        for(Runnable r:List.copyOf(mainHandler.pending)){mainHandler.removeCallbacks(r);r.run();}
+    }
+    void deathTests() {
+        recordReset=true;
+        for(int target:new int[]{TOUCH_DEATH_PROMPT,TOUCH_DEATH_CAMERA}) {
+            mode=target;updateInputMode();actions.clear();
+            onTouchEvent(deathEvent(MotionEvent.ACTION_DOWN,100,3,500,250));
+            onTouchEvent(deathEvent(MotionEvent.ACTION_UP,100,3,500,250));
+            drainPulses();check(actions.equals(List.of("7:true","7:false")));
+            actions.clear();
+            // A valid edge gesture can move beyond tap slop before crossing
+            // the Back threshold. It may fire exactly one Back, never Enter.
+            onTouchEvent(deathEvent(MotionEvent.ACTION_DOWN,101,3,5,250));
+            onTouchEvent(deathEvent(MotionEvent.ACTION_MOVE,101,3,25,250));
+            onTouchEvent(deathEvent(MotionEvent.ACTION_MOVE,101,3,90,250));
+            onTouchEvent(deathEvent(MotionEvent.ACTION_MOVE,101,3,150,250));
+            onTouchEvent(deathEvent(MotionEvent.ACTION_UP,101,3,150,250));
+            drainPulses();check(actions.equals(List.of("8:true","8:false")));
+            actions.clear();
+            onTouchEvent(deathEvent(MotionEvent.ACTION_DOWN,102,3,500,250));
+            onTouchEvent(deathEvent(MotionEvent.ACTION_MOVE,102,3,520,250));
+            onTouchEvent(deathEvent(MotionEvent.ACTION_UP,102,3,520,250));
+            check(actions.isEmpty());
+            onTouchEvent(deathEvent(MotionEvent.ACTION_DOWN,103,3,995,250));
+            onTouchEvent(deathEvent(MotionEvent.ACTION_MOVE,103,3,910,250));
+            onTouchEvent(deathEvent(MotionEvent.ACTION_UP,103,3,910,250));
+            drainPulses();check(actions.equals(List.of("8:true","8:false")));
+            for(int reason=0;reason<7;reason++) {
+                mode=target;updateInputMode();actions.clear();
+                long stamp=200+reason;
+                onTouchEvent(deathEvent(MotionEvent.ACTION_DOWN,stamp,3,5,250));
+                switch(reason) {
+                    case 0: cancelPointers();break;
+                    case 1: focus(false);focus(true);break;
+                    case 2: onPause();break;
+                    case 3: onSizeChanged(1200,600,1000,500);break;
+                    case 4: mode=TOUCH_GAME;updateInputMode();mode=target;updateInputMode();break;
+                    case 5: // framework CANCEL may lack pointer coordinates
+                        onTouchEvent(new MotionEvent(MotionEvent.ACTION_CANCEL,0,stamp,new int[0],new float[0],new float[0]));break;
+                    case 6:
+                        onTouchEvent(new MotionEvent(MotionEvent.ACTION_POINTER_DOWN,1,stamp,new int[]{3,4},new float[]{5,100},new float[]{250,250}));break;
+                }
+                onTouchEvent(deathEvent(MotionEvent.ACTION_MOVE,stamp,3,90,250));
+                onTouchEvent(deathEvent(MotionEvent.ACTION_UP,stamp,3,90,250));
+                actions.removeIf("reset"::equals);check(actions.isEmpty());
+                // A fresh gesture may reuse a pointer ID. Stale events with
+                // the canceled stream's downTime must not retire it.
+                onTouchEvent(deathEvent(MotionEvent.ACTION_DOWN,stamp+1000,3,500,250));
+                onTouchEvent(deathEvent(MotionEvent.ACTION_MOVE,stamp,3,90,250));
+                onTouchEvent(deathEvent(MotionEvent.ACTION_UP,stamp,3,90,250));
+                onTouchEvent(new MotionEvent(MotionEvent.ACTION_CANCEL,0,stamp,new int[0],new float[0],new float[0]));
+                check(actions.isEmpty());
+                onTouchEvent(deathEvent(MotionEvent.ACTION_UP,stamp+1000,3,500,250));
+                drainPulses();check(actions.equals(List.of("7:true","7:false")));
+            }
+        }
+        System.out.println("PASS death prompt/camera: valid taps, both edge swipes, drag/multipointer, 14 cancellations and stale stream ownership");
+    }
     void nativeMapPan(float x,float y){check(mode==TOUCH_AUTOMAP);panCount++;panX=x;panY=y;}
     void nativeMapRotate(float radians){check(mode==TOUCH_AUTOMAP);rotateCount++;rotation=radians;}
     static void check(boolean v){if(!v)throw new AssertionError();}
@@ -233,7 +370,12 @@ public class AutomapMotionLifecycleTest extends FakeSDL {
         mode=TOUCH_GAME;updateInputMode();check(gameInputMode);
         System.out.println("PASS verbatim Java automap lifecycle: pulse, pan, rotation, multi-pointer, cancel, resize, mode and focus reset");
     }
-    public static void main(String[] args){new AutomapMotionLifecycleTest().test();new AutomapMotionLifecycleTest().blankTests();}
+    public static void main(String[] args){
+        new AutomapMotionLifecycleTest().test();
+        new AutomapMotionLifecycleTest().blankTests();
+        new AutomapMotionLifecycleTest().pulseTests();
+        new AutomapMotionLifecycleTest().deathTests();
+    }
 """
 # Execute the production focus-loss block without the unrelated display code.
 focus = method("public void onWindowFocusChanged(boolean hasFocus)")
