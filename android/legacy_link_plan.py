@@ -19,6 +19,7 @@ CURRENT_MAIN_UNITS = (
     # Replayed from exact legacy RSPs; current ARM64 instructions, allocated
     # data/relocations and local state are preserved (only log paths differ).
     'build/src/2d.cpp', 'build/src/a-c.cpp', 'build/src/cache1d.cpp', 'build/src/hightile.cpp',
+    'build/src/screentext.cpp', 'build/src/dxtfilter.cpp', 'build/src/mutex.cpp',
     'build/src/clip.cpp', 'build/src/compat.cpp', 'build/src/glsurface.cpp', 'build/src/klzw.cpp',
     'build/src/kplib.cpp', 'build/src/mdsprite.cpp', 'build/src/mhk.cpp',
     'build/src/pngwrite.cpp', 'build/src/polymer.cpp', 'build/src/pragmas.cpp',

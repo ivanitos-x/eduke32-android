@@ -56,7 +56,7 @@ for game in ('redneck','exhumed'):
         reject(game,tokens,'adapter row',rows=[*rows,row])
         reject(game,tokens,'adapter row',rows=[dict(r,directory=str(base/'old')) if r==row else r for r in rows])
     # Exact current Build resource/Classic primitives are now required.
-    for unit in ('2d.cpp','a-c.cpp','cache1d.cpp','hightile.cpp'):
+    for unit in ('2d.cpp','a-c.cpp','cache1d.cpp','hightile.cpp','screentext.cpp','dxtfilter.cpp','mutex.cpp'):
         actual=next(t for t in tokens if norm(t).endswith('/'+unit+'.o'))
         stale=str(base/'archived'/(unit+'.o'))
         reason='stale/ambiguous build/src/'+unit
