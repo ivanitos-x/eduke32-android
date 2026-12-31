@@ -5,8 +5,18 @@
 #include "SDL.h"
 #include "config.h"
 #include "control.h"
+#include "engine.h"
+#include "exhumed.h"
+
+// Use the same gesture mailbox and inverse Build map transform as Duke and Blood.
+extern "C" {
+#include "android_map_gestures.inc"
+}
 
 namespace {
+constexpr int kBlankTouch=1,kMenuTouch=3,kGameTouch=5,kMapTouch=6,kConsoleTouch=7;
+int gameplayTouchMode() { return nMapMode && !nFreeze ? kMapTouch : kGameTouch; }
+
 std::atomic<uint64_t> held{0}, tapped{0};
 std::atomic<float> sideAxis{0}, forwardAxis{0};
 std::atomic<float> yawStick{0}, pitchStick{0};
@@ -117,19 +127,20 @@ extern "C" void AndroidResetButtons()
     AndroidLookJoystick(0, 0);
     yawDelta.store(0);
     pitchDelta.store(0);
+    AndroidResetMapGestures();
 }
 
 extern "C" int AndroidPublishedTouchMode() { return touchMode.load(); }
 int ExhumedBeginInterstitial()
 {
     AndroidResetButtons();
-    return touchMode.exchange(1);
+    return touchMode.exchange(kBlankTouch);
 }
 
 void ExhumedEndInterstitial(int mode)
 {
     AndroidResetButtons();
-    touchMode.store(mode);
+    touchMode.store(mode==kGameTouch || mode==kMapTouch ? gameplayTouchMode() : mode);
 }
 
 void ExhumedSetTouchMenu(bool menu)
@@ -137,13 +148,23 @@ void ExhumedSetTouchMenu(bool menu)
     AndroidResetButtons();
     menuTap.store(-1);
     menuHover.store(-1);
-    touchMode.store(menu ? 3 : 5);
+    touchMode.store(menu ? kMenuTouch : gameplayTouchMode());
     if (menu) SDL_AddEventWatch(WatchMenuTap, nullptr);
     else SDL_DelEventWatch(WatchMenuTap, nullptr);
 }
 int ExhumedReadMenuTap() { return menuTap.exchange(-1); }
 int ExhumedReadMenuHover() { return menuHover.load(); }
-extern "C" void AndroidPublishTouchMode() {}
+extern "C" void AndroidPublishTouchMode()
+{
+    int const previous=touchMode.load();
+    if (previous!=kGameTouch && previous!=kMapTouch) return;
+    int const mode=gameplayTouchMode();
+    if (previous!=mode)
+    {
+        AndroidResetButtons();
+        touchMode.store(mode);
+    }
+}
 extern "C" void AndroidPauseGame(int value)
 {
     paused.store(value != 0);
@@ -151,10 +172,28 @@ extern "C" void AndroidPauseGame(int value)
 }
 extern "C" void G_Shutdown() { quitRequested.store(true); }
 bool ExhumedQuitRequested() { return quitRequested.load(); }
-void AndroidSetConsoleShown(int shown) { touchMode.store(shown ? 7 : 5); }
-extern "C" void AndroidMapZoom(float) {}
-extern "C" void AndroidMapPan(float, float) {}
-extern "C" void AndroidMapRotate(float) {}
+void AndroidSetConsoleShown(int shown) {
+    AndroidResetButtons();
+    touchMode.store(shown ? kConsoleTouch : gameplayTouchMode());
+}
+
+// Called only on the game/render thread, after native follow/scroll position
+// is updated. The mailbox is also drained on touch-mode transitions.
+void ExhumedApplyMapGestures(int32_t &x,int32_t &y,int16_t &angle,int &zoom,int &follow)
+{
+    if (touchMode.load()!=kMapTouch || paused.load())
+    {
+        AndroidResetMapGestures();
+        return;
+    }
+    zoom=AndroidConsumeMapZoom(zoom,48,2048);
+    int32_t a=angle;
+    if (AndroidConsumeMapNavigation(&x,&y,&a,zoom,true))
+    {
+        angle=int16_t(a);
+        follow=0;
+    }
+}
 
 void CONTROL_Android_ClearButton(int button)
 {
@@ -165,9 +204,18 @@ void CONTROL_Android_ClearButton(int button)
 }
 void CONTROL_Android_PollDevices(ControlInfo *info)
 {
-    if (paused.load() || touchMode.load() != 5)
+    int const mode=touchMode.load();
+    if (paused.load() || (mode!=kGameTouch && mode!=kMapTouch))
     {
         CONTROL_ButtonState = 0;
+        return;
+    }
+    if (mode==kMapTouch)
+    {
+        // Map/escape controls remain available; gestures never steer gameplay.
+        yawDelta.store(0);
+        pitchDelta.store(0);
+        CONTROL_ButtonState = held.load() | tapped.exchange(0);
         return;
     }
     info->dx += lrintf(sideAxis.load() * 32767.f);

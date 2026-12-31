@@ -124,6 +124,27 @@ try {
     $link=$link.Replace($match[0].Value,'"'+$out.Replace('\','/')+'"')
    }
   }
+  # Rebuild Exhumed's native map consumer and the shared touch-gesture adapter.
+  if($name -eq 'exhumed'){
+   $mapRelative='android/build/saf-adapters/exhumed-map'
+   $mapDir=Join-Path (Get-Location) $mapRelative
+   New-Item -ItemType Directory -Force -Path $mapDir | Out-Null
+   [IO.File]::WriteAllText((Join-Path $mapDir 'map.cpp'),[IO.File]::ReadAllText("$src/map.cpp").Replace([string][char]13,''))
+   git apply --check --ignore-space-change -p4 "--directory=$mapRelative" android/exhumed-map-gestures.patch
+   if($LASTEXITCODE -ne 0){throw 'Exhumed map patch does not match legacy source'}
+   git apply --ignore-space-change -p4 "--directory=$mapRelative" android/exhumed-map-gestures.patch
+   if($LASTEXITCODE -ne 0){throw 'Exhumed map patch failed'}
+   $row=@($db|Where-Object {$_.file -match 'duke3d[\/]src[\/]menus\.cpp$' -and $_.command -match 'CMakeFiles[\/]main\.dir[\/]'})
+   if($row.Count -ne 1){throw 'Missing legacy Exhumed map compile command'}
+   foreach($unit in 'map','android-input'){
+    $source=if($unit -eq 'map'){Join-Path $mapDir 'map.cpp'}else{Join-Path (Get-Location) 'android/migration-0.12/exhumed-android-input.cpp'}
+    $out=Join-Path $mapDir "$unit.o"
+    $null=Compile-AdapterUnit $row[0] $out $source $src $false $true
+    $prior=@([regex]::Matches($link,'"[^"]+[\/](?:exhumed-menu|exhumed-android-objects)[\/]'+$unit+'(?:\.cpp)?\.o"'))
+    if($prior.Count -ne 1){throw "Missing or ambiguous legacy Exhumed $unit object"}
+    $link=$link.Replace($prior[0].Value,'"'+$out.Replace('\','/')+'"')
+   }
+  }
   # Recompile the two legacy game-local keyboard consumers with the current
   # immutable table. Only the staging tree is written.
   $keyDir=Join-Path $stage 'keyboard'

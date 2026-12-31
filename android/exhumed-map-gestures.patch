@@ -1,0 +1,13 @@
+--- a/source/exhumed/src/map.cpp
++++ b/source/exhumed/src/map.cpp
+@@ -405,6 +405,10 @@
+ 
+     if (!nFreeze && nMapMode)
+     {
++#if defined(__ANDROID__)
++        extern void ExhumedApplyMapGestures(int32_t &,int32_t &,int16_t &,int &,int &);
++        ExhumedApplyMapGestures(x,y,nAngle,lMapZoom,bFollowMode);
++#endif
+         if (nMapMode == 2)
+         {
+             videoClearViewableArea(blackcol);

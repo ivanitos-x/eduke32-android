@@ -21,12 +21,12 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
     New-Item -ItemType Directory -Force $stageRelative | Out-Null
     $stage = (Resolve-Path $stageRelative).Path.Replace('\', '/')
-    $sources = 'player.cpp', 'menu.cpp', 'exhumed.cpp', 'cd.cpp'
+    $sources = 'player.cpp', 'menu.cpp', 'exhumed.cpp', 'cd.cpp', 'map.cpp'
     foreach ($source in $sources) {
         $contents = [IO.File]::ReadAllText("$exhumedSource/$source").Replace("`r`n", "`n")
         [IO.File]::WriteAllText("$stage/$source", $contents)
     }
-    foreach ($patch in 'exhumed-menu-runtime.patch', 'exhumed-polymer-reset-fps.patch', 'exhumed-mp3.patch', 'exhumed-android-options.patch', 'exhumed-demo-hud.patch', 'exhumed-fps-layout.patch', 'exhumed-live-video.patch', 'exhumed-runtime-settings.patch', 'exhumed-music-toggle.patch', 'exhumed-world-tap.patch', 'exhumed-player-shadow.patch', 'exhumed-launch-map.patch') {
+    foreach ($patch in 'exhumed-menu-runtime.patch', 'exhumed-polymer-reset-fps.patch', 'exhumed-mp3.patch', 'exhumed-android-options.patch', 'exhumed-demo-hud.patch', 'exhumed-fps-layout.patch', 'exhumed-live-video.patch', 'exhumed-runtime-settings.patch', 'exhumed-music-toggle.patch', 'exhumed-world-tap.patch', 'exhumed-player-shadow.patch', 'exhumed-launch-map.patch', 'exhumed-map-gestures.patch') {
         git apply --ignore-space-change -p4 "--directory=$stageRelative" "android/$patch"
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply $patch." }
     }
