@@ -30,5 +30,17 @@ int main()
     assert(!coincident(17408,35840,16,16,0,0));
     assert(coincident(35840,35840,16,16,0,0));
     assert(!coincident(17408,35840,16,16,0,0));
+    int toggles=0;
+    for (int current : {0,2,16,18,38,36,98,96})
+    for (int cached : {0,2,16,18,38,36,98,96})
+    for (auto h : slopes)
+    {
+        auto c=uint16_t(current), p=uint16_t(cached);
+        assert(polymer_sector_planes::slopeActivationChanged(c,p,h)==(((c&2)?h:0)!=((p&2)?h:0)));
+        ++toggles;
+    }
+    assert(polymer_sector_planes::slopeActivationChanged(36,38,-1384));
+    assert(polymer_sector_planes::slopeActivationChanged(38,36,3072));
+    std::printf("%d slope activation toggles\n", toggles);
     std::printf("%d plane cases plus flat close/open and Wanton wedge\n", cases);
 }

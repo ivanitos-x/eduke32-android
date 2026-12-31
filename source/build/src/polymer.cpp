@@ -4003,7 +4003,9 @@ static int32_t      polymer_updatesector(int16_t sectnum)
             (sec->floorz != s->floorz) ||
             (sec->ceilingz != s->ceilingz) ||
             (sec->floorheinum != s->floorheinum) ||
-            (sec->ceilingheinum != s->ceilingheinum))
+            (sec->ceilingheinum != s->ceilingheinum) ||
+            polymer_sector_planes::slopeActivationChanged(sec->floorstat, s->floorstat, sec->floorheinum) ||
+            polymer_sector_planes::slopeActivationChanged(sec->ceilingstat, s->ceilingstat, sec->ceilingheinum))
     {
         wallinvalidate = 1;
 
