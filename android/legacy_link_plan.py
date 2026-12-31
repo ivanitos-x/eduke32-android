@@ -16,7 +16,7 @@ from pathlib import Path
 # legacy engine/palette/texture/etc. adapter objects have distinct compilation
 # policy and must not be replaced merely because their basenames match.
 CURRENT_MAIN_UNITS = (
-    'build/src/compat.cpp', 'build/src/glsurface.cpp', 'build/src/klzw.cpp',
+    'build/src/clip.cpp', 'build/src/compat.cpp', 'build/src/glsurface.cpp', 'build/src/klzw.cpp',
     'build/src/kplib.cpp', 'build/src/mdsprite.cpp', 'build/src/mhk.cpp',
     'build/src/pngwrite.cpp', 'build/src/polymer.cpp', 'build/src/pragmas.cpp',
     'build/src/scriptfile.cpp', 'build/src/sdlayer.cpp', 'build/src/softsurface.cpp',

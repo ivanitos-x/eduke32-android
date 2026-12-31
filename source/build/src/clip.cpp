@@ -10,6 +10,7 @@
 #include "build.h"
 #include "baselayer.h"
 #include "clip.h"
+#include "clipmap_rebase.h"
 #include "engine_priv.h"
 #include "microprofile.h"
 
@@ -162,21 +163,10 @@ int32_t engineLoadClipMaps(void)
         Bmemcpy(loadsector+ournumsectors, sector, numsectors*sizeof(sectortype));
         Bmemcpy(loadwall+ournumwalls, wall, numwalls*sizeof(walltype));
         Bmemcpy(loadsprite+ournumsprites, sprite, Numsprites*sizeof(spritetype));
-        for (i=ournumsectors; i<ournumsectors+numsectors; i++)
-            loadsector[i].wallptr += ournumwalls;
-        for (i=ournumwalls; i<ournumwalls+numwalls; i++)
-        {
-            if (loadwall[i].point2>=0)
-                loadwall[i].point2 += ournumwalls;
-            if (loadwall[i].nextwall>=0)
-            {
-                loadwall[i].nextwall += ournumwalls;
-                loadwall[i].nextsector += ournumsectors;
-            }
-        }
-        for (i=ournumsprites; i<ournumsprites+Numsprites; i++)
-            if (loadsprite[i].sectnum>=0)
-                loadsprite[i].sectnum += ournumsectors;
+        ClipMapRebase::appended(loadsector+ournumsectors, numsectors,
+                                loadwall+ournumwalls, numwalls,
+                                loadsprite+ournumsprites, Numsprites,
+                                { ournumsectors, ournumwalls });
         ournumsectors += numsectors;
         ournumwalls += numwalls;
         ournumsprites += Numsprites;

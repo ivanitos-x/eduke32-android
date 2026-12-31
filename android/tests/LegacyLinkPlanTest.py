@@ -1,11 +1,11 @@
-"""Exact323 RSP fixture and adversarial provenance validation (no builds)."""
+"""Current RSP fixture and adversarial provenance validation (no builds)."""
 from pathlib import Path
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from legacy_link_plan import validate_plan,split_quoted,library_dir,norm,CURRENT_MAIN_UNITS,verify_shared_font_compile_graph
 
 base=Path(sys.argv[1]).resolve()
-code=sys.argv[2] if len(sys.argv)>2 else '323'
+code=sys.argv[2] if len(sys.argv)>2 else '325'
 config=base/'android/app/.cxx/Debug/431k4g16/arm64-v8a/compile_commands.json'
 rows=json.loads(config.read_text())
 libs=library_dir(config)
@@ -27,6 +27,8 @@ for game in ('redneck','exhumed'):
     assert good['current_direct_units']==len(CURRENT_MAIN_UNITS)
     assert tokens==snapshot and rsp.read_bytes()==original
     count+=1
+    clip=next(t for t in tokens if t.replace('\\','/').endswith('/clip.cpp.o'))
+    reject(game,[t if t!=clip else str(base/'archived/clip.cpp.o') for t in tokens],'stale/ambiguous build/src/clip.cpp')
     # A different directory with the same current source basename is stale.
     fmt=next(t for t in tokens if t.replace('\\','/').endswith('/formats.cpp.o'))
     reject(game,[t if t!=fmt else str(base/'archived/formats.cpp.o') for t in tokens],'stale/ambiguous audiolib/src/formats.cpp')
