@@ -174,5 +174,3 @@ if len(sys.argv)>3:
         assert sha(result)==h and dynamic(result)==dynamic(prior) and needed(result)==needed(prior)
         print('PASS candidate linked ABI and NEEDED',game,h)
 print(f'PASS {checked} exact330 prospective route/rejection checks; 28 direct units; zero files modified')
-
-
