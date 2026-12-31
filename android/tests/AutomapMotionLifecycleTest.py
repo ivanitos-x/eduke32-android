@@ -1,4 +1,4 @@
-"""Host contract test of verbatim GameActivity automap methods.
+"""Host contract test of verbatim GameActivity blank-tap and automap methods.
 
 MotionEvent, native JNI calls, Handler and ScaleGestureDetector are fakes.
 This tests Java routing/reset/pan/rotation and delayed action bookkeeping,
@@ -28,6 +28,11 @@ def method(signature):
 
 
 methods = [
+    "private enum BlankTap",
+    "private void releaseBlankTap()",
+    "private void beginBlankTap()",
+    "public boolean dispatchTouchEvent(MotionEvent event)",
+    "protected void onPause()",
     "private void pulseAction(int action)",
     "private void releaseTapActions()",
     "void updateInputMode()",
@@ -39,7 +44,33 @@ methods = [
 fixture = r"""
 import java.util.*;
 
-public class AutomapMotionLifecycleTest {
+class FakeSDL {
+    int forwarded;
+    public boolean dispatchTouchEvent(AutomapMotionLifecycleTest.MotionEvent event){forwarded++;return false;}
+    protected void onPause(){}
+}
+class android { static class view { static class inputmethod { static class InputMethodManager {
+    static int SHOW_IMPLICIT=1;
+    void showSoftInput(Object target,int flags){throw new AssertionError();}
+}}}}
+class org { static class libsdl { static class app { static class BuildConfig {
+    static boolean DIAGNOSTICS=false;
+}}}}
+public class AutomapMotionLifecycleTest extends FakeSDL {
+    static final int ACTION_MENU_SELECT=7, INPUT_METHOD_SERVICE=0;
+    static final int TOUCH_BLANK=1;
+    BlankTap blankTap=BlankTap.IDLE;
+    AutomapMotionLifecycleTest touchControls=this;
+    boolean mBrokenLibraries, volumeKeyCaptured, tileInspectorForeground, diagnosticsEnabled;
+    Object controlLayout;
+    Runnable refreshTouchVisibility;
+    static class Overlay {
+        void clearTileInspector(){} void background(boolean value){} void requestFocus(){}
+        void cancel(){} boolean touch(MotionEvent event){return false;}
+    }
+    Overlay diagnostics, inlineSaveInput, demoControls, soundtrack=new Overlay();
+    void traceSession(String label){} void trackSharedMenuPointer(MotionEvent event){}
+    Object getSystemService(int name){throw new AssertionError();}
     static final int TOUCH_GAME=5, TOUCH_AUTOMAP=6;
     static class MotionEvent {
         static final int ACTION_DOWN=0,ACTION_UP=1,ACTION_MOVE=2,ACTION_CANCEL=3,
@@ -105,7 +136,56 @@ public class AutomapMotionLifecycleTest {
     void nativeAction(int a,boolean d){actions.add(a+":"+d);}
     void nativeMove(float x,float y){check(x==0&&y==0);}
     void nativeLookJoystick(float x,float y){check(x==0&&y==0);}
-    void nativeReset(){resetCount++;}
+    void nativeReset(){check(blankTap!=BlankTap.HELD);resetCount++;if(recordReset)actions.add("reset");}
+    boolean recordReset;
+    void touch(int action){check(dispatchTouchEvent(one(action,0,2,3)));}
+    void blankTests(){
+        recordReset=true;
+        for(int interruption=0;interruption<8;interruption++) {
+            mode=1;updateInputMode();actions.clear();
+            touch(MotionEvent.ACTION_DOWN);
+            touch(MotionEvent.ACTION_POINTER_UP);
+            check(actions.equals(List.of("reset","7:true")));
+            actions.clear();
+            switch(interruption) {
+                case 0: touch(MotionEvent.ACTION_UP);break;
+                case 1: touch(MotionEvent.ACTION_CANCEL);break;
+                case 2: onPause();focus(false);break;
+                case 3: focus(false);focus(false);onPause();break;
+                case 4: mode=TOUCH_GAME;updateInputMode();break;
+                case 5: mode=TOUCH_AUTOMAP;updateInputMode();break;
+                case 6: onSizeChanged(1000,600,1000,500);break;
+                case 7: touchControls=null;onPause();focus(false);touchControls=this;break;
+            }
+            if(interruption>=2) {
+                focus(true);
+                touch(MotionEvent.ACTION_MOVE);
+                touch(MotionEvent.ACTION_UP);
+            }
+            check(actions.get(0).equals("7:false"));
+            if(interruption>=2)check(actions.contains("reset"));
+            actions.removeIf("reset"::equals);
+            check(actions.equals(List.of("7:false")) && forwarded==0 && blankTap==BlankTap.IDLE);
+        }
+        mode=TOUCH_GAME;updateInputMode();actions.clear();
+        mode=1;touch(MotionEvent.ACTION_DOWN);
+        mode=TOUCH_GAME;updateInputMode();
+        check(actions.equals(List.of("reset","7:true","7:false")));
+        touch(MotionEvent.ACTION_UP);
+        check(actions.size()==3 && forwarded==0);
+        mode=1;updateInputMode();actions.clear();
+        pulseAction(7);
+        touch(MotionEvent.ACTION_DOWN);
+        check(mainHandler.pending.isEmpty());
+        focus(false);focus(true);
+        // Android may begin a fresh stream without delivering the previous UP.
+        touch(MotionEvent.ACTION_DOWN);touch(MotionEvent.ACTION_UP);
+        actions.removeIf("reset"::equals);
+        check(actions.equals(List.of("7:true","7:false","7:true","7:false","7:true","7:false")));
+        mode=TOUCH_GAME;updateInputMode();
+        check(!dispatchTouchEvent(one(MotionEvent.ACTION_DOWN,0,0,0)) && forwarded==1);
+        System.out.println("PASS blank Enter pairing, interrupted streams, delayed release and reset order");
+    }
     void nativeMapPan(float x,float y){check(mode==TOUCH_AUTOMAP);panCount++;panX=x;panY=y;}
     void nativeMapRotate(float radians){check(mode==TOUCH_AUTOMAP);rotateCount++;rotation=radians;}
     static void check(boolean v){if(!v)throw new AssertionError();}
@@ -153,8 +233,13 @@ public class AutomapMotionLifecycleTest {
         mode=TOUCH_GAME;updateInputMode();check(gameInputMode);
         System.out.println("PASS verbatim Java automap lifecycle: pulse, pan, rotation, multi-pointer, cancel, resize, mode and focus reset");
     }
-    public static void main(String[] args){new AutomapMotionLifecycleTest().test();}
+    public static void main(String[] args){new AutomapMotionLifecycleTest().test();new AutomapMotionLifecycleTest().blankTests();}
 """
+# Execute the production focus-loss block without the unrelated display code.
+focus = method("public void onWindowFocusChanged(boolean hasFocus)")
+block = method("if(!hasFocus && !mBrokenLibraries)")
+assert block in focus
+fixture += "void focus(boolean hasFocus) {" + block + "}\n"
 fixture += "\n".join(method(sig) for sig in methods) + "\n}\n"
 # Tie the tested methods to the actual production lifecycle entry points.
 for anchor in ("if (inputMode == TOUCH_AUTOMAP) {", "handleMapTouch(event);",

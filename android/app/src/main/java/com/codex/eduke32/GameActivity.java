@@ -321,7 +321,30 @@ public final class GameActivity extends SDLActivity {
     private static native void nativeMapZoom(float scale);
     private static native void nativeMapPan(float dx, float dy);
     private static native void nativeMapRotate(float radians);
-    private boolean blankTapActive;
+    private static final int TOUCH_BLANK = 1;
+    // A blank-screen DOWN owns the stream even after a reset releases Enter.
+    // Swallow the tail so a late UP cannot select a row in the next screen.
+    private enum BlankTap { IDLE, HELD, RELEASED }
+    private BlankTap blankTap = BlankTap.IDLE;
+
+    private void releaseBlankTap() {
+        if (blankTap != BlankTap.HELD) return;
+        blankTap = BlankTap.RELEASED;
+        nativeAction(ACTION_MENU_SELECT, false);
+    }
+
+    private void beginBlankTap() {
+        // A previous menu pulse must not release this new press on its timer.
+        Runnable pending = pendingTapReleases.remove(ACTION_MENU_SELECT);
+        if (pending != null) {
+            mainHandler.removeCallbacks(pending);
+            nativeAction(ACTION_MENU_SELECT, false);
+        }
+        if (touchControls != null) touchControls.cancelPointers();
+        blankTap = BlankTap.HELD;
+        nativeAction(ACTION_MENU_SELECT, true);
+    }
+
     private final java.util.HashMap<Integer,Runnable> pendingTapReleases = new java.util.HashMap<>();
     private void pulseAction(int action) {
         Runnable previous=pendingTapReleases.remove(action);
@@ -372,23 +395,22 @@ public final class GameActivity extends SDLActivity {
         return super.dispatchKeyEvent(event);
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (blankTap != BlankTap.IDLE) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                    || action == MotionEvent.ACTION_DOWN) {
+                releaseBlankTap();
+                blankTap = BlankTap.IDLE;
+            }
+            if (action != MotionEvent.ACTION_DOWN) return true;
+        }
         if (controlLayout != null) return super.dispatchTouchEvent(event);
         if (demoControls != null && demoControls.touch(event)) return true;
         if(mBrokenLibraries)return super.dispatchTouchEvent(event);
         if(inlineSaveInput!=null){if(event.getActionMasked()==MotionEvent.ACTION_UP){inlineSaveInput.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(inlineSaveInput,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);}return true;}
         if (touchControls != null) touchControls.trackSharedMenuPointer(event);
-        int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN && nativeTouchMode() == 1) {
-            if (touchControls != null) touchControls.cancelPointers();
-            blankTapActive = true;
-            nativeAction(7, true); // Enter for intros, cinematics and respawn.
-            return true;
-        }
-        if (blankTapActive) {
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                nativeAction(7, false);
-                blankTapActive = false;
-            }
+        if (action == MotionEvent.ACTION_DOWN && nativeTouchMode() == TOUCH_BLANK) {
+            beginBlankTap(); // Enter for intros, cinematics and respawn.
             return true;
         }
         return super.dispatchTouchEvent(event);
@@ -479,7 +501,7 @@ public final class GameActivity extends SDLActivity {
         releaseFireSources();releaseTapActions();volumeKeyCaptured=false;
         if (demoControls != null) demoControls.cancel();
         mainHandler.removeCallbacks(refreshTouchVisibility);
-        blankTapActive = false;
+        releaseBlankTap();
         if (touchControls != null) touchControls.cancelPointers();
         super.onPause();
     }
@@ -647,7 +669,8 @@ public final class GameActivity extends SDLActivity {
         super.onWindowFocusChanged(hasFocus);
         if (!hasFocus && diagnostics != null) diagnostics.clearTileInspector();
         if(!hasFocus && !mBrokenLibraries) {
-            releaseFireSources();releaseTapActions();volumeKeyCaptured=false;blankTapActive=false;
+            releaseFireSources();releaseTapActions();volumeKeyCaptured=false;
+            releaseBlankTap();
             if(touchControls!=null)touchControls.cancelPointers();
             nativeReset();
         }
@@ -1057,6 +1080,8 @@ public final class GameActivity extends SDLActivity {
         }
         void updateInputMode() {
             int mode = nativeTouchMode();
+            // A blank screen can open and close between two visibility polls.
+            if (mode != TOUCH_BLANK) activity.releaseBlankTap();
             if (mode != inputMode) {
                 // Reset drops native holders. Retire the delayed UP too, so a
                 // second tap within the pulse interval can send a fresh DOWN.
@@ -1220,6 +1245,7 @@ public final class GameActivity extends SDLActivity {
             invalidate();
         }
         private void cancelPointers() {
+            activity.releaseBlankTap();
             tapId = -1;
             if (activity.interactive()) nativeWorldTap(-1,-1,0,0);
             mapPanPointer = -1;
