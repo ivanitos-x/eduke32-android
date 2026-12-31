@@ -35,6 +35,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(POLYMER)
 #include "mdsprite.h"
 #include "polymer.h"
+#include "android_linked_water.h"
 #endif
 #include "panel.h"
 #include "game.h"
@@ -803,6 +804,65 @@ extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerWallMirror(int w
 }
 #endif
 
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerMagicWall(int w)
+{
+    if ((unsigned)w >= (unsigned)numwalls) return false;
+    auto const &wal = wall[w];
+    int const slot = wal.overpicnum - MIRRORLABEL;
+    if ((unsigned)slot >= MAXMIRRORS || slot >= mirrorcnt || !(wal.cstat & 32) ||
+        wal.lotag != TAG_WALL_MAGIC_MIRROR || (unsigned)wal.nextsector >= (unsigned)numsectors)
+        return false;
+    auto const &m = mirror[slot];
+    if (!m.ismagic || m.mirrorwall != w || m.mirrorsector != wal.nextsector ||
+        (unsigned)m.camera >= MAXSPRITES) return false;
+    auto const *cam = &sprite[m.camera];
+    return cam->hitag == MIRROR_CAM && cam->lotag == wal.hitag &&
+           (unsigned)cam->sectnum < (unsigned)numsectors && !TEST_BOOL1(cam);
+}
+
+#ifdef POLYMER
+void SW_DrawMagicWalls(int tx, int ty, int tz, fix16_t ang, fix16_t horiz, short source)
+{
+    if (videoGetRenderMode() != REND_POLYMER || (unsigned)source >= (unsigned)numsectors) return;
+    static_assert(MAXMIRRORS == kPolymerMagicWalls, "Match the SW mirror registry");
+    int ids[MAXMIRRORS];
+    bool any = false;
+    for (int slot = 0; slot < mirrorcnt && slot < MAXMIRRORS; ++slot)
+    {
+        int const w = mirror[slot].mirrorwall;
+        ids[slot] = SW_PolymerMagicWall(w) ? w : -1;
+        any |= ids[slot] >= 0;
+    }
+    if (!any) return;
+    unsigned const visible = polymer_visibleMagicWalls(source, tx, ty, tz, ang, horiz, ids, mirrorcnt);
+    for (int slot = 0; slot < mirrorcnt && slot < MAXMIRRORS; ++slot)
+    {
+        if (!(visible & (1u << slot))) continue;
+        auto &m = mirror[slot];
+        m.mstate = m_normal;
+        if ((unsigned)m.campic < MAXTILES)
+            tilesiz[m.campic].x = tilesiz[m.campic].y = 0;
+        int const w = ids[slot];
+        auto const &a = wall[w];
+        auto const &b = wall[a.point2];
+        auto const &cam = sprite[mirror[slot].camera];
+        // JS_DrawMirrors translates XY relative to the wall midpoint and
+        // preserves viewer Z, yaw and horizon. The eye can be outside dest.
+        int const dx = cam.x + tx - (a.x + b.x)/2;
+        int const dy = cam.y + ty - (a.y + b.y)/2;
+        int16_t const dest = cam.sectnum;
+        if (!polymer_beginMagicWall(w, &dest)) continue;
+        renderDrawRoomsQ16(dx, dy, tz, ang, horiz, dest);
+        analyzesprites(dx, dy, tz, FALSE);
+        post_analyzesprites();
+        renderDrawMasks();
+        polymer_linkedViewEnd();
+    }
+}
+#endif
+#endif
+
 short camplayerview = 1;                // Don't show yourself!
 
 void
@@ -876,7 +936,8 @@ JS_DrawMirrors(PLAYERp pp, int tx, int ty, int tz, fix16_t tpq16ang, fix16_t tpq
                 // Polymer reflects ordinary registered walls in its own FBO pass.
                 // The classic/Polymost reverse-frame path must not draw over it.
                 if (videoGetRenderMode() == REND_POLYMER && bIsWallMirror &&
-                    SW_PolymerWallMirror(mirror[cnt].mirrorwall))
+                    (SW_PolymerWallMirror(mirror[cnt].mirrorwall) ||
+                     SW_PolymerMagicWall(mirror[cnt].mirrorwall)))
                     continue;
 #endif
 

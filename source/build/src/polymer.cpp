@@ -57,6 +57,7 @@
 
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
 extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerWallMirror(int wallnum);
+extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerMagicWall(int wallnum);
 extern "C" __attribute__((visibility("hidden"))) bool SW_PolymerCameraSprite(int owner, int pic);
 #if DIAGNOSTICS
 #include "../include/android_sw_camera_probe.h"
@@ -471,7 +472,17 @@ struct LinkedRoomTarget
     bool hasSurface, hasOpaque, ready;
 };
 struct LinkedRoomSurface { uint8_t target, alpha; bool opaque; }; // Target index plus one.
-static LinkedRoomTarget linkedRoomTargets[kPolymerLinkedWaterViews]{};
+// Wall views never borrow a floor/ceiling capture, even on allocation failure.
+#ifdef EDUKE_ANDROID_VOIDSW
+static constexpr int kLinkedTargets = kPolymerLinkedWaterViews + kPolymerMagicWalls;
+static int linkedWallIds[kPolymerMagicWalls];
+static unsigned linkedWallIdle[kPolymerMagicWalls];
+static GLboolean linkedWallDepthWrite;
+static bool linkedWallAllocationFailed;
+#else
+static constexpr int kLinkedTargets = kPolymerLinkedWaterViews;
+#endif
+static LinkedRoomTarget linkedRoomTargets[kLinkedTargets]{};
 static LinkedRoomSurface linkedRoomSurfaces[MAXSECTORS][2]{};
 static bool polymer_prepareLinkedTarget(LinkedRoomTarget &target);
 static int16_t const *linkedRoomSeeds = nullptr;
@@ -481,12 +492,36 @@ static int linkedRoomCapture = -1;
 static GLint linkedRoomParent=0;
 static bool linkedRoomOpaqueCompose = false;
 
+static void polymer_freeLinkedTarget(LinkedRoomTarget &target, bool idle);
+static void polymer_restoreLinkedParent()
+{
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, linkedRoomParent);
+#ifdef EDUKE_ANDROID_VOIDSW
+    if (linkedRoomCapture >= kPolymerLinkedWaterViews)
+        glDepthMask(linkedWallDepthWrite);
+#endif
+}
+
 void polymer_linkedViewReset()
 {
-    if (linkedRoomCapture >= 0) glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, linkedRoomParent);
+    if (linkedRoomCapture >= 0) polymer_restoreLinkedParent();
     linkedRoomCapture = -1;
     linkedRoomOpaqueCompose = false;
     for (auto &target : linkedRoomTargets) target.hasSurface = target.hasOpaque = target.ready = false;
+#ifdef EDUKE_ANDROID_VOIDSW
+    linkedWallAllocationFailed = false;
+    for (int i = 0; i < kPolymerMagicWalls; ++i)
+    {
+        linkedWallIds[i] = -1;
+        auto &target = linkedRoomTargets[kPolymerLinkedWaterViews + i];
+        // Reuse briefly across turns. Release surplus full-size targets when idle.
+        if (target.texture.color && ++linkedWallIdle[i] >= 240)
+        {
+            polymer_freeLinkedTarget(target, true);
+            linkedWallIdle[i] = 0;
+        }
+    }
+#endif
     Bmemset(linkedRoomSurfaces,0,sizeof(linkedRoomSurfaces));
     linkedRoomSeeds = nullptr;
     linkedRoomSeedCount = 0;
@@ -523,16 +558,47 @@ bool polymer_linkedViewBegin()
 }
 bool polymer_linkedViewBeginPortal(int slot, int16_t const *seeds, int seedCount)
 {
-    if (seedCount <= 0 || !polymer_linkedViewBeginSlot(slot)) return false;
+    if ((unsigned)slot >= kPolymerLinkedWaterViews || seedCount <= 0 || !polymer_linkedViewBeginSlot(slot)) return false;
     linkedRoomSeeds = seeds;
     linkedRoomSeedCount = seedCount;
     return true;
 }
+#ifdef EDUKE_ANDROID_VOIDSW
+extern int32_t depth;
+bool polymer_beginMagicWall(int wallId, int16_t const *seed)
+{
+    if (depth || linkedRoomCapture >= 0 || !seed || (unsigned)*seed >= (unsigned)numsectors ||
+        (unsigned)wallId >= (unsigned)numwalls) return false;
+    for (int i = 0; i < int(ARRAY_SIZE(linkedWallIds)); ++i)
+    {
+        if (linkedWallIds[i] >= 0) continue;
+        int const slot = kPolymerLinkedWaterViews + i;
+        auto &target = linkedRoomTargets[slot];
+        if (linkedWallAllocationFailed && (!target.texture.color || target.texture.xdim != xdim ||
+            target.texture.ydim != ydim || target.status != GL_FRAMEBUFFER_COMPLETE_EXT)) continue;
+        target.hasSurface = target.hasOpaque = true;
+        if (!polymer_linkedViewBeginSlot(slot))
+        {
+            linkedWallAllocationFailed = true;
+            continue; // Later slots may already have a complete target.
+        }
+        // polymer_glinit clears depth on entry. GL respects the parent write mask.
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &linkedWallDepthWrite);
+        glDepthMask(GL_TRUE);
+        linkedWallIdle[i] = 0;
+        linkedWallIds[i] = wallId;
+        linkedRoomSeeds = seed;
+        linkedRoomSeedCount = 1;
+        return true;
+    }
+    return false;
+}
+#endif
 void polymer_linkedViewEnd()
 {
     if (linkedRoomCapture < 0) return;
     glFlush();
-    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,linkedRoomParent);
+    polymer_restoreLinkedParent();
     linkedRoomTargets[linkedRoomCapture].ready = true;
     linkedRoomCapture = -1;
     linkedRoomSeeds = nullptr;
@@ -564,6 +630,27 @@ static LinkedRoomTarget const *polymer_linkedTextureTarget(GLuint texture)
 #endif
 
 // CONTROL
+#ifdef __ANDROID__
+static void polymer_freeLinkedTarget(LinkedRoomTarget &target, bool idle)
+{
+    // GL can immediately recycle a deleted texture name. Drop only matching
+    // Android 2D bindings while the renderer remains live.
+    if (idle)
+        for (auto &state : gl.state)
+        {
+            auto const id = GLuint(inthash_find(&state, GL_TEXTURE_2D));
+            if (id && (id == target.texture.color || id == target.texture.z))
+                inthash_add(&state, GL_TEXTURE_2D, -1, 1);
+        }
+    if (target.texture.color) glDeleteTextures(1, &target.texture.color);
+    if (target.texture.z) glDeleteTextures(1, &target.texture.z);
+    if (target.texture.fbo) glDeleteFramebuffersEXT(1, &target.texture.fbo);
+    if (target.depthBuffer && glDeleteRenderbuffersEXT) glDeleteRenderbuffersEXT(1, &target.depthBuffer);
+    target = {};
+}
+
+#endif
+
 GLfloat         spritemodelview[16];
 GLfloat         mdspritespace[4][4];
 GLfloat         rootmodelviewmatrix[16];
@@ -810,11 +897,7 @@ void                polymer_uninit(void)
     polymer_linkedViewReset();
     for (auto &target : linkedRoomTargets)
     {
-        if (target.texture.color) glDeleteTextures(1, &target.texture.color);
-        if (target.texture.z) glDeleteTextures(1, &target.texture.z);
-        if (target.texture.fbo) glDeleteFramebuffersEXT(1, &target.texture.fbo);
-        if (target.depthBuffer && glDeleteRenderbuffersEXT) glDeleteRenderbuffersEXT(1, &target.depthBuffer);
-        target = {};
+        polymer_freeLinkedTarget(target, false);
     }
 #endif
     polymer_freeboard();
@@ -2309,13 +2392,10 @@ static WaterScreenBounds polymer_waterAperture(WaterProjection const &view, int 
     return bounds;
 }
 
-void polymer_linkedWaterVisibility(int startSector, int32_t x, int32_t y, int32_t z, fix16_t ang, fix16_t horiz,
-                                   uint8_t const *surfaces, float *coverage)
+static WaterProjection polymer_linkedVisibility(int startSector, int32_t x, int32_t y, int32_t z,
+                                                fix16_t ang, fix16_t horiz, WaterScreenBounds *visible,
+                                                bool &complete)
 {
-    auto initialSector = int16_t(startSector);
-    updatesector(x, y, &initialSector);
-    if ((unsigned)initialSector < (unsigned)numsectors) startSector = initialSector;
-
     float const yaw = fix16_to_float(ang) * (fPI / 1024.f);
     float const roll = gtang * (fPI / 2.f);
     float const horizon = fix16_to_float(horiz);
@@ -2329,7 +2409,6 @@ void polymer_linkedWaterVisibility(int startSector, int32_t x, int32_t y, int32_
                                 1.f / (height * aspect), 1.f / height,
                                 r_yshearing ? shear[8] / (height * aspect) : 0.f,
                                 r_yshearing ? shear[9] / height : 0.f };
-    WaterScreenBounds visible[MAXSECTORS];
     uint8_t queued[MAXSECTORS]{};
     int16_t queue[MAXSECTORS];
     int head = 0, tail = 1;
@@ -2359,6 +2438,48 @@ void polymer_linkedWaterVisibility(int startSector, int32_t x, int32_t y, int32_
         }
     }
 
+    complete = checksLeft > 0;
+    return view;
+}
+
+#ifdef EDUKE_ANDROID_VOIDSW
+unsigned polymer_visibleMagicWalls(int source, int x, int y, int z, fix16_t ang, fix16_t horiz,
+                                   int const *walls, int count)
+{
+    auto initialSector = int16_t(source);
+    updatesector(x, y, &initialSector);
+    if ((unsigned)initialSector < (unsigned)numsectors) source = initialSector;
+    if ((unsigned)source >= (unsigned)numsectors) return 0;
+    WaterScreenBounds visible[MAXSECTORS];
+    bool complete;
+    auto const view = polymer_linkedVisibility(source, x, y, z, ang, horiz, visible, complete);
+    unsigned mask = 0;
+    for (int i = 0; i < count && i < kPolymerMagicWalls; ++i)
+    {
+        int const w = walls[i];
+        if ((unsigned)w >= (unsigned)numwalls || !wallvisible(x, y, w)) continue;
+        int const owner = sectorofwall(w);
+        if ((unsigned)owner >= (unsigned)numsectors) continue;
+        // Test the whole source opening, independent of dummy-sector heights.
+        // If traversal hit its work bound, fall back to the full viewport.
+        auto const bounds = complete ? visible[owner] : WaterScreenBounds{-1.f,-1.f,1.f,1.f};
+        if (bounds.intersection(polymer_waterAperture(view, owner, owner, w)).area() > 0.f)
+            mask |= 1u << i;
+    }
+    return mask;
+}
+#endif
+
+void polymer_linkedWaterVisibility(int startSector, int32_t x, int32_t y, int32_t z, fix16_t ang, fix16_t horiz,
+                                   uint8_t const *surfaces, float *coverage)
+{
+    auto initialSector = int16_t(startSector);
+    updatesector(x, y, &initialSector);
+    if ((unsigned)initialSector < (unsigned)numsectors) startSector = initialSector;
+
+    WaterScreenBounds visible[MAXSECTORS];
+    bool complete;
+    auto const view = polymer_linkedVisibility(startSector, x, y, z, ang, horiz, visible, complete);
     for (int s = 0; s < numsectors; ++s)
     {
         if (!surfaces[s] || !visible[s].area()) continue;
@@ -4371,6 +4492,51 @@ static int32_t      polymer_buildfloor(int16_t sectnum)
     return 1;
 }
 
+#ifdef __ANDROID__
+static void polymer_drawLinkedPlane(_prplane &plane, LinkedRoomTarget const *linked, uint8_t alpha, bool opaque)
+{
+    if(!linked){polymer_drawplane(&plane);return;}
+    auto old=plane.material.mirrormap;
+    auto oldAlpha=plane.material.diffusemodulation[3];
+    bool const oldOpaque = linkedRoomOpaqueCompose;
+    int const oldOverride = overridematerial;
+    uint16_t const oldLights = plane.lightcount;
+    GLboolean depthWrite = GL_TRUE;
+    bool alphaTest = false, blend = false;
+    if (opaque)
+    {
+        // Capture already contains its own lighting and RGB; do not shade
+        // the connecting plane or discard it based on the marker texture.
+        linkedRoomOpaqueCompose = true;
+        overridematerial = (1 << PR_BIT_MIRROR_MAP) | (1 << PR_BIT_DIFFUSE_MODULATION);
+        plane.material.diffusemodulation[3] = 255;
+        plane.lightcount = 0;
+        alphaTest = glIsEnabled(GL_ALPHA_TEST);
+        blend = glIsEnabled(GL_BLEND);
+        glGetBooleanv(GL_DEPTH_WRITEMASK,&depthWrite);
+        buildgl_setDisabled(GL_ALPHA_TEST);
+        buildgl_setDisabled(GL_BLEND);
+        glDepthMask(GL_TRUE);
+    }
+    if (alpha) plane.material.diffusemodulation[3]=alpha;
+    int const bucket=prcanbucket;prcanbucket=0;
+    plane.material.mirrormap = linked->texture.color;
+    polymer_drawplane(&plane);
+    plane.material.mirrormap=old;plane.material.diffusemodulation[3]=oldAlpha;prcanbucket=bucket;
+    if (opaque)
+    {
+        if (alphaTest) buildgl_setEnabled(GL_ALPHA_TEST);
+        else buildgl_setDisabled(GL_ALPHA_TEST);
+        if (blend) buildgl_setEnabled(GL_BLEND);
+        else buildgl_setDisabled(GL_BLEND);
+        glDepthMask(depthWrite);
+        plane.lightcount = oldLights;
+        overridematerial = oldOverride;
+        linkedRoomOpaqueCompose = oldOpaque;
+    }
+}
+#endif
+
 static void polymer_drawsector(int16_t sectnum, int32_t domasks)
 {
     if (pr_verbosity >= 3) VLOG_F(LOG_PR, "Drawing sector %i", sectnum);
@@ -4387,48 +4553,8 @@ static void polymer_drawsector(int16_t sectnum, int32_t domasks)
     auto const *linkedFloor = depth ? nullptr : polymer_linkedSurfaceTarget(sectnum, true);
     auto const *linkedCeil = depth ? nullptr : polymer_linkedSurfaceTarget(sectnum, false);
     auto drawLinked=[&](_prplane &plane, LinkedRoomTarget const *linked, bool floor){
-        if(!linked){polymer_drawplane(&plane);return;}
-        auto old=plane.material.mirrormap;
-        auto oldAlpha=plane.material.diffusemodulation[3];
         auto const surface = linkedRoomSurfaces[sectnum][floor ? 0 : 1];
-        uint8_t const alpha = surface.alpha;
-        bool const opaque = surface.opaque;
-        bool const oldOpaque = linkedRoomOpaqueCompose;
-        int const oldOverride = overridematerial;
-        uint16_t const oldLights = plane.lightcount;
-        GLboolean depthWrite = GL_TRUE;
-        bool alphaTest = false, blend = false;
-        if (opaque)
-        {
-            // Capture already contains its own lighting and RGB; do not shade
-            // the connecting plane or discard it based on the marker texture.
-            linkedRoomOpaqueCompose = true;
-            overridematerial = (1 << PR_BIT_MIRROR_MAP) | (1 << PR_BIT_DIFFUSE_MODULATION);
-            plane.material.diffusemodulation[3] = 255;
-            plane.lightcount = 0;
-            alphaTest = glIsEnabled(GL_ALPHA_TEST);
-            blend = glIsEnabled(GL_BLEND);
-            glGetBooleanv(GL_DEPTH_WRITEMASK,&depthWrite);
-            buildgl_setDisabled(GL_ALPHA_TEST);
-            buildgl_setDisabled(GL_BLEND);
-            glDepthMask(GL_TRUE);
-        }
-        if (alpha) plane.material.diffusemodulation[3]=alpha;
-        int const bucket=prcanbucket;prcanbucket=0;
-        plane.material.mirrormap = linked->texture.color;
-        polymer_drawplane(&plane);
-        plane.material.mirrormap=old;plane.material.diffusemodulation[3]=oldAlpha;prcanbucket=bucket;
-        if (opaque)
-        {
-            if (alphaTest) buildgl_setEnabled(GL_ALPHA_TEST);
-            else buildgl_setDisabled(GL_ALPHA_TEST);
-            if (blend) buildgl_setEnabled(GL_BLEND);
-            else buildgl_setDisabled(GL_BLEND);
-            glDepthMask(depthWrite);
-            plane.lightcount = oldLights;
-            overridematerial = oldOverride;
-            linkedRoomOpaqueCompose = oldOpaque;
-        }
+        polymer_drawLinkedPlane(plane, linked, surface.alpha, surface.opaque);
     };
 #endif
 
@@ -4980,7 +5106,7 @@ static void         polymer_updatewall(int16_t wallnum)
             {
                 // mask
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
-                if (SW_PolymerWallMirror(wallnum))
+                if (SW_PolymerWallMirror(wallnum) || SW_PolymerMagicWall(wallnum))
                 {
                     // MIRRORLABEL art is deliberately zero-sized. The screen-coordinate
                     // reflection needs an opaque plane, not that missing texture.
@@ -5064,7 +5190,7 @@ static void         polymer_updatewall(int16_t wallnum)
                 curpicnum = walloverpicnum;
 
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
-                if (SW_PolymerWallMirror(wallnum))
+                if (SW_PolymerWallMirror(wallnum) || SW_PolymerMagicWall(wallnum))
                     ypancoef = 0;
                 else
 #endif
@@ -5083,7 +5209,7 @@ static void         polymer_updatewall(int16_t wallnum)
                         dist = (float)(xref == 0);
 
 #if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
-                    if (SW_PolymerWallMirror(wallnum))
+                    if (SW_PolymerWallMirror(wallnum) || SW_PolymerMagicWall(wallnum))
                     {
                         // Finite nondegenerate UVs keep the tangent frame valid.
                         // The reflection itself uses gl_FragCoord.
@@ -5237,7 +5363,18 @@ static void         polymer_drawwall(int16_t sectnum, int16_t wallnum)
             polymer_drawsearchplane(&w->mask, oldcolor, 0x04, (GLubyte *) &wallnum);
         }
         else
+        {
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW)
+            LinkedRoomTarget const *linked = nullptr;
+            if (!depth && linkedRoomCapture < 0)
+                for (int i = 0; i < int(ARRAY_SIZE(linkedWallIds)); ++i)
+                    if (linkedWallIds[i] == wallnum && linkedRoomTargets[kPolymerLinkedWaterViews + i].ready)
+                        linked = &linkedRoomTargets[kPolymerLinkedWaterViews + i];
+            polymer_drawLinkedPlane(w->mask, linked, 0, true);
+#else
             polymer_drawplane(&w->mask);
+#endif
+        }
     }
 
     //if (!searchit && (sector[sectnum].ceilingstat & 1) &&
@@ -7585,7 +7722,7 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
         auto const *linked = polymer_linkedTextureTarget(material->mirrormap);
 #if DIAGNOSTICS
         if(linked && AndroidProbeEnabled()){
-            static GLuint reportedTargets[kPolymerLinkedWaterViews]{};
+            static GLuint reportedTargets[kLinkedTargets]{};
             auto &reportedTarget = reportedTargets[linked - linkedRoomTargets];
             if (reportedTarget != linked->texture.color)
             {

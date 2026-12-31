@@ -2521,6 +2521,9 @@ drawscreen(PLAYERp pp)
     {
         // TEST this! Changed to camerapp
         //JS_DrawMirrors(camerapp, tx, ty, tz, tq16ang, tq16horiz);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(POLYMER)
+        SW_DrawMagicWalls(tx, ty, tz, tq16ang, tq16horiz, tsectnum);
+#endif
         JS_DrawMirrors(pp, tx, ty, tz, tq16ang, tq16horiz);
     }
 

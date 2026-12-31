@@ -69,6 +69,9 @@ extern SWBOOL mirrorinview;
 extern short NormalVisibility;
 
 void JAnalyzeSprites(tspriteptr_t tspr);
+#if defined(__ANDROID__) && defined(EDUKE_ANDROID_VOIDSW) && defined(POLYMER)
+void SW_DrawMagicWalls(int tx, int ty, int tz, fix16_t ang, fix16_t horiz, short source);
+#endif
 void JS_DrawMirrors(PLAYERp pp,int tx,int ty,int tz,fix16_t tpq16ang,fix16_t tpq16horiz);
 void JS_InitMirrors(void);
 void JS_InitLockouts(void);
