@@ -29,6 +29,8 @@ CURRENT_MAIN_UNITS = (
     'build/src/scriptfile.cpp', 'build/src/sdlayer.cpp', 'build/src/softsurface.cpp', 'build/src/screenshot.cpp',
     'build/src/palette.cpp', 'build/src/texcache.cpp', 'build/src/vfs.cpp', 'build/src/voxmodel.cpp', 'mact/src/animlib.cpp',
     'mact/src/scriplib.cpp', 'audiolib/src/formats.cpp', 'audiolib/src/vorbis.cpp',
+    'audiolib/src/drivers.cpp', 'audiolib/src/fx_man.cpp', 'audiolib/src/music.cpp',
+    'audiolib/src/flac.cpp', 'audiolib/src/xmp.cpp',
 )
 # An archived main implementation either disappears into core, or is
 # replaced by a current client-local adapter for the core implementation.
