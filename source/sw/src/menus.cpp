@@ -593,7 +593,7 @@ static void SW_InitSharedOptions()
         swAndroidGameSetup[gameCount++]=item;
     }
 #if DIAGNOSTICS
-    swAndroidGameSetup[gameCount++]=SW_Option("Diagnostics",SW_OPT_DIAG);
+    swAndroidGameSetup[gameCount++]=SW_Option(AndroidGameSetupRuntimeGet(AndroidMenuItem::Diagnostics)->plainTitle,SW_OPT_DIAG);
 #endif
     swAndroidGameSetup[gameCount]={};
     SW_BindSharedPages();

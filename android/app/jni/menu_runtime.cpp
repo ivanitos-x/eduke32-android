@@ -118,6 +118,37 @@ const AndroidMenuItem *AndroidMenuItems(AndroidMenuScreen screen, int *count)
     return nullptr;
 }
 
+namespace {
+constexpr AndroidGameSetupRuntimeRow gameRuntimeRows[]={
+    {Item::Interactive,AndroidGameRuntimeInteractive,"Interactive Objects:","INTERACTIVE OBJECTS:","Interactive Objects","INTERACTIVE OBJECTS  ON","INTERACTIVE OBJECTS  OFF"},
+    {Item::ShowUse,AndroidGameRuntimeShowUse,"  Show Use Button:","  SHOW USE BUTTON:","  Show Use Button","  SHOW USE BUTTON  ON","  SHOW USE BUTTON  OFF"},
+#if DIAGNOSTICS
+    {Item::Diagnostics,AndroidGameRuntimeDiagnostics,"Diagnostics:","DIAGNOSTICS:","Diagnostics","DIAGNOSTICS  ON","DIAGNOSTICS  OFF"},
+#endif
+};
+}
+const AndroidGameSetupRuntimeRow *AndroidGameSetupRuntimeGet(AndroidMenuItem item)
+{
+    for(auto const &row:gameRuntimeRows)if(row.item==item)return &row;
+    return nullptr;
+}
+int AndroidGameSetupRuntimeRows(unsigned capabilities,bool interactive,bool includeHidden,
+    const AndroidGameSetupRuntimeRow **out,int capacity)
+{
+    if(!out||capacity<=0)return 0;
+    // A dependent Show Use Button cannot be exposed by a client without Interactive Objects.
+    if(!(capabilities&AndroidGameRuntimeInteractive))capabilities&=~AndroidGameRuntimeShowUse;
+    int count=0,n=0;
+    auto const *order=AndroidMenuItems(AndroidMenuScreen::GameSetup,&n);
+    for(int i=0;i<n&&count<capacity;++i)
+    {
+        auto const *row=AndroidGameSetupRuntimeGet(order[i]);
+        if(row&&(capabilities&row->capability)&&(includeHidden||AndroidGameSetupRuntimeVisible(row->item,interactive)))
+            out[count++]=row;
+    }
+    return count;
+}
+
 namespace
 {
 using Cheat = AndroidCheat;

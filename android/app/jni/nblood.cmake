@@ -1003,23 +1003,39 @@ void SetupOptionsMenu(void)
         string(REPLACE "void SetupOptionsMenu(void)" "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_runtime_menu.inc\"\nvoid SetupOptionsMenu(void)" source_contents "${source_contents}")
         string(REPLACE "    menuOptionsGame.Add(&itemBloodQAV, false);" [=[
 #if DIAGNOSTICS
-    static CGameMenuItemZBool debugRow("DIAGNOSTICS:", 3, 66, 160, 180, false,
+    static CGameMenuItemZBool debugRow(AndroidGameSetupRuntimeGet(AndroidMenuItem::Diagnostics)->upperTitle, 3, 66, 180, 180, false,
         [](CGameMenuItemZBool *it) { AndroidSetDiagnostics(it->at20); }, "ON", "OFF");
     debugRow.pPreDrawCallback = [](CGameMenuItem *) { debugRow.at20 = AndroidDiagnosticsEnabled(); };
-    menuOptionsGame.Add(&debugRow, false);
 #endif
-    static CGameMenuItemZBool objects("INTERACTIVE OBJECTS:", 3, 66, 170, 180, false,
+    static CGameMenuItemZBool objects(AndroidGameSetupRuntimeGet(AndroidMenuItem::Interactive)->upperTitle, 3, 66, 170, 180, false,
         [](CGameMenuItemZBool *it) { AndroidSetInteractive(it->at20); }, "ON", "OFF");
-    static CGameMenuItemZBool showUse("  SHOW USE BUTTON:", 3, 66, 180, 180, false,
+    static CGameMenuItemZBool showUse(AndroidGameSetupRuntimeGet(AndroidMenuItem::ShowUse)->upperTitle, 3, 66, 180, 180, false,
         [](CGameMenuItemZBool *it) { AndroidSetShowUse(it->at20); }, "ON", "OFF");
     objects.pPreDrawCallback = [](CGameMenuItem *) {
         objects.at20 = AndroidInteractiveEnabled();
         showUse.at20 = AndroidShowUseEnabled();
-        showUse.bNoDraw = !objects.at20;
-        showUse.bCanSelect = showUse.bEnable = objects.at20;
+        bool const visible=AndroidGameSetupRuntimeVisible(AndroidMenuItem::ShowUse,objects.at20);
+        showUse.bNoDraw = !visible;
+        showUse.bCanSelect = showUse.bEnable = visible;
     };
-    menuOptionsGame.Add(&objects, false);
-    menuOptionsGame.Add(&showUse, false);
+    const AndroidGameSetupRuntimeRow *runtimeRows[3]{};
+    int const runtimeCount=AndroidGameSetupRuntimeRows(AndroidGameRuntimeInteractive|AndroidGameRuntimeShowUse|AndroidGameRuntimeDiagnostics,
+        false,true,runtimeRows,ARRAY_SSIZE(runtimeRows));
+    int runtimeY=190-10*runtimeCount;
+    for(int i=0;i<runtimeCount;++i)
+    {
+        CGameMenuItemZBool *row=nullptr;
+        switch(runtimeRows[i]->item)
+        {
+            case AndroidMenuItem::Interactive:row=&objects;break;
+            case AndroidMenuItem::ShowUse:row=&showUse;break;
+#if DIAGNOSTICS
+            case AndroidMenuItem::Diagnostics:row=&debugRow;break;
+#endif
+            default:break;
+        }
+        if(row){row->m_nY=runtimeY;runtimeY+=10;menuOptionsGame.Add(row,false);}
+    }
     menuOptionsGame.Add(&itemBloodQAV, false);]=] source_contents "${source_contents}")
         string(REPLACE "    menuOptionsSound.Add(&itemOptionsSoundApplyChanges, false);" [=[
     static CGameMenuItemZBool mp3Row("ENABLE MP3:", 3, 66, 160, 180, true,

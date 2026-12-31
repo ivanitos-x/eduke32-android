@@ -1,0 +1,55 @@
+diff --git a/source/exhumed/src/menu.cpp b/source/exhumed/src/menu.cpp
+--- a/source/exhumed/src/menu.cpp
++++ b/source/exhumed/src/menu.cpp
+@@ -2493,23 +2493,42 @@
+             case AndroidMenuItem::GameSetup:
+             {
+                 bool const active = AndroidInteractiveEnabled();
+-                char const *rows[5] = { gShowCrosshair ? "CROSSHAIR  ON" : "CROSSHAIR  OFF",
+-                    active ? "INTERACTIVE OBJECTS  ON" : "INTERACTIVE OBJECTS  OFF" };
+-                int n = 2;
+-                if (active) rows[n++] = AndroidShowUseEnabled() ? "  SHOW USE BUTTON  ON" : "  SHOW USE BUTTON  OFF";
++                char const *rows[5] = { gShowCrosshair ? "CROSSHAIR  ON" : "CROSSHAIR  OFF" };
++                const AndroidGameSetupRuntimeRow *runtimeRows[3]{};
++                int const count=AndroidGameSetupRuntimeRows(AndroidGameRuntimeInteractive|AndroidGameRuntimeShowUse|AndroidGameRuntimeDiagnostics,
++                    active,false,runtimeRows,ARRAY_SIZE(runtimeRows));
++                int n=1;
++                for(int i=0;i<count;++i)
++                {
++                    auto const &runtime=*runtimeRows[i];
++                    bool enabled=false;
++                    switch(runtime.item)
++                    {
++                        case AndroidMenuItem::Interactive:enabled=active;break;
++                        case AndroidMenuItem::ShowUse:enabled=AndroidShowUseEnabled();break;
+ #if DIAGNOSTICS
+-                int const debugRow = n;
+-                rows[n++] = AndroidDiagnosticsEnabled() ? "DIAGNOSTICS  ON" : "DIAGNOSTICS  OFF";
++                        case AndroidMenuItem::Diagnostics:enabled=AndroidDiagnosticsEnabled();break;
+ #endif
++                        default:break;
++                    }
++                    rows[n++]=enabled?runtime.onText:runtime.offText;
++                }
+                 rows[n++] = "BACK";
+                 int const choice = ChoosePage("GAME SETUP", rows, n);
+                 if (choice == 0)
+                     gShowCrosshair = !gShowCrosshair;
+-                else if (choice == 1) AndroidSetInteractive(!active);
+-                else if (active && choice == 2) AndroidSetShowUse(!AndroidShowUseEnabled());
++                else if(choice>0&&choice<=count)
++                {
++                    switch(runtimeRows[choice-1]->item)
++                    {
++                        case AndroidMenuItem::Interactive:AndroidSetInteractive(!active);break;
++                        case AndroidMenuItem::ShowUse:AndroidSetShowUse(!AndroidShowUseEnabled());break;
+ #if DIAGNOSTICS
+-                else if (choice == debugRow) AndroidSetDiagnostics(!AndroidDiagnosticsEnabled());
++                        case AndroidMenuItem::Diagnostics:AndroidSetDiagnostics(!AndroidDiagnosticsEnabled());break;
+ #endif
++                        default:break;
++                    }
++                }
+                 break;
+             }
+             case AndroidMenuItem::Display:

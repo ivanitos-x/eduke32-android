@@ -15,6 +15,23 @@ enum class AndroidMenuItem : uint8_t
     Renderer, FrameLimit, Apply, TextureFilter, Anisotropy, PolymerSetup, FPSCounter, YShearing, Diagnostics, Interactive, ShowUse, ConfirmYes, ConfirmNo,
 };
 
+// Only runtime Game Setup rows with equivalent Android semantics. Native
+// game-specific rows (aim, crosshair, gameplay flags) retain their own adapters.
+inline constexpr unsigned AndroidGameRuntimeInteractive=1u, AndroidGameRuntimeShowUse=2u,
+                          AndroidGameRuntimeDiagnostics=4u;
+struct AndroidGameSetupRuntimeRow {
+    AndroidMenuItem item;
+    unsigned capability;
+    const char *title, *upperTitle, *plainTitle, *onText, *offText;
+};
+const AndroidGameSetupRuntimeRow *AndroidGameSetupRuntimeGet(AndroidMenuItem item);
+int AndroidGameSetupRuntimeRows(unsigned capabilities, bool interactive, bool includeHidden,
+    const AndroidGameSetupRuntimeRow **out, int capacity);
+inline bool AndroidGameSetupRuntimeVisible(AndroidMenuItem item,bool interactive)
+{
+    return item!=AndroidMenuItem::ShowUse||interactive;
+}
+
 inline constexpr int AndroidMenuTextureFilterCount = 6;
 inline constexpr int AndroidMenuAnisotropyCount = 5;
 
