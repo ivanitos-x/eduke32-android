@@ -188,17 +188,17 @@ float SW_MenuSensitivity(int index,int delta)
     return axes[index];
 }
 
-void SW_SetMenuSensitivityStep(int index,int step)
+__attribute__((visibility("hidden"))) void SW_SetMenuSensitivityStep(int index,int step)
 {
     if(unsigned(index)<4) touchSettings.setStep(static_cast<CoreInput::TouchAxis>(index),step);
 }
 
-bool SW_MenuTouchInverted()
+__attribute__((visibility("hidden"))) bool SW_MenuTouchInverted()
 {
     return touchSettings.snapshot().inverted(gs.MouseInvert);
 }
 
-void SW_ToggleMenuTouchInvert()
+__attribute__((visibility("hidden"))) void SW_ToggleMenuTouchInvert()
 {
     touchSettings.setInvert(SW_MenuTouchInverted() ? CoreInput::TouchInvert::Normal : CoreInput::TouchInvert::Inverted);
 }

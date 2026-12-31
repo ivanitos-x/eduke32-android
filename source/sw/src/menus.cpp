@@ -512,9 +512,9 @@ static SWBOOL SW_GrantItems() { return SW_InvokeCheat(AndroidCheat::ItemsWeapons
 static SWBOOL SW_GrantWeapons() { return SW_InvokeCheat(AndroidCheat::AllWeapons); }
 extern "C" void AndroidOpenControlLayout();
 extern float SW_MenuSensitivity(int index,int delta);
-extern void SW_SetMenuSensitivityStep(int index,int step);
-extern bool SW_MenuTouchInverted();
-extern void SW_ToggleMenuTouchInvert();
+extern __attribute__((visibility("hidden"))) void SW_SetMenuSensitivityStep(int index,int step);
+extern __attribute__((visibility("hidden"))) bool SW_MenuTouchInverted();
+extern __attribute__((visibility("hidden"))) void SW_ToggleMenuTouchInvert();
 extern SWBOOL LocationInfo;
 static SWBOOL SW_OpenControlLayout() { AndroidOpenControlLayout(); return TRUE; }
 enum SWMenuOption { SW_OPT_RENDER=100,SW_OPT_FILTER,SW_OPT_ANISO,SW_OPT_SHEAR,SW_OPT_FPS,
