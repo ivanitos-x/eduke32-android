@@ -98,6 +98,29 @@ try {
   $match=@([regex]::Matches($link,$oldPattern))
   if($match.Count -ne 1){throw "Missing or ambiguous $name inspector object"}
   $link=$link.Replace($match[0].Value,'"'+$inspectObject.Replace('\','/')+'"')
+  # Rebuild the actual shared-menu input object from its current adapter source.
+  # Reapply only the input hunks from the existing native death-screen patches.
+  if($name -eq 'redneck'){
+   $inputRelative='android/build/saf-adapters/redneck-input'
+   $inputDir=Join-Path (Get-Location) $inputRelative
+   New-Item -ItemType Directory -Force -Path $inputDir | Out-Null
+   [IO.File]::WriteAllText((Join-Path $inputDir 'in_android.cpp'),[IO.File]::ReadAllText('android/migration-0.12/redneck-shared-input.cpp').Replace([string][char]13,''))
+   Copy-Item -LiteralPath 'android/migration-0.12/in_android.h' -Destination (Join-Path $inputDir 'in_android.h') -Force
+   foreach($patch in 'rednukem-death-prompt.patch','rednukem-death-camera.patch'){
+    $patchArgs=@('--ignore-space-change','-p4',"--directory=$inputRelative","--include=$inputRelative/in_android.cpp","android/$patch")
+    git apply --check @patchArgs
+    if($LASTEXITCODE -ne 0){throw "Redneck input patch check failed: $patch"}
+    git apply @patchArgs
+    if($LASTEXITCODE -ne 0){throw "Redneck input patch failed: $patch"}
+   }
+   $row=@($db|Where-Object {$_.file -match 'duke3d[\\/]src[\\/]in_android\.cpp$' -and $_.command -notmatch 'EDUKE_ANDROID_VOIDSW'})
+   if($row.Count -ne 1){throw 'Missing Redneck input compile command'}
+   $out=Join-Path $inputDir 'in_android.o'
+   $null=Compile-AdapterUnit $row[0] $out (Join-Path $inputDir 'in_android.cpp') $src $false
+   $match=@([regex]::Matches($link,'"[^"]+[\\/](?:shared-menus|redneck-input)[\\/]in_android\.o"'))
+   if($match.Count -ne 1){throw 'Missing or ambiguous Redneck input object'}
+   $link=$link.Replace($match[0].Value,'"'+$out.Replace('\','/')+'"')
+  }
   # Rebuild the SAF-local Redneck menu music units; keep the ordinary
   # adapter's source and object files unchanged.
   if($name -eq 'redneck'){

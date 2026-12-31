@@ -198,9 +198,25 @@ def main():
                 if stem not in (game+"-config",game+"-osdcmds"):
                     raise ValueError("Unrecognized staged keyboard object "+str(old))
                 source=ref/(stem[len(game)+1:]+".cpp")
-            elif old.parent.name in ("shared-menus","exhumed-menu","saf-adapters","menu-music","tile-inspector"):
+            elif old.parent.name in ("shared-menus","exhumed-menu","saf-adapters","menu-music","tile-inspector","redneck-input"):
                 source=old.parent/(stem if stem.endswith(".cpp") else stem+".cpp")
             else:raise ValueError("Unmapped legacy object "+str(old))
+            # Rebuild Redneck's shared input from the current canonical source,
+            # retaining only the same death-screen hunks applied in shared-menus.
+            if game=="redneck" and source.stem=="in_android":
+                root=Path(__file__).resolve().parents[1]
+                source=root/"android/migration-0.12/redneck-shared-input.cpp"
+                if not opt.plan:
+                    generated=stage/"redneck-input"/"in_android.cpp"
+                    relative=generated.parent.resolve().relative_to(root).as_posix()
+                    generated.parent.mkdir(parents=True,exist_ok=True)
+                    generated.write_bytes(source.read_bytes().replace(b"\r\n",b"\n"))
+                    (generated.parent/"in_android.h").write_bytes((source.parent/"in_android.h").read_bytes())
+                    for patch in ("rednukem-death-prompt.patch","rednukem-death-camera.patch"):
+                        args=["git","apply","--ignore-space-change","-p4","--directory="+relative,"--include="+relative+"/in_android.cpp",str(root/"android"/patch)]
+                        subprocess.run(args[:2]+["--check"]+args[2:],cwd=root,check=True)
+                        subprocess.run(args,cwd=root,check=True)
+                    source=generated
             # The native map and input adapter form one feature. Do not rebuild
             # either consumer from a stale archived source in production.
             if game=="exhumed" and source.stem=="map":
