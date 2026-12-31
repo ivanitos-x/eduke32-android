@@ -42,6 +42,11 @@ function Use-SharedCoreUnits {
     if ($driver.Count -ne 1) { throw 'Missing or duplicate legacy SDL audio driver.' }
     $audio = Get-CurrentAdapterObject -Commands $Commands -Stage $Stage -Unit 'driver_sdl'
     $Link = $Link.Replace($driver[0].Value, '"' + $audio.Replace('\','/') + '"')
+    # Keep their original mixer globals but use the current cold pan generator.
+    $mixer = [regex]::Matches($Link, '"[^"\r\n]+[\\/](multivoc\.cpp|legacy-multivoc\.cpp)\.o"')
+    if ($mixer.Count -ne 1) { throw 'Missing or duplicate legacy mixer.' }
+    $mixObj = Get-CurrentAdapterObject -Commands $Commands -Stage $Stage -Unit 'multivoc'
+    $Link = $Link.Replace($mixer[0].Value, '"' + $mixObj.Replace('\','/') + '"')
     # These two legacy clients use Duke's VoiceNode layout and local mixer globals.
     $dir = Join-Path (Split-Path $Commands) 'CMakeFiles/eduke_core.dir'
     $adapter = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter 'pcm_adapter.cpp.o')
@@ -103,9 +108,10 @@ function Use-CurrentPolymer {
 # The prelinked Redneck and Exhumed engines share the Android bootstrap but
 # do not implement Duke's interactive demo JNI entry points.
 function Get-CurrentAdapterObject {
-    param([string] $Commands, [string] $Stage, [ValidateSet('main','driver_sdl')][string] $Unit)
+    param([string] $Commands, [string] $Stage, [ValidateSet('main','driver_sdl','multivoc')][string] $Unit)
     $audio = $Unit -eq 'driver_sdl'
-    $source = if ($audio) { '/source/audiolib/src/driver_sdl.cpp' } else { '/android/app/jni/main.cpp' }
+    $mixer = $Unit -eq 'multivoc'
+    $source = if ($audio) { '/source/audiolib/src/driver_sdl.cpp' } elseif ($mixer) { '/source/audiolib/src/multivoc.cpp' } else { '/android/app/jni/main.cpp' }
     $db=Get-Content -LiteralPath $Commands -Raw | ConvertFrom-Json
     $row=@($db | Where-Object { $_.file.Replace('\','/').EndsWith($source) -and $_.command -match 'CMakeFiles[\\/]main\.dir[\\/]' })
     if($row.Count -ne 1){throw "Expected one main compile command for $source"}
@@ -115,9 +121,15 @@ function Get-CurrentAdapterObject {
     $flags=$argsList[1..($argsList.Count-1)]
     $out=[array]::IndexOf($flags,'-o')
     if($out -lt 0 -or $out+1 -ge $flags.Count){throw 'Missing adapter output flag.'}
-    $object=Join-Path $Stage $(if ($audio) { 'legacy-driver_sdl.o' } else { 'legacy-adapter-bootstrap.o' })
+    $object=Join-Path $Stage $(if ($audio) { 'legacy-driver_sdl.o' } elseif ($mixer) { 'legacy-multivoc.cpp.o' } else { 'legacy-adapter-bootstrap.o' })
     $flags[$out+1]=$object
-    $flags=@('-DEDUKE_ANDROID_LEGACY_ADAPTER=1')+$flags
+    if ($mixer) {
+        $owned = @($flags | Where-Object { $_ -match '^-DEDUKE_CORE_CLIENT(=|$)' })
+        if ($owned.Count -ne 1) { throw 'Expected one shared-core client definition' }
+        $flags = @($flags | Where-Object { $_ -notmatch '^-DEDUKE_CORE_CLIENT(=|$)' })
+    } else {
+        $flags=@('-DEDUKE_ANDROID_LEGACY_ADAPTER=1')+$flags
+    }
     Push-Location -LiteralPath $row[0].directory
     try {
         & $compiler @flags | Out-Host

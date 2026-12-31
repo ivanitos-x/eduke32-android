@@ -189,6 +189,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/nblood_selection.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/nblood_resource.cmake")
 
 file(GLOB blood_audio CONFIGURE_DEPENDS "${blood_root}/audiolib/src/*.cpp")
+include("${CMAKE_CURRENT_LIST_DIR}/nblood_pan.cmake")
 # NBlood VOC handling differs; adapt only its exact WAV metadata prefix.
 set(wav_source "${blood_root}/audiolib/src/formats.cpp")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${wav_source}" "${EDUKE_ROOT}/source/audiolib/src/formats.cpp")

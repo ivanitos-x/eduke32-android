@@ -127,7 +127,7 @@ def main():
             assert jobs[target][0]==args
         jobs[target]=(args,Path(r["directory"]),log,source)
         return target
-    special={"fixed-baselayer.cpp-main.o":"baselayer.cpp","main-engine.cpp.o":"engine.cpp",
+    special={"fixed-baselayer.cpp-main.o":"baselayer.cpp","main-engine.cpp.o":"engine.cpp","legacy-multivoc.cpp.o":"multivoc.cpp",
         "hash-main.o":"core_hash_adapter.cpp","main-core_md4_adapter.cpp.o":"core_md4_adapter.cpp","new-main.o":"mdsprite.cpp",
         "fixed-osd.cpp-main.o":"osd.cpp","candidate-main.o":"polymer.cpp","main-sdlayer.cpp.o":"sdlayer.cpp",
         "main-vorbis.cpp.o":"vorbis.cpp","main-xa.cpp.o":"xa.cpp","main-imgui.cpp.o":"imgui.cpp",

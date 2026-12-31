@@ -34,6 +34,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "multivoc.h"
 
 #include "_multivc.h"
+#if defined(__ANDROID__)
+#include "android_mv_pan.h"
+#endif
 #include "baselayer.h"
 #include "compat.h"
 #include "drivers.h"
@@ -838,6 +841,9 @@ static void MV_StopPlayback(void)
 
 static void MV_CalcPanTable(void)
 {
+#if defined(__ANDROID__)
+    AndroidMvBuildPanTableChecked(MV_PanTable);
+#else
     const int HalfAngle = MV_NUMPANPOSITIONS / 2;
     const int QuarterAngle = HalfAngle / 2;
 
@@ -862,6 +868,7 @@ static void MV_CalcPanTable(void)
             MV_PanTable[MV_MAXPANPOSITION - angle][distance].right = ramp;
         }
     }
+#endif
 }
 
 void MV_SetVolume(int volume) { MV_GlobalVolume = fix16_smul(fix16_from_int(volume), F16(1.f/MV_MAXTOTALVOLUME)); }
