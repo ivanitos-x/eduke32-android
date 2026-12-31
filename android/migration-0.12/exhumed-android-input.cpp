@@ -20,6 +20,9 @@ extern "C" {
 #include "android_map_gestures.inc"
 }
 
+#if defined(__GNUC__)
+__attribute__((visibility("hidden")))
+#endif
 CoreInput::TouchSettingsOwner &ExhumedTouchOwner()
 {
     static CoreInput::TouchSettingsOwner owner;
@@ -194,6 +197,9 @@ void ExhumedSetTouchMenu(bool menu)
     if (menu) SDL_AddEventWatch(WatchMenuTap, nullptr);
     else SDL_DelEventWatch(WatchMenuTap, nullptr);
 }
+#if defined(__GNUC__)
+__attribute__((visibility("hidden")))
+#endif
 void ExhumedSetSensitivityPage(bool active)
 {
     std::lock_guard<std::mutex> lock(sensitivityPointerMutex);

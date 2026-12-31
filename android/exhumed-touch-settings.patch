@@ -1,16 +1,22 @@
 --- a/source/exhumed/src/menu.cpp
 +++ b/source/exhumed/src/menu.cpp
-@@ -1,6 +1,9 @@
+@@ -1,6 +1,15 @@
  #include "android_runtime_options.h"
  #include "android_menu_video_settings.h"
  #include "android_cheats.h"
 +#include "android_touch_settings.h"
++#if defined(__GNUC__)
++__attribute__((visibility("hidden")))
++#endif
 +extern CoreInput::TouchSettingsOwner &ExhumedTouchOwner();
++#if defined(__GNUC__)
++__attribute__((visibility("hidden")))
++#endif
 +extern void ExhumedSetSensitivityPage(bool);
  #include "osdcmds.h"
  extern "C" void AndroidShowKeyboard(int);
  extern "C" void AndroidOpenControlLayout();
-@@ -2323,6 +2326,132 @@
+@@ -2323,6 +2332,132 @@
          AndroidCheatInvoke(ExhumedCheatCapabilities,rows[choice]->id,&inLevel,ExhumedCheatAllowed,ExhumedCheatExecute);
  }
  
@@ -143,7 +149,7 @@
  void RunOptionsPage(bool inLevel)
  {
      int count;
-@@ -2388,7 +2517,7 @@
+@@ -2388,7 +2523,7 @@
                  break;
              }
              case AndroidMenuItem::Sound: RunSoundPage(); break;
