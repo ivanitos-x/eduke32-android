@@ -4,6 +4,7 @@
 
 #include "SDL.h"
 #include "android_sdl_key_event.h"
+#include "android_core_input.h"
 #include "config.h"
 #include "control.h"
 #include "engine.h"
@@ -18,7 +19,7 @@ namespace {
 constexpr int kBlankTouch=1,kMenuTouch=3,kGameTouch=5,kMapTouch=6,kConsoleTouch=7;
 int gameplayTouchMode() { return nMapMode && !nFreeze ? kMapTouch : kGameTouch; }
 
-std::atomic<uint64_t> held{0}, tapped{0};
+CoreInput::ButtonMailbox buttons;
 std::atomic<float> sideAxis{0}, forwardAxis{0};
 std::atomic<float> yawStick{0}, pitchStick{0};
 std::atomic<int> yawDelta{0}, pitchDelta{0}, touchMode{1};
@@ -88,13 +89,7 @@ extern "C" void AndroidAction(int down, int action)
     }
     int const mapped = TranslateDukeAction(action);
     if (mapped < 0) return;
-    uint64_t const bit = uint64_t{1} << mapped;
-    if (down)
-    {
-        held.fetch_or(bit);
-        tapped.fetch_or(bit);
-    }
-    else held.fetch_and(~bit);
+    buttons.button(mapped, down != 0);
 }
 
 extern "C" void AndroidMove(float side, float forward)
@@ -117,8 +112,7 @@ extern "C" void AndroidLookJoystick(float yaw, float pitch)
 }
 extern "C" void AndroidResetButtons()
 {
-    held.store(0);
-    tapped.store(0);
+    buttons.reset();
     AndroidMove(0, 0);
     AndroidLookJoystick(0, 0);
     yawDelta.store(0);
@@ -193,10 +187,7 @@ void ExhumedApplyMapGestures(int32_t &x,int32_t &y,int16_t &angle,int &zoom,int 
 
 void CONTROL_Android_ClearButton(int button)
 {
-    if (unsigned(button) >= 64u) return;
-    uint64_t const mask = ~(uint64_t{1} << button);
-    held.fetch_and(mask);
-    tapped.fetch_and(mask);
+    buttons.clear(button, true);
 }
 void CONTROL_Android_PollDevices(ControlInfo *info)
 {
@@ -211,12 +202,12 @@ void CONTROL_Android_PollDevices(ControlInfo *info)
         // Map/escape controls remain available; gestures never steer gameplay.
         yawDelta.store(0);
         pitchDelta.store(0);
-        CONTROL_ButtonState = held.load() | tapped.exchange(0);
+        CONTROL_ButtonState = buttons.held() | buttons.consumePressed();
         return;
     }
     info->dx += lrintf(sideAxis.load() * 32767.f);
     info->dz -= lrintf(forwardAxis.load() * 32767.f);
     info->dyaw += yawDelta.exchange(0) - lrintf(yawStick.load() * 5000.f * touchLookGain);
     info->dpitch += pitchDelta.exchange(0) + lrintf(pitchStick.load() * 8000.f * touchLookGain);
-    CONTROL_ButtonState = held.load() | tapped.exchange(0);
+    CONTROL_ButtonState = buttons.held() | buttons.consumePressed();
 }

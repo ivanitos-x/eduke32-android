@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <atomic>
 
 namespace CoreInput {
 struct Settings { float pitch=5, yaw=5, forward=5, strafe=5; };
@@ -7,6 +8,19 @@ enum class Load { Missing, Invalid, Ready };
 Load loadSettings(const char *path, Settings &settings);
 
 struct Frame { int pitch, yaw; uint64_t held, pressed; };
+// Per-client storage; caller retains ownership, routing, and reset policy.
+// All operations keep the historical sequentially consistent atomics.
+class ButtonMailbox
+{
+public:
+    void button(int action, bool down);
+    uint64_t held() const;
+    uint64_t consumePressed(uint64_t mask = ~uint64_t{0});
+    void clear(int action, bool clearPressed);
+    void reset();
+private:
+    std::atomic<uint64_t> active{0}, taps{0};
+};
 // Client-owned movement mailboxes share only the packed axis arithmetic.
 // Invalid inputs report failure; callers leave their mailbox untouched.
 // Ordering/reset remain local; a small value return needs no stack out-param.

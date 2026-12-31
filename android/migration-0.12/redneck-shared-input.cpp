@@ -73,8 +73,7 @@ droidinput_t droidinput;
 
 // The Android UI and the SDL game loop run on different threads. A release
 // must not race with polling or get overwritten by another button's update.
-static std::atomic<uint64_t> androidHeldButtons { 0 };
-static std::atomic<uint64_t> androidStickyButtons { 0 };
+static CoreInput::ButtonMailbox androidButtons;
 static std::atomic<int> androidPublishedTouchMode { TOUCH_SCREEN_BLANK_TAP };
 static std::atomic<double> lookYawJoystickTarget { 0.0 }, lookPitchJoystickTarget { 0.0 };
 static std::atomic<double> androidPendingYaw { 0.0 }, androidPendingPitch { 0.0 };
@@ -124,14 +123,13 @@ void AndroidApplyMapNavigation(int32_t *x, int32_t *y, int32_t *angle, uint16_t 
 
 uint64_t AndroidHeldButtons(void)
 {
-    return androidHeldButtons.load();
+    return androidButtons.held();
 }
 
 void AndroidResetButtons(void)
 {
     androidMoveAxes.store(0, std::memory_order_relaxed);
-    androidHeldButtons.store(0);
-    androidStickyButtons.store(0);
+    androidButtons.reset();
     lookYawJoystickTarget.store(0.0, std::memory_order_relaxed);
     lookPitchJoystickTarget.store(0.0, std::memory_order_relaxed);
     androidPendingYaw.store(0.0, std::memory_order_relaxed);
@@ -244,16 +242,7 @@ void AndroidMouseMenuButton(int state,int button)
 
 void changeActionState(int state, int action)
 {
-    if (state)
-    {
-        //BUTTONSET(action,1);
-        androidHeldButtons.fetch_or(uint64_t(1) << action);
-        androidStickyButtons.fetch_or(uint64_t(1) << action);
-        return;
-    }
-
-    //BUTTONCLEAR(action);
-    androidHeldButtons.fetch_and(~(uint64_t(1) << action));
+    androidButtons.button(action, state != 0);
 }
 
 void AndroidAction(int state, int action)
@@ -459,7 +448,7 @@ void CONTROL_Android_SetLastWeapon(int w)
 
 void CONTROL_Android_ClearButton(int32_t whichbutton)
 {
-    androidHeldButtons.fetch_and(~(uint64_t(1) << whichbutton));
+    androidButtons.clear(whichbutton, false);
 }
 
 void CONTROL_Android_PollDevices(ControlInfo *info)
@@ -502,8 +491,8 @@ void CONTROL_Android_PollDevices(ControlInfo *info)
     (int32_t)nearbyintf(yawScale * (-droidinput.yaw * ANDROIDLOOKFACTOR * swipeGain * droidinput.yaw_sens / 5.f - droidinput.yaw_joystick * ANDROIDYAWFACTORJOYSTICK * 2.5f));
 
     droidinput.pitch = droidinput.yaw = 0.f;
-    droidinput.functionHeld = androidHeldButtons.load();
-    droidinput.functionSticky = androidStickyButtons.exchange(0);
+    droidinput.functionHeld = androidButtons.held();
+    droidinput.functionSticky = androidButtons.consumePressed();
     CONTROL_ButtonState = droidinput.functionSticky | droidinput.functionHeld;
 
     //LOGI("poll state = 0x%016llX",CONTROL_ButtonState);

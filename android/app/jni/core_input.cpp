@@ -7,7 +7,7 @@
 namespace CoreInput {
 namespace {
 std::atomic<uint32_t> axes{0};
-std::atomic<uint64_t> active{0}, taps{0};
+ButtonMailbox buttons;
 AndroidLookAxis horizontal, vertical;
 std::mutex routing;
 // Zero means unmapped. Retain the original action until UP, even across menus.
@@ -65,7 +65,7 @@ void look(float yaw, float pitch, bool stick)
     else { vertical.AddRelative(pitch); horizontal.AddRelative(yaw); }
 }
 
-void button(int action, bool down)
+void ButtonMailbox::button(int action, bool down)
 {
     if (unsigned(action) >= 64) return;
     uint64_t const bit = uint64_t(1) << action;
@@ -73,25 +73,37 @@ void button(int action, bool down)
     else active.fetch_and(~bit);
 }
 
-uint64_t held() { return active.load(); }
-
-uint64_t consumePressed(uint64_t mask)
+uint64_t ButtonMailbox::held() const { return active.load(); }
+uint64_t ButtonMailbox::consumePressed(uint64_t mask)
 {
     if (mask == ~uint64_t{0}) return taps.exchange(0);
     return taps.fetch_and(~mask) & mask;
 }
 
-void resetButtons()
+void ButtonMailbox::clear(int action, bool clearPressed)
+{
+    if (unsigned(action) >= 64) return;
+    uint64_t const mask = ~(uint64_t(1) << action);
+    active.fetch_and(mask);
+    if (clearPressed) taps.fetch_and(mask);
+}
+
+void ButtonMailbox::reset()
 {
     active.store(0);
     taps.store(0);
 }
 
+void button(int action, bool down) { buttons.button(action, down); }
+uint64_t held() { return buttons.held(); }
+uint64_t consumePressed(uint64_t mask) { return buttons.consumePressed(mask); }
+void resetButtons() { buttons.reset(); }
+
 Frame poll(float pitch, float yaw, float stickTicks)
 {
     return {vertical.Read(pitch, AndroidLookAxis::PitchScale * stickTicks),
             -horizontal.Read(yaw, AndroidLookAxis::YawScale * stickTicks),
-            active.load(), consumePressed()};
+            buttons.held(), buttons.consumePressed()};
 }
 
 void reset()
