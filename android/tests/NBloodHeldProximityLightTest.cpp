@@ -35,4 +35,3 @@ int main(){
  NBloodUpdateHeldProxLight(&p,0);NBloodUpdateHeldProxLight(nullptr,0);assert(!live);p.weaponState=-1;assert(!NBloodHeldProxRange(&p,0));p.weaponState=7;p.weaponTimer=1;assert(!NBloodHeldProxRange(&p,0));p.weaponTimer=0;values[0]^=1;assert(!NBloodHeldProxRange(&p,0));values[0]^=1;waloff[3184]=0;assert(!NBloodHeldProxRange(&p,0));waloff[3184]=reinterpret_cast<intptr_t>(&values[0]);nbloodOriginalProxIdle=false;assert(!NBloodHeldProxRange(&p,0));
  printf("PASS held proximity 50000 exact QAV phases, no duplicate light, native deletion/reset/replacement/weapon/death/lighting/menu cleanup, custom/cold fallback\n");
 }
-
