@@ -21,7 +21,7 @@ CURRENT_MAIN_UNITS = (
     'build/src/pngwrite.cpp', 'build/src/polymer.cpp', 'build/src/pragmas.cpp',
     'build/src/scriptfile.cpp', 'build/src/sdlayer.cpp', 'build/src/softsurface.cpp',
     'build/src/vfs.cpp', 'build/src/voxmodel.cpp', 'mact/src/animlib.cpp',
-    'mact/src/scriplib.cpp', 'audiolib/src/formats.cpp',
+    'mact/src/scriplib.cpp', 'audiolib/src/formats.cpp', 'audiolib/src/vorbis.cpp',
 )
 SHARED_CORE_OBJECTS = frozenset(('crc32.cpp.o','fix16.cpp.o','textfont.cpp.o','smalltextfont.cpp.o'))
 CORE_LIBRARIES = frozenset(('libeduke_core.so','libeduke_gl4es.so','libeduke_menu.so','libSDL2.so'))

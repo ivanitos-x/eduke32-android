@@ -10768,101 +10768,63 @@ static void _v_readstring(oggpack_buffer *o,char *buf,int bytes){
   }
 }
 
-static int _v_toupper(int c) {
-  return (c >= 'a' && c <= 'z') ? (c & ~('a' - 'A')) : c;
-}
-
 void vorbis_comment_init(vorbis_comment *vc){
   memset(vc,0,sizeof(*vc));
 }
 
+#ifdef EDUKE_SHARED_VORBIS_COMMENTS
+#include "vorbis_comments_api.h"
+static void *commentAllocate(size_t size) { return _ogg_malloc(size); }
+static void *commentResize(void *ptr,size_t size) { return _ogg_realloc(ptr,size); }
+static void *commentAllocateZero(size_t count,size_t size) { return _ogg_calloc(count,size); }
+static void commentRelease(void *ptr) { _ogg_free(ptr); }
+static const VorbisCommentOps commentOps{
+    commentAllocate, commentResize, commentAllocateZero, commentRelease,
+    oggpack_read, oggpack_bytes, _v_readstring
+};
 void vorbis_comment_add(vorbis_comment *vc,const char *comment){
-  vc->user_comments=(char **)_ogg_realloc(vc->user_comments,
-                            (vc->comments+2)*sizeof(*vc->user_comments));
-  vc->comment_lengths=(int *)_ogg_realloc(vc->comment_lengths,
-                                  (vc->comments+2)*sizeof(*vc->comment_lengths));
-  vc->comment_lengths[vc->comments]=strlen(comment);
-  vc->user_comments[vc->comments]=(char *)_ogg_malloc(vc->comment_lengths[vc->comments]+1);
-  strcpy(vc->user_comments[vc->comments], comment);
-  vc->comments++;
-  vc->user_comments[vc->comments]=NULL;
+  AndroidVorbisComment_vorbis_comment_add(vc,comment,&commentOps);
 }
-
-void vorbis_comment_add_tag(vorbis_comment *vc, const char *tag, const char *contents){
-  /* Length for key and value +2 for = and \0 */
-  char *comment=(char *)_ogg_malloc(strlen(tag)+strlen(contents)+2);
-  strcpy(comment, tag);
-  strcat(comment, "=");
-  strcat(comment, contents);
-  vorbis_comment_add(vc, comment);
-  _ogg_free(comment);
+void vorbis_comment_add_tag(vorbis_comment *vc,const char *tag,const char *contents){
+  AndroidVorbisComment_vorbis_comment_add_tag(vc,tag,contents,&commentOps);
 }
-
-/* This is more or less the same as strncasecmp - but that doesn't exist
- * everywhere, and this is a fairly trivial function, so we include it */
-static int tagcompare(const char *s1, const char *s2, int n){
-  int c=0;
-  while(c < n){
-    if(_v_toupper(s1[c]) != _v_toupper(s2[c]))
-      return !0;
-    c++;
-  }
-  return 0;
+char *vorbis_comment_query(vorbis_comment *vc,const char *tag,int count){
+  return AndroidVorbisComment_vorbis_comment_query(vc,tag,count,&commentOps);
 }
-
-char *vorbis_comment_query(vorbis_comment *vc, const char *tag, int count){
-  long i;
-  int found = 0;
-  int taglen = strlen(tag)+1; /* +1 for the = we append */
-  char *fulltag = (char *)_ogg_malloc(taglen+1);
-
-  strcpy(fulltag, tag);
-  strcat(fulltag, "=");
-
-  for(i=0;i<vc->comments;i++){
-    if(!tagcompare(vc->user_comments[i], fulltag, taglen)){
-      if(count == found) {
-        /* We return a pointer to the data, not a copy */
-        _ogg_free(fulltag);
-        return vc->user_comments[i] + taglen;
-      } else {
-        found++;
-      }
-    }
-  }
-  _ogg_free(fulltag);
-  return NULL; /* didn't find anything */
+int vorbis_comment_query_count(vorbis_comment *vc,const char *tag){
+  return AndroidVorbisComment_vorbis_comment_query_count(vc,tag,&commentOps);
 }
-
-int vorbis_comment_query_count(vorbis_comment *vc, const char *tag){
-  int i,count=0;
-  int taglen = strlen(tag)+1; /* +1 for the = we append */
-  char *fulltag = (char *)_ogg_malloc(taglen+1);
-  strcpy(fulltag,tag);
-  strcat(fulltag, "=");
-
-  for(i=0;i<vc->comments;i++){
-    if(!tagcompare(vc->user_comments[i], fulltag, taglen))
-      count++;
-  }
-
-  _ogg_free(fulltag);
-  return count;
-}
-
 void vorbis_comment_clear(vorbis_comment *vc){
-  if(vc){
-    long i;
-    if(vc->user_comments){
-      for(i=0;i<vc->comments;i++)
-        if(vc->user_comments[i])_ogg_free(vc->user_comments[i]);
-      _ogg_free(vc->user_comments);
-    }
-    if(vc->comment_lengths)_ogg_free(vc->comment_lengths);
-    if(vc->vendor)_ogg_free(vc->vendor);
-    memset(vc,0,sizeof(*vc));
-  }
+  AndroidVorbisComment_vorbis_comment_clear(vc,&commentOps);
 }
+static int _vorbis_unpack_comment(vorbis_comment *vc,oggpack_buffer *opb){
+  return AndroidVorbisComment__vorbis_unpack_comment(vc,opb,&commentOps);
+}
+#else
+#define VC_FN(name) name
+#define VC_PARAMS
+#define VC_ARGS
+#define VC_UNPACK_SCOPE static
+#define VC_MALLOC _ogg_malloc
+#define VC_REALLOC _ogg_realloc
+#define VC_CALLOC _ogg_calloc
+#define VC_FREE _ogg_free
+#define VC_READ oggpack_read
+#define VC_BYTES oggpack_bytes
+#define VC_READSTRING _v_readstring
+#include "vorbis_comments.inc"
+#undef VC_READSTRING
+#undef VC_BYTES
+#undef VC_READ
+#undef VC_FREE
+#undef VC_CALLOC
+#undef VC_REALLOC
+#undef VC_MALLOC
+#undef VC_UNPACK_SCOPE
+#undef VC_ARGS
+#undef VC_PARAMS
+#undef VC_FN
+#endif
 
 /* blocksize 0 is guaranteed to be short, 1 is guaranteed to be long.
    They may be equal, but short will never ge greater than long */
@@ -10959,36 +10921,6 @@ static int _vorbis_unpack_info(vorbis_info *vi,oggpack_buffer *opb){
   return(0);
  err_out:
   vorbis_info_clear(vi);
-  return(OV_EBADHEADER);
-}
-
-static int _vorbis_unpack_comment(vorbis_comment *vc,oggpack_buffer *opb){
-  int i;
-  int vendorlen=oggpack_read(opb,32);
-  if(vendorlen<0)goto err_out;
-  if(vendorlen>opb->storage-8)goto err_out;
-  vc->vendor=(char *)_ogg_calloc(vendorlen+1,1);
-  _v_readstring(opb,vc->vendor,vendorlen);
-  i=oggpack_read(opb,32);
-  if(i<0)goto err_out;
-  if(i>((opb->storage-oggpack_bytes(opb))>>2))goto err_out;
-  vc->comments=i;
-  vc->user_comments=(char **)_ogg_calloc(vc->comments+1,sizeof(*vc->user_comments));
-  vc->comment_lengths=(int *)_ogg_calloc(vc->comments+1, sizeof(*vc->comment_lengths));
-
-  for(i=0;i<vc->comments;i++){
-    int len=oggpack_read(opb,32);
-    if(len<0)goto err_out;
-    if(len>opb->storage-oggpack_bytes(opb))goto err_out;
-    vc->comment_lengths[i]=len;
-    vc->user_comments[i]=(char *)_ogg_calloc(len+1,1);
-    _v_readstring(opb,vc->user_comments[i],len);
-  }
-  if(oggpack_read(opb,1)!=1)goto err_out; /* EOP check */
-
-  return(0);
- err_out:
-  vorbis_comment_clear(vc);
   return(OV_EBADHEADER);
 }
 

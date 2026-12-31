@@ -59,7 +59,8 @@ with tempfile.TemporaryDirectory() as directory:
                             str(jni / 'core_vorbis_tone_setup.cpp'), '/DEDUKE_SHARED_VORBIS_LPC',
                             str(jni / 'core_vorbis_floor.cpp'), '/DEDUKE_SHARED_VORBIS_FLOOR',
                             str(jni / 'core_vorbis_lpc.cpp'), '/DEDUKE_SHARED_VORBIS_STATICBOOK',
-                            str(jni / 'core_vorbis_staticbook.cpp')])
+                            str(jni / 'core_vorbis_staticbook.cpp'), '/DEDUKE_SHARED_VORBIS_COMMENTS',
+                            str(jni / 'core_vorbis_comments.cpp')])
 
     streams = [str(work / name) for name in ('dense-map.ogg', 'sparse-map.ogg')]
     opts = {'cwd': work, 'check': True, 'timeout': 20}

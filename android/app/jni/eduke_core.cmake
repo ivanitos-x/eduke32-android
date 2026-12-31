@@ -34,7 +34,7 @@ target_compile_definitions(eduke_core PRIVATE RENDERTYPESDL=1 SDL_TARGET=2 USE_O
     POLYMER=1 HAVE_VORBIS=1 NOASM=1 NETCODE_DISABLE)
 target_compile_options(eduke_core PRIVATE -funsigned-char -fno-strict-aliasing -fexceptions)
 include(vorbis_tables.cmake)
-target_sources(eduke_core PRIVATE core_vorbis_codebooks.cpp core_vorbis_staticbook.cpp)
+target_sources(eduke_core PRIVATE core_vorbis_codebooks.cpp core_vorbis_staticbook.cpp core_vorbis_comments.cpp)
 target_sources(eduke_core PRIVATE core_vorbis_synthesis.cpp core_vorbis_psy.cpp core_vorbis_tone_setup.cpp)
 target_sources(eduke_core PRIVATE core_vorbis_lpc.cpp core_vorbis_floor.cpp)
 target_sources(eduke_core PRIVATE core_ogg_framing.cpp)
