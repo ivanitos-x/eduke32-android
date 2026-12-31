@@ -122,21 +122,37 @@ for unit,(srcsha,oldsha,newsha) in PINS.items():
     print('PASS',unit,len(sa),'allocated sections',sum(len(v[-1]) for v in sa.values()),
           'bytes',sum(map(len,ra.values())),'relocations; identical external ABI and normalized code/data')
 
-assert len(CURRENT_MAIN_UNITS)==36
+# The separately developed cold palette policy changes behavior ownership only.
+# Prove its archived adapter was exactly the old main implementation before the
+# change, while the three other direct object proofs above remain independent.
+palette='build/src/palette.cpp'
+palette_src=root/'source'/palette
+assert sha(palette_src)=='f6d2d63f63cff55debb62296c6e4dda7dd8bcc17142ae54846d3d5512b2dc73f'
+old[palette]=build/'core-311-palette-legacy/palette.cpp.o'
+current[palette]=Path(current_main_objects(rows)[palette])
+assert sha(old[palette])=='b43fa571950f6bb622fb41f79158c32490e738a6b7ed1d20b92fa2dc1bb28005'
+assert sha(current[palette])=='831868d877f310241a3b7548deaca0b8f740c62869a892f925ef9203ed16387a'
+for flag in ('--defined-only','--undefined-only'):
+    assert nm(current[palette],flag)==nm(old[palette],flag)
+a=Elf(old[palette],str(palette_src));b=Elf(current[palette],palette_src.as_posix())
+sa=a.sections();sb=b.sections();ra=a.relocations();rb=b.relocations()
+assert sa==sb and ra==rb
+print('PASS exact old palette route',len(sa),'allocated sections',sum(len(v[-1]) for v in sa.values()),sum(map(len,ra.values())),'relocations; slash spelling only')
+assert len(CURRENT_MAIN_UNITS)==37
 checked=0
 for game,(rsphash,elfhash) in RSP.items():
     rsp=stage/f'{game}-332.rsp';raw=rsp.read_bytes()
     assert sha(rsp)==rsphash and sha(stage/f'lib{game}.so')==elfhash
     tokens=split_quoted(raw.decode());model=tokens.copy()
-    for unit in PINS:
+    for unit in old:
         index,=[i for i,t in enumerate(tokens) if Path(t).name==Path(unit).name+'.o']
         assert norm(tokens[index])==norm(old[unit])
         model[index]=current[unit].as_posix()
-    assert len(model)==len(tokens) and sum(a!=b for a,b in zip(model,tokens))==3
+    assert len(model)==len(tokens) and sum(a!=b for a,b in zip(model,tokens))==4
     opts=dict(session_stage=build/'core-326-combined-legacy',menu_stage=build/'core-332-combined-legacy',check_files=True)
     result=validate_plan(game,model,rows,libs,**opts)
-    assert result['current_direct_units']==36;checked+=1
-    for unit in PINS:
+    assert result['current_direct_units']==37;checked+=1
+    for unit in old:
         idx,=[i for i,t in enumerate(model) if Path(t).name==Path(unit).name+'.o']
         for bad in ([old[unit].as_posix() if i==idx else t for i,t in enumerate(model)],
                     [t for i,t in enumerate(model) if i!=idx],
@@ -167,4 +183,4 @@ if len(sys.argv)>3:
         result=link_proof/f'lib{game}-candidate.so';prior=stage/f'lib{game}.so'
         assert sha(result)==h and dynamic(result)==dynamic(prior) and needed(result)==needed(prior)
         print('PASS candidate linked ABI and NEEDED',game,h)
-print(f'PASS {checked} exact332 prospective route/rejection checks; 36 direct units; zero files modified')
+print(f'PASS {checked} exact332 prospective route/rejection checks; 37 direct units; zero files modified')
