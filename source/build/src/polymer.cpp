@@ -8500,7 +8500,7 @@ static FORCE_INLINE void polymer_invalidateplanelights(_prplane const &plane)
 
     while (i--)
     {
-        if (((unsigned)plane.lights[i] < PR_MAXPLANELIGHTS) && (prlights[plane.lights[i]].flags.active))
+        if (((unsigned)plane.lights[i] < PR_MAXLIGHTS) && (prlights[plane.lights[i]].flags.active))
             prlights[plane.lights[i]].flags.invalidate = 1;
     }
 }
