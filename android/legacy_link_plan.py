@@ -51,6 +51,31 @@ def object_from_row(row):
     return norm(output)
 
 
+def verify_shared_font_compile_graph(rows):
+    """Reject a stale pre-font Release cache before mapping any legacy object.
+
+    The source-built game clients must have no remaining local font objects,
+    and core must own exactly one compile row for each original font source.
+    This does not regenerate the graph or permit fallback to a local copy.
+    """
+    owners={name:[] for name in ('textfont.cpp','smalltextfont.cpp')}
+    for row in rows:
+        source=source_path(row['file'])
+        if source not in ('build/src/textfont.cpp','build/src/smalltextfont.cpp'):
+            continue
+        obj=object_from_row(row)
+        target=re.search(r'/cmakefiles/([^/]+)\.dir/',obj,re.IGNORECASE)
+        if target is None:
+            raise ValueError(f'Cannot identify built-in font compile owner: {obj}')
+        owner=target[1].casefold()
+        if owner in ('eduke_core','main','voidsw','nblood'):
+            owners[source.rsplit('/',1)[-1]].append(owner)
+    if any(v!=['eduke_core'] for v in owners.values()):
+        raise ValueError('Stale Android compile database: built-in bitmap fonts must have exactly one eduke_core compile row and no game-local rows. '
+                         'Reconfigure the current Release CMake graph before planning adapters. Found owners: '+str(owners))
+    return owners
+
+
 def current_main_objects(rows):
     out={}
     for row in rows:

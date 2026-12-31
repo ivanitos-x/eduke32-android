@@ -63,7 +63,7 @@ def run(args,cwd,log):
         raise RuntimeError(str(log))
 
 def main():
-    from legacy_link_plan import validate_plan
+    from legacy_link_plan import validate_plan, verify_shared_font_compile_graph
     a=argparse.ArgumentParser()
     a.add_argument("--commands",required=True,type=Path)
     a.add_argument("--legacy-reference",required=True,type=Path)
@@ -80,6 +80,7 @@ def main():
     assert re.search(r'^CMAKE_BUILD_TYPE:STRING=(Release|RelWithDebInfo)$',cache,re.M)
     lib=Path(re.search(r'^CMAKE_LIBRARY_OUTPUT_DIRECTORY:[^=]+=(.+)$',cache,re.M)[1].strip())
     rows=json.loads(opt.commands.read_text())
+    verify_shared_font_compile_graph(rows)
     mainrows=[r for r in rows if "CMakeFiles/main.dir/" in norm(r["command"])]
     corerows=[r for r in rows if "CMakeFiles/eduke_core.dir/" in norm(r["command"])]
     def row_for(name,group="main",suffix=None):

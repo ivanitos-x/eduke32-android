@@ -2,7 +2,7 @@
 from pathlib import Path
 import json,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from legacy_link_plan import validate_plan,split_quoted,library_dir,norm,CURRENT_MAIN_UNITS
+from legacy_link_plan import validate_plan,split_quoted,library_dir,norm,CURRENT_MAIN_UNITS,verify_shared_font_compile_graph
 
 base=Path(sys.argv[1]).resolve()
 code=sys.argv[2] if len(sys.argv)>2 else '323'
@@ -11,6 +11,9 @@ rows=json.loads(config.read_text())
 libs=library_dir(config)
 legacy=base/f'android/build/core-{code}-combined-legacy'
 count=0
+# Actual current Debug graph: fonts exclusively owned by one core row each.
+assert verify_shared_font_compile_graph(rows)=={'textfont.cpp':['eduke_core'],'smalltextfont.cpp':['eduke_core']}
+count+=1
 
 def reject(game,tokens,reason,**kwargs):
     global count
@@ -69,6 +72,30 @@ release_stage=base/f'android/build/release-adapters-{release_code}'
 if release_stage.exists():
     release_config=base/'android/app/.cxx/RelWithDebInfo/185v2d1b/arm64-v8a/compile_commands.json'
     release_rows=json.loads(release_config.read_text())
+    # The actual historical Release322 graph predates shared fonts; this is
+    # the specific stale-cache failure seen when planning Release after 323.
+    isfont=lambda row: row['file'].replace('\\','/').endswith(('/textfont.cpp','/smalltextfont.cpp'))
+    try:verify_shared_font_compile_graph(release_rows)
+    except ValueError as ex:
+        assert 'Reconfigure the current Release CMake graph' in str(ex)
+        stale=release_rows
+    else:
+        # A later Release configure updates this same cache. Recreate the
+        # prior owner layout in memory, without altering actual build inputs.
+        stale=[r for r in release_rows if not isfont(r)]
+        for r in release_rows:
+            if not isfont(r):continue
+            for owner in ('main','voidsw','nblood'):
+                stale.append({**r,'command':r['command'].replace('eduke_core.dir',owner+'.dir')})
+    try:verify_shared_font_compile_graph(stale)
+    except ValueError as ex:assert 'Reconfigure the current Release CMake graph' in str(ex);count+=1
+    else:raise AssertionError('Pre-font Release cache unexpectedly accepted')
+    mixed=stale+[r for r in rows if isfont(r)]
+    try:verify_shared_font_compile_graph(mixed)
+    except ValueError as ex:assert 'no game-local rows' in str(ex);count+=1
+    else:raise AssertionError('Duplicate mixed core/local font graph accepted')
+    modeled=[r for r in release_rows if not isfont(r)]+[r for r in rows if isfont(r)]
+    assert verify_shared_font_compile_graph(modeled)=={'textfont.cpp':['eduke_core'],'smalltextfont.cpp':['eduke_core']};count+=1
     release_libs=library_dir(release_config)
     manifest=json.loads((release_stage/'compile-manifest.json').read_text())
     source_map={release_stage/k:v['source'] for k,v in manifest.items()}
