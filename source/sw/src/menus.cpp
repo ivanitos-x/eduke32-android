@@ -2054,7 +2054,7 @@ MNU_OrderCustom(UserCall call, MenuItem *item)
             " Charlie Wiederhold",
             " Gennadii \"termit\" Potapov",
             " Mitchell \"mjr4077au\" Richters",
-            " Par \"Parkar\" Karlsson", // "PГ¤r \"Parkar\" Karlsson",
+            " Par \"Parkar\" Karlsson", // "Pär \"Parkar\" Karlsson",
             " Sergei Shubin",
             " \"tmyqlfpir\"",
             "-",
