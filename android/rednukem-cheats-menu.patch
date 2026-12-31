@@ -1,0 +1,73 @@
+--- a/source/rr/src/menus.cpp
++++ b/source/rr/src/menus.cpp
+@@ -925,9 +925,15 @@
+ #endif
+ };
+ 
++#ifdef __ANDROID__
++#define ANDROID_CHEATS_RR 1
++#include "android_cheats_build_menu.inc"
++#undef ANDROID_CHEATS_RR
++#else
+ static MenuEntry_t *MEL_CHEATS[ARRAY_SIZE(ME_CheatCodes)+1] = {
+     &ME_ENTERCHEAT,
+ };
++#endif
+ 
+ #ifdef __ANDROID__
+ static MenuEntry_t *MEL_VIDEOSETUP[8];
+@@ -2192,8 +2198,12 @@
+     MEOS_NETOPTIONS_GAMETYPE.numOptions = k;
+ 
+     // prepare cheats
++#ifdef __ANDROID__
++    AndroidBuildCheatBind(M_CHEATS);
++#else
+     for (i = 0; i < NUMCHEATFUNCS; ++i)
+         MEL_CHEATS[i+1] = &ME_CheatCodes[i];
++#endif
+ 
+     // prepare text chat macros
+     for (i = 0; i < MAXRIDECULE; ++i)
+@@ -2757,6 +2767,9 @@
+                 (direct && (ud.player_skill >= 4 || (RRRA && player->nocheat))));
+         }
+ 
++#ifdef __ANDROID__
++        AndroidBuildCheatRefresh();
++#endif
+         MenuEntry_DisableOnCondition(&ME_ENTERCHEAT, (cl_cheatmask == UINT32_MAX));
+ 
+         break;
+@@ -4387,7 +4400,19 @@
+     case MENU_CHEATS:
+     {
+         if (g_netServer || ud.recstat == 2) break;
++#ifdef __ANDROID__
++        auto id=AndroidBuildCheatId(entry);
++        if (id != AndroidCheat::Count)
++        {
++            AndroidBuildCheatActivate(id,1);
++            break;
++        }
++        int32_t cheatFuncID=-1;
++        for(int i=0;i<NUMCHEATFUNCS;++i)
++            if (entry==&ME_CheatCodes[i]) { cheatFuncID=i; break; }
++#else
+         const int32_t cheatFuncID = M_CHEATS.currentEntry - 1;
++#endif
+         switch (cheatFuncID)
+         {
+             case -1:
+@@ -4555,6 +4580,11 @@
+ 
+ static int32_t Menu_EntryOptionModify(MenuEntry_t *entry, int32_t newOption)
+ {
++#ifdef __ANDROID__
++    auto cheatId=AndroidBuildCheatId(entry);
++    if (cheatId != AndroidCheat::Count)
++        return AndroidBuildCheatActivate(cheatId,newOption) ? 0 : -1;
++#endif
+     int32_t x;
+     DukePlayer_t *ps = g_player[myconnectindex].ps;
+ 
