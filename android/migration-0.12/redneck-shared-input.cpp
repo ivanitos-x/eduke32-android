@@ -58,6 +58,7 @@ extern int SDL_SendMouseButton(SDL_Window * window, Uint32 mouseID, Uint8 state,
 #include "android_pause_ownership.h"
 #include <android/log.h>
 #include <atomic>
+#include "android_core_input.h"
 
 #if defined __GNUC__
 # pragma GCC diagnostic push
@@ -84,19 +85,14 @@ static std::atomic<bool> waitingForLevelFrame { false };
 
 void AndroidMove(float strafe, float forward)
 {
-    if (!std::isfinite(strafe) || !std::isfinite(forward)) return;
-    float const magnitude = sqrtf(strafe*strafe + forward*forward);
-    if (magnitude > 1.f) { strafe /= magnitude; forward /= magnitude; }
-    auto const x = (int16_t)lrintf(strafe * 32767.f);
-    auto const y = (int16_t)lrintf(forward * 32767.f);
-    androidMoveAxes.store(uint32_t(uint16_t(x)) | (uint32_t(uint16_t(y)) << 16), std::memory_order_relaxed);
+    auto const packed = CoreInput::packMovement(strafe, forward);
+    if (packed.valid)
+        androidMoveAxes.store(packed.axes, std::memory_order_relaxed);
 }
 
 void AndroidMovement(float *strafe, float *forward)
 {
-    uint32_t const axes = androidMoveAxes.load(std::memory_order_relaxed);
-    *strafe = int16_t(axes & 0xffff) / 32767.f;
-    *forward = int16_t(axes >> 16) / 32767.f;
+    CoreInput::unpackMovement(androidMoveAxes.load(std::memory_order_relaxed), strafe, forward);
 }
 
 int AndroidPublishedTouchMode(void)

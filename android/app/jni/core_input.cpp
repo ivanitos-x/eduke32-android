@@ -31,21 +31,32 @@ Load loadSettings(const char *path, Settings &settings)
     return Load::Ready;
 }
 
-void move(float side, float forward)
+PackedMovement packMovement(float side, float forward)
 {
-    if (!std::isfinite(side) || !std::isfinite(forward)) return;
+    if (!std::isfinite(side) || !std::isfinite(forward)) return {0, 0};
     float const magnitude = std::sqrt(side*side + forward*forward);
     if (magnitude > 1.f) { side /= magnitude; forward /= magnitude; }
     uint32_t const x = uint16_t(std::lrintf(side * 32767.f));
     uint32_t const y = uint16_t(std::lrintf(forward * 32767.f));
-    axes.store(x | (y << 16), std::memory_order_relaxed);
+    return { x | (y << 16), 1 };
+}
+
+void unpackMovement(uint32_t packed, float *side, float *forward)
+{
+    *side = int16_t(packed) / 32767.f;
+    *forward = int16_t(packed >> 16) / 32767.f;
+}
+
+void move(float side, float forward)
+{
+    auto const packed = packMovement(side, forward);
+    if (packed.valid)
+        axes.store(packed.axes, std::memory_order_relaxed);
 }
 
 void movement(float *side, float *forward)
 {
-    uint32_t const packed = axes.load(std::memory_order_relaxed);
-    *side = int16_t(packed) / 32767.f;
-    *forward = int16_t(packed >> 16) / 32767.f;
+    unpackMovement(axes.load(std::memory_order_relaxed), side, forward);
 }
 
 void look(float yaw, float pitch, bool stick)

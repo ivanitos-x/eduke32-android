@@ -7,6 +7,12 @@ enum class Load { Missing, Invalid, Ready };
 Load loadSettings(const char *path, Settings &settings);
 
 struct Frame { int pitch, yaw; uint64_t held, pressed; };
+// Client-owned movement mailboxes share only the packed axis arithmetic.
+// Invalid inputs report failure; callers leave their mailbox untouched.
+// Ordering/reset remain local; a small value return needs no stack out-param.
+struct PackedMovement { uint32_t axes; uint32_t valid; };
+PackedMovement packMovement(float side, float forward);
+void unpackMovement(uint32_t packed, float *side, float *forward);
 void move(float side, float forward);
 void movement(float *side, float *forward);
 void look(float yaw, float pitch, bool stick);
