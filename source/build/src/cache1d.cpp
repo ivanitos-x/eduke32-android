@@ -36,6 +36,9 @@
 #include "baselayer.h"
 #include "build.h"
 #include "cache1d.h"
+#if defined(EDUKE_SHARED_CACHE_PLAN)
+#include "android_cache_plan.h"
+#endif
 #include "compat.h"
 #include "klzw.h"
 #include "lz4.h"
@@ -138,6 +141,17 @@ void cache1d::allocateBlock(intptr_t *newhandle, int32_t newbytes, char *newlock
     }
 
     //Find best place
+#if defined(EDUKE_SHARED_CACHE_PLAN)
+    AndroidCachePlanResult sharedPlan;
+    if (AndroidCachePlan(m_index,m_numBlocks,m_totalSize,newbytes,lockrecip,&sharedPlan))
+    {
+        bestval=sharedPlan.value;
+        besto=sharedPlan.offset;
+        bestz=sharedPlan.index;
+    }
+    else
+#endif
+    {
     bestval = INT32_MAX; o1 = m_totalSize;
     for (z = m_numBlocks - 1; z >= 0; z--)
     {
@@ -173,6 +187,8 @@ void cache1d::allocateBlock(intptr_t *newhandle, int32_t newbytes, char *newlock
             if (bestval == 0)
                 break;
         }
+    }
+
     }
 
     //printf("%ld %ld %ld\n",besto,newbytes,*newlockptr);

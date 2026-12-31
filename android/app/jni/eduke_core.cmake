@@ -70,7 +70,9 @@ target_sources(eduke_core PRIVATE core_texture_prep.cpp)
 target_sources(eduke_core PRIVATE core_art_metadata.cpp)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/tiles.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_ART_METADATA=1)
-target_sources(eduke_core PRIVATE core_texture_cache_policy.cpp)
+target_sources(eduke_core PRIVATE core_texture_cache_policy.cpp core_cache_plan.cpp)
+set_property(SOURCE "${EDUKE_ROOT}/source/build/src/cache1d.cpp"
+    APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_CACHE_PLAN=1)
 set_property(SOURCE "${EDUKE_ROOT}/source/build/src/polymost.cpp" "${EDUKE_ROOT}/source/build/src/tiles.cpp"
     APPEND PROPERTY COMPILE_DEFINITIONS EDUKE_SHARED_TEXTURE_PREP=1)
 

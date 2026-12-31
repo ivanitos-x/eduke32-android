@@ -12,6 +12,7 @@ option(NBLOOD_POLYMER_PROBE "Build the experimental GL4ES renderer without expos
 file(GLOB blood_engine CONFIGURE_DEPENDS "${blood_root}/build/src/*.cpp" "${blood_root}/build/src/*.c")
 include("${CMAKE_CURRENT_LIST_DIR}/nblood_clipmap_rebase.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/nblood_defs_cleanup.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/nblood_cache_plan.cmake")
 # Exact pinned compat.cpp matches the Build source before path sharing.
 set(blood_compat "${blood_root}/build/src/compat.cpp")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${blood_compat}")
