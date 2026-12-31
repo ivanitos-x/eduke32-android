@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "SDL.h"
+#include "android_sdl_key_event.h"
 #include "config.h"
 #include "control.h"
 #include "engine.h"
@@ -73,12 +74,7 @@ extern "C" int32_t g_bloodCMCompat = 0;
 
 extern "C" int AndroidKeyEvent(int down, int key, int)
 {
-    SDL_Event event{};
-    event.type = down ? SDL_KEYDOWN : SDL_KEYUP;
-    event.key.state = down ? SDL_PRESSED : SDL_RELEASED;
-    event.key.keysym.scancode = static_cast<SDL_Scancode>(key);
-    event.key.keysym.sym = SDL_GetKeyFromScancode(event.key.keysym.scancode);
-    return SDL_PushEvent(&event);
+    return AndroidPushKeyEvent(down, key);
 }
 
 extern "C" void AndroidAction(int down, int action)

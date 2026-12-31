@@ -10,6 +10,7 @@
 #include "in_android.h"
 #include "vfs.h"
 #include "android_core_input.h"
+#include "android_sdl_key_event.h"
 #include "android_atomic_file.h"
 #include "android_saf_io.h"
 #include <memory>
@@ -327,12 +328,7 @@ void AndroidSetConsoleShown(int shown) { consoleShown.store(shown); }
 
 int AndroidKeyEvent(int down, int code, int)
 {
-    SDL_Event event{};
-    event.type = down ? SDL_KEYDOWN : SDL_KEYUP;
-    event.key.state = down ? SDL_PRESSED : SDL_RELEASED;
-    event.key.keysym.scancode = SDL_Scancode(code);
-    event.key.keysym.sym = SDL_GetKeyFromScancode(SDL_Scancode(code));
-    return SDL_PushEvent(&event);
+    return AndroidPushKeyEvent(down, code);
 }
 
 void AndroidAction(int down, int action)

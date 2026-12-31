@@ -55,6 +55,7 @@ extern int SDL_SendMouseButton(SDL_Window * window, Uint32 mouseID, Uint8 state,
 #endif
 
 #include "in_android.h"
+#include "android_sdl_key_event.h"
 #include "android_pause_ownership.h"
 #include <android/log.h>
 #include <atomic>
@@ -118,12 +119,7 @@ void AndroidTimer(int tics) { G_InitTimer(tics);  }
 int AndroidKeyEvent(int state, int code,int unicode)
 {
     LOGI("AndroidKeyEvent %d %d %d",state,(SDL_Scancode)code,unicode);
-    SDL_Event event = {};
-    event.type = state ? SDL_KEYDOWN : SDL_KEYUP;
-    event.key.state = state ? SDL_PRESSED : SDL_RELEASED;
-    event.key.keysym.scancode = (SDL_Scancode)code;
-    event.key.keysym.sym = SDL_GetKeyFromScancode((SDL_Scancode)code);
-    SDL_PushEvent(&event);
+    AndroidPushKeyEvent(state, code);
     SDL_EventState(SDL_TEXTINPUT, SDL_ENABLE);
 
     // if (code == 42)

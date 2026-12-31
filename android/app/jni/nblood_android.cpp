@@ -84,6 +84,7 @@ bool NBloodDrawPolymerVoxel(tspriteptr_t sprite)
 }
 #endif
 #include "../../../source/build/include/android_core_input.h"
+#include "../../../source/build/include/android_sdl_key_event.h"
 #include "../../../source/build/include/android_touch_input.h"
 
 #include "../../../source/build/include/android_map_gestures.inc"
@@ -186,12 +187,7 @@ constexpr int customActions[] = {
 
 void key(SDL_Scancode scancode, bool down)
 {
-    SDL_Event event{};
-    event.type = down ? SDL_KEYDOWN : SDL_KEYUP;
-    event.key.state = down ? SDL_PRESSED : SDL_RELEASED;
-    event.key.keysym.scancode = scancode;
-    event.key.keysym.sym = SDL_GetKeyFromScancode(scancode);
-    SDL_PushEvent(&event);
+    AndroidPushKeyEvent(down, scancode);
 }
 
 void action(int number, bool down)
