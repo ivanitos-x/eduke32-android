@@ -55,6 +55,7 @@ extern int SDL_SendMouseButton(SDL_Window * window, Uint32 mouseID, Uint8 state,
 #endif
 
 #include "in_android.h"
+#include "android_pause_ownership.h"
 #include <android/log.h>
 #include <atomic>
 
@@ -249,21 +250,8 @@ static int android_pause_owned = 0;
 
 extern "C" void AndroidPauseGame(int paused)
 {
-    if (paused) AndroidClosePerformanceSession();
-    if (paused && !android_pause_owned && !ud.pause_on)
-    {
-        ud.pause_on = 1;
-        android_pause_owned = 1;
-    }
-    else if (!paused && android_pause_owned)
-    {
-        ud.pause_on = 0;
-        android_pause_owned = 0;
-    }
-
-    int const shouldPause = ud.pause_on != 0;
-    S_PauseSounds(shouldPause);
-    S_PauseMusic(shouldPause);
+    AndroidPauseOwnership::apply(paused, android_pause_owned, ud.pause_on,
+                                 AndroidClosePerformanceSession, S_PauseSounds, S_PauseMusic);
 }
 
 void AndroidOSD(const char * cmd)
