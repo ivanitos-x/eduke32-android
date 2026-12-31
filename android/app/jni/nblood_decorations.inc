@@ -26,8 +26,11 @@ if (pSprite->statnum == kStatDecoration)
         return;
     }
     int const z = clamp(bloodEmissionLightZ(emission, top, bottom, (pSprite->cstat & CSTAT_SPRITE_YFLIP) != 0), ceiling+1, floor-1);
+    bool const coneTorch = pSprite->type == kDecorationTorch ||
+        (pSprite->type == 0 && (pSprite->picnum == 560 || pSprite->picnum == 564));
+    // Point emitters never consume a cone or its wall geometry.
     int const firstWall = sector[sect].wallptr, wallCount = sector[sect].wallnum;
-    bool validBoundaries = firstWall >= 0 && wallCount > 0 && int64_t(firstWall)+wallCount <= numwalls;
+    bool validBoundaries = coneTorch && firstWall >= 0 && wallCount > 0 && int64_t(firstWall)+wallCount <= numwalls;
     for (int i=0;validBoundaries && i<wallCount;++i)
         validBoundaries = (unsigned)wall[firstWall+i].point2 < (unsigned)numwalls;
     auto const boundary = [&](int index) {
@@ -48,9 +51,7 @@ if (pSprite->statnum == kStatDecoration)
             return BloodTorchBoundaryKind::Ambiguous;
         return BloodTorchBoundaryKind::OpenPortal;
     };
-    bool const coneTorch = pSprite->type == kDecorationTorch ||
-        (pSprite->type == 0 && (pSprite->picnum == 560 || pSprite->picnum == 564));
-    int const inward = validBoundaries && coneTorch && !(pSprite->cstat & CSTAT_SPRITE_ALIGNMENT)
+    int const inward = validBoundaries && !(pSprite->cstat & CSTAT_SPRITE_ALIGNMENT)
         ? bloodTorchMountAngle(x,y,wallCount,boundary,classify,[](int a,int b){ return getangle(a,b); }) : -1;
     auto const spot = validBoundaries ? bloodTorchMountedSpot(pSprite->type,pSprite->picnum,pSprite->ang,inward,[&](int angle,int distance) {
         int64_t const wideX = int64_t(x) + mulscale14(distance,sintable[(angle+512)&2047]);
