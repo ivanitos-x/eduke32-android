@@ -47,12 +47,25 @@ function(nblood_diagnostics variable)
     set(${variable} "#include \"android_probe.h\"\n${code}" PARENT_SCOPE)
 endfunction()
 
-# The pinned engine has its own model types. Apply only the shared timers to
-# its skin loader instead of replacing the implementation with Duke's.
+# Keep the pinned engine's model types and guard each shared source span.
 function(nblood_profiled_mdsprite)
     set(original "${blood_root}/build/src/mdsprite.cpp")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
     file(READ "${original}" skin_contents)
+    # Keep GL dispatch in this client. Share only the verified cleanup routine.
+    string(FIND "${skin_contents}" "// Skin texture names can be aliased!" cleanup_start)
+    string(FIND "${skin_contents}" "void mdinit()" cleanup_end)
+    if(cleanup_start LESS 0 OR cleanup_end LESS_EQUAL cleanup_start)
+        message(FATAL_ERROR "NBlood model texture cleanup not found")
+    endif()
+    math(EXPR cleanup_len "${cleanup_end} - ${cleanup_start}")
+    string(SUBSTRING "${skin_contents}" ${cleanup_start} ${cleanup_len} cleanup_old)
+    string(SHA256 cleanup_hash "${cleanup_old}")
+    if(NOT cleanup_hash STREQUAL "65fa4d6a40d3534567ea41602f244eec8b105d7aea7485dc3a6e55ef57d40ece")
+        message(FATAL_ERROR "Revalidate NBlood model texture ownership before sharing cleanup")
+    endif()
+    string(REPLACE "${cleanup_old}" "#include \"${EDUKE_ROOT}/source/build/include/md_texture_cleanup.inc\"\n\n"
+        skin_contents "${skin_contents}")
     string(FIND "${skin_contents}" "static void      md3postload_common(md3model_t *m)" bounds_start)
     string(FIND "${skin_contents}" "\n}\n\n#ifdef POLYMER\n// pre-check" bounds_end)
     if(bounds_start LESS 0 OR bounds_end LESS bounds_start)
