@@ -5950,6 +5950,59 @@ void DoPlayerOperateMatch(PLAYERp pp, SWBOOL starting)
     }
 }
 
+// Both entry paths must validate the selected object before changing ownership,
+// the player's position/camera or the repair kit.
+static bool VehicleNeedsRepair(SECTOR_OBJECTp sop)
+{
+    return sop->max_damage != -9999 && sop->max_damage <= 0;
+}
+
+static bool CanBeginOperateVehicle(PLAYERp pp, SECTOR_OBJECTp sop, bool remote)
+{
+    if (!sop || SO_EMPTY(sop) || sop->controller)
+        return false;
+
+    if (!remote && TEST(sop->flags, SOBJ_REMOTE_ONLY))
+        return false;
+
+    switch (sop->track)
+    {
+    case SO_TANK:
+    case SO_TURRET:
+    case SO_TURRET_MGUN:
+    case SO_SPEED_BOAT:
+        break;
+    default:
+        return false;
+    }
+
+    if (VehicleNeedsRepair(sop))
+    {
+        if (!pp->InventoryAmount[INVENTORY_REPAIR_KIT])
+        {
+            PlayerSound(DIGI_USEBROKENVEHICLE, &pp->posx, &pp->posy, &pp->posz, v3df_follow|v3df_dontpan,pp);
+            return false;
+        }
+
+        // A repairable object requires its initialized damage-control sprite.
+        if (!sop->sp_child || !User[sop->sp_child - sprite])
+            return false;
+    }
+
+    return true;
+}
+
+static void RepairOperateVehicle(PLAYERp pp, SECTOR_OBJECTp sop)
+{
+    if (!VehicleNeedsRepair(sop))
+        return;
+
+    UseInventoryRepairKit(pp);
+    sop->max_damage = User[sop->sp_child - sprite]->MaxHealth;
+    VehicleSetSmoke(sop, NULL);
+    RESET(sop->flags, SOBJ_BROKEN);
+}
+
 void
 DoPlayerBeginOperate(PLAYERp pp)
 {
@@ -5960,35 +6013,16 @@ DoPlayerBeginOperate(PLAYERp pp)
 
     sop = PlayerOnObject(pp->cursectnum);
 
-    // if someone already controlling it
-    if (sop->controller)
-        return;
-
-    if (TEST(sop->flags, SOBJ_REMOTE_ONLY))
-        return;
-
     if (!sop)
     {
         DoPlayerBeginRun(pp);
         return;
     }
 
-    // won't operate - broken
-    if (sop->max_damage != -9999 && sop->max_damage <= 0)
-    {
-        if (pp->InventoryAmount[INVENTORY_REPAIR_KIT])
-        {
-            UseInventoryRepairKit(pp);
-            sop->max_damage = User[sop->sp_child - sprite]->MaxHealth;
-            VehicleSetSmoke(sop, NULL);
-            RESET(sop->flags, SOBJ_BROKEN);
-        }
-        else
-        {
-            PlayerSound(DIGI_USEBROKENVEHICLE, &pp->posx, &pp->posy, &pp->posz, v3df_follow|v3df_dontpan,pp);
-            return;
-        }
-    }
+    if (!CanBeginOperateVehicle(pp, sop, false))
+        return;
+
+    RepairOperateVehicle(pp, sop);
 
     pp->sop = pp->sop_control = sop;
     sop->controller = pp->SpriteP;
@@ -6049,34 +6083,21 @@ DoPlayerBeginOperate(PLAYERp pp)
 
 }
 
-void
-DoPlayerBeginRemoteOperate(PLAYERp pp, SECTOR_OBJECTp sop)
+static void BeginRemoteOperateVehicle(PLAYERp pp, SECTOR_OBJECTp sop, SPRITEp trigger)
 {
-    SECTOR_OBJECTp PlayerOnObject(short sectnum_match);
     int cz, fz;
     int i;
     short save_sectnum;
     void PlayerRemoteReset(PLAYERp pp, short sectnum);
 
+    if (!trigger || !CanBeginOperateVehicle(pp, sop, true))
+        return;
+
+    pp->remote_sprite = trigger;
     pp->sop_remote = pp->sop = pp->sop_control = sop;
     sop->controller = pp->SpriteP;
 
-    // won't operate - broken
-    if (sop->max_damage != -9999 && sop->max_damage <= 0)
-    {
-        if (pp->InventoryAmount[INVENTORY_REPAIR_KIT])
-        {
-            UseInventoryRepairKit(pp);
-            sop->max_damage = User[sop->sp_child - sprite]->MaxHealth;
-            VehicleSetSmoke(sop, NULL);
-            RESET(sop->flags, SOBJ_BROKEN);
-        }
-        else
-        {
-            PlayerSound(DIGI_USEBROKENVEHICLE, &pp->posx, &pp->posy, &pp->posz, v3df_follow|v3df_dontpan,pp);
-            return;
-        }
-    }
+    RepairOperateVehicle(pp, sop);
 
     save_sectnum = pp->cursectnum;
 
@@ -6138,6 +6159,24 @@ DoPlayerBeginRemoteOperate(PLAYERp pp, SECTOR_OBJECTp sop)
     }
 
     PlayerRemoteReset(pp, save_sectnum);
+}
+
+void
+DoPlayerBeginRemoteOperate(PLAYERp pp, SECTOR_OBJECTp sop)
+{
+    BeginRemoteOperateVehicle(pp, sop, pp->remote_sprite);
+}
+
+static void BeginRemoteOperateTrigger(PLAYERp pp, SPRITEp trigger)
+{
+    if (!trigger)
+        return;
+
+    const unsigned int objectIndex = SP_TAG7(trigger);
+    if (objectIndex >= MAX_SECTOR_OBJECTS)
+        return;
+
+    BeginRemoteOperateVehicle(pp, &SectorObject[objectIndex], trigger);
 }
 
 void PlayerToRemote(PLAYERp pp)
@@ -6202,11 +6241,15 @@ DoPlayerStopOperate(PLAYERp pp)
 {
     RESET(pp->Flags, PF_WEAPON_DOWN);
     DoPlayerResetMovement(pp);
-    DoTankTreads(pp);
-    DoPlayerOperateMatch(pp, FALSE);
-    StopSOsound(pp->sop->mid_sector);
+    // A stale player reference must not stop another player's vehicle.
+    if (pp->sop && pp->sop->controller == pp->SpriteP)
+    {
+        DoTankTreads(pp);
+        DoPlayerOperateMatch(pp, FALSE);
+        StopSOsound(pp->sop->mid_sector);
+    }
 
-    if (pp->sop_remote)
+    if (pp->sop_remote && pp->remote_sprite)
     {
         if (TEST_BOOL1(pp->remote_sprite))
             pp->camq16ang = pp->q16ang = pp->oq16ang = fix16_from_int(pp->remote_sprite->ang);
@@ -6214,7 +6257,7 @@ DoPlayerStopOperate(PLAYERp pp)
             pp->camq16ang = pp->q16ang = pp->oq16ang = fix16_from_int(getangle(pp->sop_remote->xmid - pp->posx, pp->sop_remote->ymid - pp->posy));
     }
 
-    if (pp->sop_control)
+    if (pp->sop_control && pp->sop_control->controller == pp->SpriteP)
     {
         pp->sop_control->controller = NULL;
     }
@@ -7530,10 +7573,8 @@ DoPlayerRun(PLAYERp pp)
                         sp = FindNearSprite(pp->SpriteP, STAT_TRIGGER);
                         if (sp && SP_TAG5(sp) == TRIGGER_TYPE_REMOTE_SO)
                         {
-                            pp->remote_sprite = sp;
                             FLAG_KEY_RELEASE(pp, SK_OPERATE);
-                            ASSERT(pp->remote_sprite);
-                            DoPlayerBeginRemoteOperate(pp, &SectorObject[SP_TAG7(pp->remote_sprite)]);
+                            BeginRemoteOperateTrigger(pp, sp);
                             return;
                         }
                     }
