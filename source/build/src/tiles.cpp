@@ -15,6 +15,9 @@
 #include "lz4.h"
 #include "texcache.h"
 #include "vfs.h"
+#if defined(EDUKE_SHARED_ART_METADATA)
+#include "android_art_metadata.h"
+#endif
 
 static void *g_vm_data;
 
@@ -344,6 +347,17 @@ int32_t artReadHeader(buildvfs_kfd const fil, char const * const fn, artheader_t
     return 0;
 }
 
+#if defined(EDUKE_SHARED_ART_METADATA)
+int32_t artReadHeaderFromBuffer(uint8_t const * const buf, artheader_t * const local)
+{
+    int const result = AndroidArtDecodeHeader(buf, MAXUSERTILES, &local->tilestart, &local->tileend, &local->numtiles);
+    if (EDUKE32_PREDICT_FALSE(result == 1))
+        LOG_F(ERROR, "Unable to load art: bad version.");
+    else if (EDUKE32_PREDICT_FALSE(result == 2))
+        LOG_F(ERROR, "Unable to load art: tile range is reversed, negative, or exceeds MAXTILES: data likely corrupt.");
+    return result != 0;
+}
+#else
 int32_t artReadHeaderFromBuffer(uint8_t const * const buf, artheader_t * const local)
 {
     int const artversion = B_LITTLE32(B_UNBUF32(&buf[0]));
@@ -366,6 +380,7 @@ int32_t artReadHeaderFromBuffer(uint8_t const * const buf, artheader_t * const l
 
     return 0;
 }
+#endif
 
 int32_t artCheckUnitFileHeader(uint8_t const * const buf, int32_t length)
 {
@@ -382,6 +397,18 @@ int32_t artCheckUnitFileHeader(uint8_t const * const buf, int32_t length)
     return 0;
 }
 
+#if defined(EDUKE_SHARED_ART_METADATA)
+void tileConvertAnimFormat(int32_t const picnum, uint32_t const picanmdisk)
+{
+    EDUKE32_STATIC_ASSERT(PICANM_ANIMTYPE_MASK == 192);
+    picanm_t * const thispicanm = &picanm[picnum];
+    auto const value = AndroidArtDecodeAnimation(picanmdisk);
+    thispicanm->num = value.num;
+    thispicanm->xofs = value.xofs;
+    thispicanm->yofs = value.yofs;
+    thispicanm->sf = value.sf;
+}
+#else
 void tileConvertAnimFormat(int32_t const picnum, uint32_t const picanmdisk)
 {
     EDUKE32_STATIC_ASSERT(PICANM_ANIMTYPE_MASK == 192);
@@ -392,6 +419,7 @@ void tileConvertAnimFormat(int32_t const picnum, uint32_t const picanmdisk)
     thispicanm->yofs = (picanmdisk>>16)&255;
     thispicanm->sf = ((picanmdisk>>24)&15) | (picanmdisk&192);
 }
+#endif
 
 void artReadManifest(buildvfs_kfd const fil, artheader_t * const local)
 {

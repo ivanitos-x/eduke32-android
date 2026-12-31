@@ -153,8 +153,33 @@ texture_prep_replace(blood_tiles_text "void artConvertRGB(" "\n}\n" 2
     static_assert(sizeof(palette_t) == 4 && offsetof(palette_t, f) == 3);
     EDukeTextureConvertArtRGB(pic, buf, palette, bufsizx, sizx, sizy);
 }]=])
+# Decode only the original ART metadata; the native Blood extra nibble stays.
+texture_prep_replace(blood_tiles_text "int32_t artReadHeaderFromBuffer(" "\n}\n" 2
+    "d51390593b91cd7311eff8f4039f55a7bbe63fa497f09b7836583cb752de648e"
+    [=[int32_t artReadHeaderFromBuffer(uint8_t const * const buf, artheader_t * const local)
+{
+    int const result = AndroidArtDecodeHeader(buf, MAXUSERTILES, &local->tilestart, &local->tileend, &local->numtiles);
+    if (EDUKE32_PREDICT_FALSE(result == 1))
+        LOG_F(ERROR, "Unable to load art: bad version.");
+    else if (EDUKE32_PREDICT_FALSE(result == 2))
+        LOG_F(ERROR, "Unable to load art: tile range is reversed, negative, or exceeds MAXTILES: data likely corrupt.");
+    return result != 0;
+}]=])
+texture_prep_replace(blood_tiles_text "void tileConvertAnimFormat(" "\n}\n" 2
+    "e5461da789e8d7887648bd5dbf9e41baf081bd2396630db2eed62e771039310a"
+    [=[void tileConvertAnimFormat(int32_t const picnum, uint32_t const picanmdisk)
+{
+    EDUKE32_STATIC_ASSERT(PICANM_ANIMTYPE_MASK == 192);
+    picanm_t * const thispicanm = &picanm[picnum];
+    auto const value = AndroidArtDecodeAnimation(picanmdisk);
+    thispicanm->num = value.num;
+    thispicanm->xofs = value.xofs;
+    thispicanm->yofs = value.yofs;
+    thispicanm->sf = value.sf;
+    thispicanm->extra = value.extra;
+}]=])
 set(blood_tiles_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-tiles.cpp")
-file(CONFIGURE OUTPUT "${blood_tiles_generated}" CONTENT "#include \"${EDUKE_ROOT}/source/build/include/android_texture_prep.h\"\n${blood_tiles_text}" @ONLY)
+file(CONFIGURE OUTPUT "${blood_tiles_generated}" CONTENT "#include \"${EDUKE_ROOT}/source/build/include/android_texture_prep.h\"\n#include \"${EDUKE_ROOT}/source/build/include/android_art_metadata.h\"\n${blood_tiles_text}" @ONLY)
 set_property(SOURCE "${blood_tiles_generated}" APPEND PROPERTY COMPILE_OPTIONS "-iquote${blood_root}/build/src")
 list(REMOVE_ITEM blood_engine "${blood_tiles}")
 list(APPEND blood_engine "${blood_tiles_generated}")

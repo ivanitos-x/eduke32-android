@@ -21,13 +21,15 @@ string(REPLACE "\\r\\n" "\\n" blood_tiles_text "${{blood_tiles_text}}")
 file(READ "{(config/'nblood-polymost.cpp').as_posix()}" polymost_contents)
 string(REPLACE "\\r\\n" "\\n" polymost_contents "${{polymost_contents}}")
 {poly}
-file(WRITE "{(d/'tiles.cpp').as_posix()}" "#include \\"{(root/'source/build/include/android_texture_prep.h').as_posix()}\\"\\n${{blood_tiles_text}}")
+file(WRITE "{(d/'tiles.cpp').as_posix()}" "#include \\"{(root/'source/build/include/android_texture_prep.h').as_posix()}\\"\\n#include \\"{(root/'source/build/include/android_art_metadata.h').as_posix()}\\"\\n${{blood_tiles_text}}")
 file(WRITE "{(d/'polymost.cpp').as_posix()}" "${{polymost_contents}}")
 ''')
     subprocess.run([cmake,'-P',script],check=True)
     a=(d/'tiles.cpp').read_text()
     b=(d/'polymost.cpp').read_text()
     assert a.count('EDukeTextureConvertArtRGB(')==1
+    assert a.count('AndroidArtDecodeHeader(')==1 and a.count('AndroidArtDecodeAnimation(')==1
+    assert 'thispicanm->extra = value.extra;' in a
     assert b.count('EDukeTextureFixTransparency(')==1
     assert b.count('EDukeTexturePrepareReplacement(')==1
     assert 'AndroidTexture_expandArt(' in b and 'AndroidTexture_mipRGBA8(' in b
