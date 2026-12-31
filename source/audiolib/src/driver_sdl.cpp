@@ -160,11 +160,37 @@ char const *SDLDrv_PCM_GetDriverName(void) { return SDL_GetCurrentAudioDriver();
 static void SDLDrv_Cleanup(void) { DO_FREE_AND_NULL(SDLAudioDriverNameEnv); }
 #endif
 
+#if defined(__ANDROID__) && SDL_MAJOR_VERSION >= 2
+// Close the owned device before discarding its callback's borrowed ring.
+static void SDLDrv_ReleaseAudio(void)
+{
+    if (audio_dev)
+    {
+        SDL_CloseAudioDevice(audio_dev);
+        audio_dev = 0;
+    }
+    Playing = 0;
+    Initialised = 0;
+    ring = {};
+#ifdef EDUKE_SDL_CAPTURE
+    captureActive = false;
+    captureRate = captureChannels = 0;
+#endif
+    if (StartedSDL)
+    {
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+        StartedSDL = 0;
+    }
+}
+#endif
+
 int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
 {
     UNREFERENCED_PARAMETER(initdata);
 
+#if !defined(__ANDROID__) || SDL_MAJOR_VERSION < 2
     Uint32 inited;
+#endif
     int err = 0;
 
     if (Initialised)
@@ -185,6 +211,12 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
         SDL_setenv("SDL_AUDIODRIVER", SDLAudioDriverName, true);
 #endif
 
+#if defined(__ANDROID__) && SDL_MAJOR_VERSION >= 2
+    // Own one reference even when another component has already started SDL.
+    err = SDL_InitSubSystem(SDL_INIT_AUDIO);
+    if (err == 0)
+        StartedSDL = SDL_INIT_AUDIO;
+#else
     inited = SDL_WasInit(SDL_INIT_AUDIO);
 
     if (!(inited & SDL_INIT_AUDIO))
@@ -192,6 +224,7 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
         err        = SDL_InitSubSystem(SDL_INIT_AUDIO);
         StartedSDL = SDL_WasInit(SDL_INIT_AUDIO);
     }
+#endif
 
     if (err < 0)
     {
@@ -230,6 +263,9 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
     if (err == 0)
     {
         ErrorCode = SDLErr_OpenAudio;
+#if defined(__ANDROID__) && SDL_MAJOR_VERSION >= 2
+        SDLDrv_ReleaseAudio();
+#endif
         return SDLErr_Error;
     }
 
@@ -286,7 +322,11 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
 
     if (err)
     {
+#if defined(__ANDROID__) && SDL_MAJOR_VERSION >= 2
+        SDLDrv_ReleaseAudio();
+#else
         SDL_CloseAudio();
+#endif
         return SDLErr_Error;
     }
 
@@ -300,6 +340,9 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
 
 void SDLDrv_PCM_Shutdown(void)
 {
+#if defined(__ANDROID__) && SDL_MAJOR_VERSION >= 2
+    SDLDrv_ReleaseAudio();
+#else
     if (!Initialised)
         return;
 
@@ -308,6 +351,7 @@ void SDLDrv_PCM_Shutdown(void)
 
     StartedSDL = 0;
     Initialised = 0;
+#endif
 #if SDL_MAJOR_VERSION >= 2
     SDLDrv_Cleanup();
 #endif
