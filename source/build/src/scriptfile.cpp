@@ -18,6 +18,13 @@
 
 #include "scriptfile_preparse_client.inc"
 
+#ifdef EDUKE_SHARED_SCRIPT_PREPARSE
+#include "scriptfile_symbols_api.h"
+#define scriptSymbolValueAddress EDukeScriptFindSymbol
+#else
+#include "scriptfile_symbols_kernel.inc"
+#endif
+
 scriptfile *scriptfile_fromfile(const char *fn)
 {
     buildvfs_kfd fp = kopen4load(fn, 0);
@@ -110,18 +117,10 @@ int32_t scriptfile_getsymbolvalue(char const *name, int32_t *val)
             return 1;
         }
     }
-    char *scanner = symbtab;
-
-    if (!symbtab) return 0;
-    while (scanner - symbtab < symbtablength)
+    if (char *value = scriptSymbolValueAddress(symbtab, symbtablength, name))
     {
-        if (!Bstrcasecmp(name, scanner))
-        {
-            *val = B_UNBUF32(scanner + strlen(scanner) + 1);
-            return 1;
-        }
-
-        scanner += strlen(scanner) + 1 + sizeof(int32_t);
+        *val = B_UNBUF32(value);
+        return 1;
     }
 
     return 0;
@@ -132,19 +131,10 @@ int32_t scriptfile_addsymbolvalue(char const *name, int32_t val)
     char *sp;
     //	if (scriptfile_getsymbolvalue(name, &x)) return -1;   // already exists
 
-    if (symbtab)
+    if (char *value = scriptSymbolValueAddress(symbtab, symbtablength, name))
     {
-        char *scanner = symbtab;
-        while (scanner - symbtab < symbtablength)
-        {
-            if (!Bstrcasecmp(name, scanner))
-            {
-                B_BUF32(scanner + strlen(scanner) + 1, val);
-                return 1;
-            }
-
-            scanner += strlen(scanner) + 1 + sizeof(int32_t);
-        }
+        B_BUF32(value, val);
+        return 1;
     }
 
     sp = getsymbtabspace(strlen(name) + 1 + sizeof(int32_t));
