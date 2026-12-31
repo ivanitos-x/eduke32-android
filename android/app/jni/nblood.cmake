@@ -170,6 +170,7 @@ set(blood_classic_voxel_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-classic-vo
 file(CONFIGURE OUTPUT "${blood_classic_voxel_generated}" CONTENT "${blood_classic_voxel_contents}" @ONLY)
 list(REMOVE_ITEM blood_game "${blood_classic_voxel_tile}")
 list(APPEND blood_game "${blood_classic_voxel_generated}")
+include("${CMAKE_CURRENT_LIST_DIR}/nblood_selection.cmake")
 
 file(GLOB blood_audio CONFIGURE_DEPENDS "${blood_root}/audiolib/src/*.cpp")
 # NBlood VOC handling differs; adapt only its exact WAV metadata prefix.

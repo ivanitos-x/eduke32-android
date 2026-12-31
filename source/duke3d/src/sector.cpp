@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "duke3d.h"
 #include "input.h"
+#include "selection_cycle.h"
 
 // PRIMITIVE
 
@@ -2662,25 +2663,16 @@ static int P_CycleWeapon(DukePlayer_t *const pPlayer, int direction)
     };
     constexpr int count = sizeof(order) / sizeof(order[0]);
     int const current = pPlayer->curr_weapon == HANDREMOTE_WEAPON ? HANDBOMB_WEAPON : pPlayer->curr_weapon;
-    int index = 0;
-    while (index < count && order[index] != current)
-        ++index;
+    int const index = selection_cycle::indexOf(order, current);
 
     // Include the current weapon as a fallback if no other weapon is usable.
-    for (int visited = 0; visited < count; ++visited)
-    {
-        index = (index + direction + count) % count;
-        int const weapon = order[index];
-
+    int const choice = selection_cycle::ordered(order, index, direction, count, [&](int weapon) {
         if ((weapon == GROW_WEAPON && !PLUTOPAK) || (weapon == FLAMETHROWER_WEAPON && !WORLDTOUR))
-            continue;
-
-        if (((pPlayer->gotweapon & (1 << weapon)) && pPlayer->ammo_amount[weapon] > 0)
-            || P_CheckDetonatorSpecialCase(pPlayer, weapon))
-            return weapon;
-    }
-
-    return KNEE_WEAPON;
+            return false;
+        return ((pPlayer->gotweapon & (1 << weapon)) && pPlayer->ammo_amount[weapon] > 0)
+            || P_CheckDetonatorSpecialCase(pPlayer, weapon);
+    });
+    return choice == selection_cycle::none ? KNEE_WEAPON : choice;
 }
 
 void P_HandleSharedKeys(int playerNum)

@@ -1,0 +1,99 @@
+--- a/source/exhumed/src/gun.cpp
++++ b/source/exhumed/src/gun.cpp
+@@ -201,65 +201,35 @@
+ }
+
+-void SelectNextWeapon()
+-{
+-    if (PlayerList[nLocalPlayer].bIsFiring)
+-        return;
+-
+-    int nCurrentWeapon = PlayerList[nLocalPlayer].nCurrentWeapon;
+-    if (nCurrentWeapon == kWeaponMummified)
+-        return; // can't change weapon when mummified
+-
+-    int nStartWeapon = nCurrentWeapon++;
+-    int nBits = nPlayerWeapons[nLocalPlayer];
+-
+-    while (nCurrentWeapon != nStartWeapon)
+-    {
+-        if (((nBits >> nCurrentWeapon) & 1) && nCurrentWeapon != kWeaponMummified)
+-        {
+-            int nAmmoType = WeaponInfo[nCurrentWeapon].nAmmoType;
+-            if (!WeaponInfo[nCurrentWeapon].bUsesAmmo || PlayerList[nLocalPlayer].nAmmo[nAmmoType])
+-            {
+-                StopFiringWeapon(nLocalPlayer);
+-                SetNewWeapon(nLocalPlayer, nCurrentWeapon);
+-                return;
+-            }
+-        }
+-
+-        nCurrentWeapon++;
+-        if (nCurrentWeapon >= kWeaponMummified)
+-            nCurrentWeapon = 0;
+-    }
+-}
+-
+-void SelectPreviousWeapon()
+-{
+-    if (PlayerList[nLocalPlayer].bIsFiring)
+-        return;
+-
+-    int nCurrentWeapon = PlayerList[nLocalPlayer].nCurrentWeapon;
+-    if (nCurrentWeapon == kWeaponMummified)
+-        return; // can't change weapon when mummified
+-
+-    int nStartWeapon = nCurrentWeapon--;
+-    int nBits = nPlayerWeapons[nLocalPlayer];
+-
+-    while (nCurrentWeapon != nStartWeapon)
+-    {
+-        if (((nBits >> nCurrentWeapon) & 1) && nCurrentWeapon != kWeaponMummified)
+-        {
+-            int nAmmoType = WeaponInfo[nCurrentWeapon].nAmmoType;
+-            if (!WeaponInfo[nCurrentWeapon].bUsesAmmo || PlayerList[nLocalPlayer].nAmmo[nAmmoType])
+-            {
+-                StopFiringWeapon(nLocalPlayer);
+-                SetNewWeapon(nLocalPlayer, nCurrentWeapon);
+-                return;
+-            }
+-        }
+-
+-        nCurrentWeapon--;
+-        if (nCurrentWeapon < 0)
+-            nCurrentWeapon = kWeaponMummified - 1;
+-    }
+-}
++#include "selection_cycle.h"
++
++static void CycleLocalWeapon(int direction)
++{
++    auto const &player = PlayerList[nLocalPlayer];
++    if (player.bIsFiring || player.nCurrentWeapon == kWeaponMummified) return;
++
++    static constexpr int order[] = {
++        kWeaponSword, kWeaponPistol, kWeaponM60, kWeaponFlamer,
++        kWeaponGrenade, kWeaponStaff, kWeaponRing,
++    };
++    constexpr int count = sizeof(order) / sizeof(order[0]);
++    int const bits = nPlayerWeapons[nLocalPlayer];
++    // A death state has no current slot to exclude.
++    int const index = selection_cycle::indexOf(order, player.nCurrentWeapon);
++    int const origin = index == count ? (direction > 0 ? count - 1 : 0) : index;
++    int const choice = selection_cycle::ordered(order, origin, direction, index == count ? count : count - 1,
++        [&](int id) {
++            if (!(bits & (1 << id))) return false;
++            auto const &info = WeaponInfo[id];
++            return !info.bUsesAmmo || player.nAmmo[info.nAmmoType];
++        });
++    if (choice != selection_cycle::none)
++    {
++        StopFiringWeapon(nLocalPlayer);
++        SetNewWeapon(nLocalPlayer, choice);
++    }
++}
++
++void SelectNextWeapon() { CycleLocalWeapon(1); }
++void SelectPreviousWeapon() { CycleLocalWeapon(-1); }
+
+ void SelectNewWeapon(short nPlayer)

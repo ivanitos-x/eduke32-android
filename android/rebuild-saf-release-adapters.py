@@ -199,6 +199,8 @@ def main():
                 if stem not in (game+"-config",game+"-osdcmds"):
                     raise ValueError("Unrecognized staged keyboard object "+str(old))
                 source=ref/(stem[len(game)+1:]+".cpp")
+            elif game=="exhumed" and old.parent.name=="exhumed-map" and stem in ("map","gun","android-input"):
+                source=ref/(stem+".cpp")
             elif old.parent.name in ("shared-menus","exhumed-menu","saf-adapters","menu-music","tile-inspector","redneck-input"):
                 source=old.parent/(stem if stem.endswith(".cpp") else stem+".cpp")
             else:raise ValueError("Unmapped legacy object "+str(old))
@@ -218,20 +220,24 @@ def main():
                         subprocess.run(args[:2]+["--check"]+args[2:],cwd=root,check=True)
                         subprocess.run(args,cwd=root,check=True)
                     source=generated
-            # The native map and input adapter form one feature. Do not rebuild
-            # either consumer from a stale archived source in production.
-            if game=="exhumed" and source.stem=="map":
-                pinned=opt.legacy_reference/"exhumed/src/map.cpp"
-                if sha(pinned)!="b4c7ee4bd84b4ffcd4637e8bba3514eea82e86b525bfEE8bc8de8761b5778386".lower():
-                    raise ValueError("Revalidate pinned Exhumed map source")
+            # Reapply native patches from pinned sources even with an archived RSP.
+            if game=="exhumed" and source.stem in ("map","gun"):
+                unit=source.stem
+                digest,patch={
+                    "map":("b4c7ee4bd84b4ffcd4637e8bba3514eea82e86b525bfee8bc8de8761b5778386","exhumed-map-gestures.patch"),
+                    "gun":("30ead3106fc39d1aa01b6d47ea35cd37c5c1c34d38de53f5b1eca8f7e56d953f","exhumed-selection.patch"),
+                }[unit]
+                pinned=opt.legacy_reference/"exhumed/src"/(unit+".cpp")
+                if sha(pinned)!=digest:
+                    raise ValueError("Revalidate pinned Exhumed "+unit+" source")
                 source=pinned
                 if not opt.plan:
                     root=Path(__file__).resolve().parents[1]
-                    generated=stage/"map-gestures"/"map.cpp"
+                    generated=stage/"map-gestures"/pinned.name
                     relative=generated.parent.resolve().relative_to(root).as_posix()
                     generated.parent.mkdir(parents=True,exist_ok=True)
                     generated.write_bytes(pinned.read_bytes().replace(b"\r\n",b"\n"))
-                    args=["git","apply","--ignore-space-change","-p4","--directory="+relative,str(root/"android/exhumed-map-gestures.patch")]
+                    args=["git","apply","--ignore-space-change","-p4","--directory="+relative,str(root/"android"/patch)]
                     subprocess.run(args[:2]+["--check"]+args[2:],cwd=root,check=True)
                     subprocess.run(args,cwd=root,check=True)
                     source=generated
