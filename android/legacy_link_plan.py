@@ -22,6 +22,7 @@ CURRENT_MAIN_UNITS = (
     'build/src/screentext.cpp', 'build/src/dxtfilter.cpp', 'build/src/mutex.cpp',
     'build/src/cpuid.cpp', 'build/src/animvpx.cpp',
     'build/src/smmalloc.cpp', 'build/src/smmalloc_generic.cpp', 'build/src/smmalloc_tls.cpp',
+    'build/src/loguru.cpp', 'mact/src/control.cpp', 'mact/src/joystick.cpp',
     'build/src/clip.cpp', 'build/src/compat.cpp', 'build/src/glsurface.cpp', 'build/src/klzw.cpp',
     'build/src/kplib.cpp', 'build/src/mdsprite.cpp', 'build/src/mhk.cpp',
     'build/src/pngwrite.cpp', 'build/src/polymer.cpp', 'build/src/pragmas.cpp',
