@@ -28,10 +28,14 @@ int main(){
  for(int i=0;i<5;i++){tilesiz[tiles[i]]={28,26};waloff[tiles[i]]=reinterpret_cast<intptr_t>(&values[i]);qav.frames[2*i].tiles[2].picnum=qav.frames[2*i+1].tiles[2].picnum=tiles[i];}
  weaponQAV[27]=&qav;nbloodOriginalProxIdle=true;sprite[2]={2,kStatDude,0,900};SPR &s=sprite[2];XSPR x{100};PLAYER p{kWeaponProxyTNT,27,7,0,500,&s,&x};
  for(int tick=0;tick<50000;tick++){const int want=ranges[tick%50/10];assert(NBloodHeldProxRange(&p,tick)==want);NBloodUpdateHeldProxLight(&p,tick);assert(lastRange==want&&live==1&&nbloodHeldProxOwner==2&&!gPolymerLight[2].lightcount);}
+ // Native QAV27 also remains visually held in state9; timer and gameplay stay native.
+ p.weaponState=9;
+ for(int tick=0;tick<50000;tick++) { assert(NBloodHeldProxRange(&p,tick)==ranges[tick%50/10]);NBloodUpdateHeldProxLight(&p,tick);assert(live==1&&lastRange==ranges[tick%50/10]); }
+ p.weaponState=7;
  // Native slot deletion/renderer reset and recreation must never delete a competitor.
  DeleteLight(2);assert(nbloodHeldProxOwner==-1&&live==0);gPolymerLight[2].lightptr=&marker;gPolymerLight[2].lightId=2;live=1;int calls=add;NBloodUpdateHeldProxLight(&p,0);assert(add==calls&&live==1&&nbloodHeldProxOwner==-1);DeleteLight(2);
  NBloodUpdateHeldProxLight(&p,0);assert(live==1);NBloodForgetHeldProxSprite(-1);gPolymerLight[2].lightptr=nullptr;gPolymerLight[2].lightId=-1;live=0;NBloodUpdateHeldProxLight(&p,0);assert(live==1);
  p.weaponQav=26;NBloodUpdateHeldProxLight(&p,0);assert(!live);p.weaponQav=27;NBloodUpdateHeldProxLight(&p,0);x.health=0;NBloodUpdateHeldProxLight(&p,1);assert(!live);x.health=100;NBloodUpdateHeldProxLight(&p,1);pr_lighting=0;NBloodUpdateHeldProxLight(&p,1);assert(!live);pr_lighting=1;NBloodUpdateHeldProxLight(&p,1);mode=0;NBloodUpdateHeldProxLight(&p,1);assert(!live);mode=REND_POLYMER;
  NBloodUpdateHeldProxLight(&p,0);NBloodUpdateHeldProxLight(nullptr,0);assert(!live);p.weaponState=-1;assert(!NBloodHeldProxRange(&p,0));p.weaponState=7;p.weaponTimer=1;assert(!NBloodHeldProxRange(&p,0));p.weaponTimer=0;values[0]^=1;assert(!NBloodHeldProxRange(&p,0));values[0]^=1;waloff[3184]=0;assert(!NBloodHeldProxRange(&p,0));waloff[3184]=reinterpret_cast<intptr_t>(&values[0]);nbloodOriginalProxIdle=false;assert(!NBloodHeldProxRange(&p,0));
- printf("PASS held proximity 50000 exact QAV phases, no duplicate light, native deletion/reset/replacement/weapon/death/lighting/menu cleanup, custom/cold fallback\n");
+ printf("PASS held proximity 100000 exact QAV phases, no duplicate light, native deletion/reset/replacement/weapon/death/lighting/menu cleanup, custom/cold fallback\n");
 }

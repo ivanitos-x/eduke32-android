@@ -3,7 +3,8 @@ static bool nbloodOriginalProxIdle = false;
 __attribute__((visibility("hidden"))) int NBloodHeldProxRange(PLAYER const *player, int clock)
 {
     if (!nbloodOriginalProxIdle || !player || player->curWeapon != kWeaponProxyTNT ||
-        player->weaponQav != 27 || player->weaponState != 7 || player->weaponTimer != 0 || clock < 0)
+        player->weaponQav != 27 || (player->weaponState != 7 && player->weaponState != 9) ||
+        player->weaponTimer != 0 || clock < 0)
         return 0;
     QAV const *qav = weaponQAV[27];
     if (!qav || qav->nFrames != 10 || qav->ticksPerFrame != 5 || qav->at10 != 50)
