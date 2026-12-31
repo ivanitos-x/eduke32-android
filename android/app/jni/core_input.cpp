@@ -64,18 +64,29 @@ void button(int action, bool down)
 
 uint64_t held() { return active.load(); }
 
+uint64_t consumePressed(uint64_t mask)
+{
+    if (mask == ~uint64_t{0}) return taps.exchange(0);
+    return taps.fetch_and(~mask) & mask;
+}
+
+void resetButtons()
+{
+    active.store(0);
+    taps.store(0);
+}
+
 Frame poll(float pitch, float yaw, float stickTicks)
 {
     return {vertical.Read(pitch, AndroidLookAxis::PitchScale * stickTicks),
             -horizontal.Read(yaw, AndroidLookAxis::YawScale * stickTicks),
-            active.load(), taps.exchange(0)};
+            active.load(), consumePressed()};
 }
 
 void reset()
 {
     axes.store(0);
-    active.store(0);
-    taps.store(0);
+    resetButtons();
     horizontal.Reset();
     vertical.Reset();
 }

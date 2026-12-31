@@ -12,6 +12,10 @@ void movement(float *side, float *forward);
 void look(float yaw, float pitch, bool stick);
 void button(int action, bool down);
 uint64_t held();
+// Atomically consume only the requested pressed edges; other edges stay pending.
+// The NBlood simulation retains quick-save/load edges for its later local-key pass.
+uint64_t consumePressed(uint64_t mask = ~uint64_t{0});
+void resetButtons();
 Frame poll(float pitch, float yaw, float stickTicks);
 void reset();
 

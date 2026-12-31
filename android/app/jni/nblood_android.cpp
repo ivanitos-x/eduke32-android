@@ -167,7 +167,6 @@ const RegisterBloodEntry registerBloodEntry;
 extern "C" void AndroidDrawControls() {}
 
 namespace {
-std::atomic<uint64_t> buttons{0}, pressed{0};
 static_assert(NUMGAMEFUNCTIONS <= 64, "Touch action mask overflow");
 constexpr uint64_t quickSave = uint64_t{1} << gamefunc_Quick_Save;
 constexpr uint64_t quickLoad = uint64_t{1} << gamefunc_Quick_Load;
@@ -200,13 +199,7 @@ void action(int number, bool down)
     if (number < 0 || number >= NUMGAMEFUNCTIONS) return;
     if (down && mode.load() == CoreInput::AutomapTouchMode && number != gamefunc_Map_Toggle) return;
     if (!CoreInput::updateHolders(actionHolders[number], down)) return;
-    uint64_t const mask = uint64_t{1} << number;
-    if (down)
-    {
-        buttons.fetch_or(mask);
-        pressed.fetch_or(mask);
-    }
-    else buttons.fetch_and(~mask);
+    CoreInput::button(number, down);
 }
 }
 
@@ -215,7 +208,7 @@ void NBloodAndroidMenuMode(int activeMode)
     menuMode = activeMode == 8 ? 8 : 3;
     lookYaw.Reset();
     lookPitch.Reset();
-    if (activeMode) pressed.fetch_and(~quickMask);
+    if (activeMode) CoreInput::consumePressed(quickMask);
     mode.store(activeMode ? menuMode : !gGameStarted ? 1 : gViewMode == 4 ? 6 : 5);
 }
 
@@ -225,7 +218,7 @@ bool NBloodAndroidUsesTouchControls() { int const m = mode.load(); return m == 5
 // ctrlGetInput can run several times before the next drawn frame calls LocalKeys.
 int NBloodTakeQuickAction()
 {
-    auto const pending = pressed.fetch_and(~quickMask);
+    auto const pending = CoreInput::consumePressed(quickMask);
     return (pending & quickSave) ? 1 : (pending & quickLoad) ? 2 : 0;
 }
 
@@ -247,7 +240,7 @@ void NBloodAndroidInput(int &yaw, int &pitch)
     int const previous = mode.exchange(touchMode);
     if (previous == 6 && gViewMode != 4)
         gViewMap.FollowMode(gFollowMap);
-    uint64_t const edges = touchMode == 5 ? pressed.fetch_and(quickMask) & ~quickMask : pressed.exchange(0);
+    uint64_t const edges = CoreInput::consumePressed(touchMode == 5 ? ~quickMask : ~uint64_t{0});
     if (touchMode == 6) CONTROL_ButtonState |= edges & (uint64_t{1} << gamefunc_Map_Toggle);
     if (touchMode != 5)
     {
@@ -259,7 +252,7 @@ void NBloodAndroidInput(int &yaw, int &pitch)
     constexpr uint64_t continuous = (uint64_t{1} << gamefunc_Weapon_Fire)
         | (uint64_t{1} << gamefunc_Weapon_Special_Fire) | (uint64_t{1} << gamefunc_Crouch)
         | (uint64_t{1} << gamefunc_Jump) | (uint64_t{1} << gamefunc_Run);
-    CONTROL_ButtonState |= (buttons.load() & continuous) | edges;
+    CONTROL_ButtonState |= (CoreInput::held() & continuous) | edges;
     int const x = moveX.load();
     int const y = moveY.load();
     if (x < -15) CONTROL_ButtonState |= uint64_t{1} << gamefunc_Strafe_Left;
@@ -352,8 +345,7 @@ extern "C" JNIEXPORT void JNICALL BLOOD_JNI(nativeReset)(JNIEnv *, jclass)
 {
     AndroidResetMapGestures();
     actionHolders.fill(0);
-    buttons.store(0);
-    pressed.store(0);
+    CoreInput::resetButtons();
     moveX.store(0);
     moveY.store(0);
     lookYaw.Reset();
