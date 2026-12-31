@@ -11,7 +11,7 @@ import re
 PINS={
     'redneck':('rr','menus.cpp','rebuild-rednukem-menus.ps1',
         '4ab06c5bebc3a05fe9f1eebf009a7f0863c874a9fc604ccf95fe568d5fe5cf50',
-        'f5abbcae769be648ce638713ae2dcd7d1b99158a3963338862a7f247b650781a'),
+        '8dc2ae62194b64423f09a9e8c83e0a57a563ce37abdfcb0e873ebe98b9069988'),
     'exhumed':('exhumed','menu.cpp','rebuild-exhumed-menu.ps1',
         'a4bcacacbcc1c487d639a5139121cd4d6580fe03c488aee9d52765d1fd477548',
         '49e2a49515b2bdcfae1c99bbb3d9f9ca5c38129243a23f200a3a32fc21e1d6ac'),

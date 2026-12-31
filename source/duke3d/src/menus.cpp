@@ -4633,7 +4633,9 @@ static int32_t Menu_EntryStringSubmit(/*MenuEntry_t *entry, */char *input)
 
         // dirty hack... char 127 in last position indicates an auto-filled name
 #ifdef __ANDROID__
-        if (1)
+        if (input[0] == 0 || (M_SAVE.currentEntry > 0 && sv.name[MAXSAVEGAMENAME] == 127 &&
+            strncmp(sv.name, input, MAXSAVEGAMENAME) == 0 &&
+            save_xxh == XXH3_64bits_withSeed((uint8_t *)sv.name, MAXSAVEGAMENAME, 0xDEADBEEF)))
 #else
         if (input[0] == 0 || (sv.name[MAXSAVEGAMENAME] == 127 &&
             strncmp(sv.name, input, MAXSAVEGAMENAME) == 0 &&
@@ -4684,6 +4686,10 @@ static void Menu_EntryStringCancel(/*MenuEntry_t *entry*/)
 /*
 This is polled when the menu code is populating the screen but for some reason doesn't have the data.
 */
+#ifdef __ANDROID__
+#include "android_save_name_build_menu.inc"
+#endif
+
 static int32_t Menu_EntryOptionSource(MenuEntry_t *entry, int32_t currentValue)
 {
     if (entry == &ME_GAMESETUP_WEAPSWITCH_PICKUP)
@@ -4785,6 +4791,9 @@ static void Menu_Verify(int32_t input)
         break;
 
     case MENU_SAVEVERIFY:
+#ifdef __ANDROID__
+        AndroidBuildSaveConfirm(input != 0);
+#endif
         if (!input)
         {
             save_xxh = 0;
@@ -5752,6 +5761,10 @@ void Menu_Open(uint8_t playerID)
 
 void Menu_Close(uint8_t playerID)
 {
+#ifdef __ANDROID__
+    if (androidBuildSavePhase!=AndroidBuildSavePhase::Idle)
+        AndroidBuildSaveReset(true);
+#endif
     auto & gm = g_player[playerID].ps->gm;
     if (gm & (MODE_GAME | MODE_DEMO))
     {
@@ -7507,6 +7520,13 @@ static void Menu_RunInput_EntryRangeDouble_Movement(/*MenuEntry_t *entry, */Menu
 
 static void Menu_RunInput_EntryString_Activate(MenuEntry_t *entry)
 {
+#ifdef __ANDROID__
+    if (g_currentMenu==MENU_SAVE)
+    {
+        AndroidBuildSaveActivate();
+        return;
+    }
+#endif
     auto object = (MenuString_t*)entry->entry;
 
     if (object->variable)
@@ -7628,6 +7648,10 @@ static void Menu_RunInput_FileSelect_Select(MenuFileSelect_t *object)
 
 static void Menu_RunInput(Menu_t *cm)
 {
+#ifdef __ANDROID__
+    if (AndroidBuildSavePoll())
+        return;
+#endif
     switch (cm->type)
     {
         case Panel:
@@ -8475,6 +8499,10 @@ void M_DisplayMenus(void)
 
     if ((g_player[myconnectindex].ps->gm&MODE_MENU) == 0)
     {
+#ifdef __ANDROID__
+        if (androidBuildSavePhase!=AndroidBuildSavePhase::Idle)
+            AndroidBuildSaveReset(true);
+#endif
 #ifdef __ANDROID__
         if (androidDeathScreen == AndroidDeathScreen::Prompt)
             Menu_DrawAndroidDeathPrompt(origin);

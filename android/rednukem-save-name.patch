@@ -1,0 +1,81 @@
+--- a/source/rr/src/menus.cpp
++++ b/source/rr/src/menus.cpp
+@@ -4888,7 +4888,9 @@
+ 
+         // dirty hack... char 127 in last position indicates an auto-filled name
+ #ifdef __ANDROID__
+-        if (1)
++        if (input[0] == 0 || (M_SAVE.currentEntry > 0 && sv.name[MAXSAVEGAMENAME] == 127 &&
++            strncmp(sv.name, input, MAXSAVEGAMENAME) == 0 &&
++            save_xxh == XXH32((uint8_t *)sv.name, MAXSAVEGAMENAME, 0xDEADBEEF)))
+ #else
+         if (input[0] == 0 || (sv.name[MAXSAVEGAMENAME] == 127 &&
+             strncmp(sv.name, input, MAXSAVEGAMENAME) == 0 &&
+@@ -4939,6 +4941,10 @@
+ /*
+ This is polled when the menu code is populating the screen but for some reason doesn't have the data.
+ */
++#ifdef __ANDROID__
++#include "android_save_name_build_menu.inc"
++#endif
++
+ static int32_t Menu_EntryOptionSource(MenuEntry_t *entry, int32_t currentValue)
+ {
+     if (entry == &ME_GAMESETUP_WEAPSWITCH_PICKUP)
+@@ -5028,6 +5034,9 @@
+         break;
+ 
+     case MENU_SAVEVERIFY:
++#ifdef __ANDROID__
++        AndroidBuildSaveConfirm(input != 0);
++#endif
+         if (!input)
+         {
+             save_xxh = 0;
+@@ -5885,6 +5894,10 @@
+ 
+ void Menu_Close(uint8_t playerID)
+ {
++#ifdef __ANDROID__
++    if (androidBuildSavePhase!=AndroidBuildSavePhase::Idle)
++        AndroidBuildSaveReset(true);
++#endif
+     if (g_player[playerID].ps->gm & (MODE_GAME|MODE_DEMO))
+     {
+         // The following lines are here so that you cannot close the menu when no game is running.
+@@ -7694,6 +7707,13 @@
+ 
+ static void Menu_RunInput_EntryString_Activate(MenuEntry_t *entry)
+ {
++#ifdef __ANDROID__
++    if (g_currentMenu==MENU_SAVE)
++    {
++        AndroidBuildSaveActivate();
++        return;
++    }
++#endif
+     auto *object = (MenuString_t*)entry->entry;
+ 
+     if (object->variable)
+@@ -7814,6 +7834,10 @@
+ 
+ static void Menu_RunInput(Menu_t *cm)
+ {
++#ifdef __ANDROID__
++    if (AndroidBuildSavePoll())
++        return;
++#endif
+     switch (cm->type)
+     {
+         case Panel:
+@@ -8596,6 +8620,10 @@
+     if ((g_player[myconnectindex].ps->gm&MODE_MENU) == 0)
+     {
+ #ifdef __ANDROID__
++        if (androidBuildSavePhase!=AndroidBuildSavePhase::Idle)
++            AndroidBuildSaveReset(true);
++#endif
++#ifdef __ANDROID__
+         if (androidDeathScreen == AndroidDeathScreen::Prompt)
+             Menu_DrawAndroidDeathPrompt(origin);
+ #endif
