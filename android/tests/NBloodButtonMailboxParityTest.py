@@ -8,6 +8,8 @@ import tempfile
 
 root=Path(__file__).resolve().parents[2]
 source=(root/'android/app/jni/nblood_android.cpp').read_text(encoding='utf-8')
+controls=(root/'android/app/jni/nblood.cmake').read_text(encoding='utf-8')
+assert 'scaleAdjustmentToInterval(touchPitch)' in controls and 'scaleAdjustmentToInterval(gMouseAimingFlipped ? touchPitch : -touchPitch)' not in controls
 def extract(signature):
     start=source.index(signature)
     body=source.index('{',start)
@@ -20,6 +22,7 @@ def extract(signature):
     return source[start:i]
 prefix=r"""
 #include "android_core_input.h"
+#include "android_touch_settings.h"
 #include "android_touch_input.h"
 #include "nblood_touch_move.h"
 #include <array>
@@ -43,6 +46,8 @@ struct { int calls=0,last=-1; void FollowMode(int mode){ ++calls; last=mode; } }
 int resets=0;
 void AndroidResetMapGestures(){ ++resets; }
 float touchPitchSensitivity=5.f,touchYawSensitivity=5.f;
+CoreInput::TouchSettingsOwner touchSettings;
+int gMouseAimingFlipped=0;
 constexpr uint64_t quickSave=uint64_t{1}<<gamefunc_Quick_Save;
 constexpr uint64_t quickLoad=uint64_t{1}<<gamefunc_Quick_Load;
 constexpr uint64_t quickMask=quickSave|quickLoad;
@@ -147,8 +152,13 @@ int main(){
         case 8: {
             int yaw1=42,yaw2=42,pitch1=43,pitch2=43;
             old::CONTROL_ButtonState=newer::CONTROL_ButtonState=rng();
+            newer::gMouseAimingFlipped=(i&1);
             old::NBloodAndroidInput(yaw1,pitch1);newer::NBloodAndroidInput(yaw2,pitch2);
-            assert(yaw1==yaw2&&pitch1==pitch2);break;
+            // 337 moves the original native consumer inversion into the touch adapter.
+            // Preserve the old raw comparison when flipped, otherwise compare the
+            // old effective touch pitch. Non-game sentinels remain untouched.
+            int const oldEffective=old::mode.load()==5&&!newer::gMouseAimingFlipped?-pitch1:pitch1;
+            assert(yaw1==yaw2&&oldEffective==pitch2);break;
         }}
         compare();
     }
@@ -182,11 +192,12 @@ with tempfile.TemporaryDirectory() as tmp:
     (work/'test.cpp').write_text(prefix+'namespace old {\n'+shared+baseline+'}\nnamespace newer {\n'+shared+candidate+'}\n'+fixture)
     inc=root/'source/build/include'
     core=root/'android/app/jni/core_input.cpp'
+    owner=root/'android/app/jni/core_touch_settings.cpp'
     if os.name=='nt':
-        cmd=['cl','/nologo','/EHsc','/std:c++17','/O2','/I'+str(inc),'/I'+str(root/'android/app/jni'),str(core),str(work/'test.cpp'),'/Fe:test.exe']
+        cmd=['cl','/nologo','/EHsc','/std:c++17','/O2','/I'+str(inc),'/I'+str(root/'android/app/jni'),str(core),str(owner),str(work/'test.cpp'),'/Fe:test.exe']
         exe=work/'test.exe'
     else:
-        cmd=['c++','-std=c++17','-O2','-pthread','-I'+str(inc),'-I'+str(root/'android/app/jni'),str(core),str(work/'test.cpp'),'-o','test']
+        cmd=['c++','-std=c++17','-O2','-pthread','-I'+str(inc),'-I'+str(root/'android/app/jni'),str(core),str(owner),str(work/'test.cpp'),'-o','test']
         exe=work/'test'
     subprocess.run(cmd,cwd=work,check=True)
     subprocess.run([str(exe)],cwd=work,check=True)
