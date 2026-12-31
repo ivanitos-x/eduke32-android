@@ -11,7 +11,22 @@ if (pSprite->statnum == kStatThing && pSprite->type == kThingArmedProxBomb)
 {
     // BloodCM advances its phase by 64 at 30 Hz. Use simulation time, not FPS.
     int const phase = (int(gFrameClock) & 127) * 16;
-    int const range = klabs(sintable[phase]) / 16;
+    int range = klabs(sintable[phase]) / 16;
+    // The original ground animation is ART 3444..3448. viewProcessSprites
+    // selects a different tile bank (3449+) while this object is airborne.
+    // The renderer uses the simulation clock *after* ProcessFrame's increment.
+    int const base = pSprite->picnum, ext = pSprite->extra;
+    if (base == 3444 && picanm[base].num == 4 && picanm[base].sf == (PICANM_ANIMTYPE_FWD | 4) &&
+        picanm[base].extra == 3 && ext > 0 && ext < kMaxXSprites &&
+        gSpriteHit[ext].florhit != 0)
+    {
+        int const tile = base + NBloodAnimationOffsetAtClock(base, 32768+nSprite, (int)(gFrameClock+kTicsPerFrame));
+        if (tile >= 3444 && tile <= 3448 && tilesiz[tile].x == 29 && tilesiz[tile].y == 14 && waloff[tile])
+        {
+            int const originalRange = NBloodOriginalProxRange(tile, Bcrc32((void const *)waloff[tile], 29*14, 0));
+            if (originalRange >= 0) range = originalRange;
+        }
+    }
     if (range)
     {
         G_AddGameLight(0, nSprite, 128, range, 144 << 8, PR_LIGHT_PRIO_LOW_GAME);

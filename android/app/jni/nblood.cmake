@@ -161,7 +161,7 @@ list(APPEND blood_engine "${blood_tiles_generated}")
 list(FILTER blood_engine EXCLUDE REGEX "/(build|config|rawinput|winlayer|sdlayer12|sdlkeytrans|startgtk[.]editor|startwin[.]editor|winbits|wiibits|gtkbits|dynamicgtk|animvpx|engine|glbuild|glsurface|mdsprite|polymer|polymost|tilepacker|voxmodel|sdlayer|baselayer|palette)[.]cpp$")
 include("${CMAKE_CURRENT_LIST_DIR}/nblood_saf.cmake")
 file(GLOB blood_game CONFIGURE_DEPENDS "${blood_root}/blood/src/*.cpp")
-list(FILTER blood_game EXCLUDE REGEX "/(m32[^/]*|mapedit|startgtk[.]game|startwin[.]game|winbits|config|controls|menu|gamemenu|mirrors|screen|sound|loadsave|levels|actor|demo|view|player|blood)[.]cpp$")
+list(FILTER blood_game EXCLUDE REGEX "/(m32[^/]*|mapedit|startgtk[.]game|startwin[.]game|winbits|config|controls|menu|gamemenu|mirrors|screen|sound|loadsave|levels|actor|demo|view|player|blood|replace)[.]cpp$")
 # Keep NBlood's resource lookup/lock on the game side. Only the bounded
 # immutable mip boundaries are shared, with pinned source verification.
 set(blood_classic_voxel_tile "${blood_root}/blood/src/tile.cpp")
@@ -602,7 +602,7 @@ int engineFPSLimit(bool const throttle)
     list(APPEND blood_android_engine "${layer_generated}")
 endforeach()
 
-foreach(source build/src/palette mact/src/control audiolib/src/driver_sdl audiolib/src/drivers audiolib/src/fx_man audiolib/src/midi blood/src/menu blood/src/gamemenu blood/src/mirrors blood/src/screen blood/src/sound blood/src/loadsave blood/src/levels blood/src/actor blood/src/demo blood/src/view blood/src/player blood/src/blood)
+foreach(source build/src/palette mact/src/control audiolib/src/driver_sdl audiolib/src/drivers audiolib/src/fx_man audiolib/src/midi blood/src/menu blood/src/gamemenu blood/src/mirrors blood/src/screen blood/src/sound blood/src/loadsave blood/src/levels blood/src/actor blood/src/demo blood/src/view blood/src/player blood/src/blood blood/src/replace)
     set(source_path "${blood_root}/${source}.cpp")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source_path}")
     file(READ "${source_path}" source_contents)
@@ -1011,6 +1011,26 @@ void PolymerRORCallback]=] source_contents "${source_contents}")
         string(REPLACE "    int32_t fp = S_OpenAudio(songName, 0, 1);" "    hSong = gSoundRes.Lookup(songName, \"MID\");\n    int32_t fp = hSong ? -1 : S_OpenAudio(songName, 0, 1);" source_contents "${source_contents}")
         set(source_contents "#include <stddef.h>\nvoid NBloodAndroidMidiDefaults(int &, char *, size_t);\n${source_contents}")
         include("${CMAKE_CURRENT_LIST_DIR}/nblood-music.cmake")
+    elseif(source_name STREQUAL "replace")
+        # Keep all engine callers on the same pinned animation calculation.
+        # The light samples the next simulation clock, which the renderer uses
+        # after ProcessFrame increments gFrameClock.
+        string(REPLACE "\r\n" "\n" source_contents "${source_contents}")
+        string(SHA256 replace_hash "${source_contents}")
+        if(NOT replace_hash STREQUAL "f26aed0d7e6637c746acc2a40400d14a5f4526d1ab94e13a4c98bab8abdb0f7f")
+            message(FATAL_ERROR "Revalidate pinned NBlood animation clock")
+        endif()
+        string(REPLACE "int qanimateoffs(int a1, int a2)"
+            "__attribute__((visibility(\"hidden\"))) int NBloodAnimationOffsetAtClock(int a1, int a2, int frameClock)" source_contents "${source_contents}")
+        string(REPLACE "            int const frameClock = (int)(editstatus ? totalclocklock : gFrameClock);\n"
+            "" source_contents "${source_contents}")
+        string(REPLACE "void qloadpalette()" [=[
+int qanimateoffs(int a1, int a2)
+{
+    return NBloodAnimationOffsetAtClock(a1, a2, (int)(editstatus ? totalclocklock : gFrameClock));
+}
+
+void qloadpalette()]=] source_contents "${source_contents}")
     elseif(source_name STREQUAL "actor")
         # A triggered object can change type immediately while actPostSprite
         # defers its stat change. Even vanilla must not index outside thingInfo.
@@ -1022,6 +1042,8 @@ void PolymerRORCallback]=] source_contents "${source_contents}")
         endif()
         string(REPLACE "${actor_thing_guard_old}" "${actor_thing_guard_new}" source_contents "${source_contents}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/nblood_lights.inc")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/nblood_prox_light.h")
+        set(source_contents "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_prox_light.h\"\n#include \"crc32.h\"\n${source_contents}")
         file(READ "${CMAKE_CURRENT_LIST_DIR}/nblood_lights.inc" android_lights)
         # The renderer rebuilds its light array on map and mode changes.
         # Drop old ownership before any slot can be recycled for a map light.
