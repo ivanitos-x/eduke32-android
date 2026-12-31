@@ -161,7 +161,7 @@ list(APPEND blood_engine "${blood_tiles_generated}")
 list(FILTER blood_engine EXCLUDE REGEX "/(build|config|rawinput|winlayer|sdlayer12|sdlkeytrans|startgtk[.]editor|startwin[.]editor|winbits|wiibits|gtkbits|dynamicgtk|animvpx|engine|glbuild|glsurface|mdsprite|polymer|polymost|tilepacker|voxmodel|sdlayer|baselayer|palette)[.]cpp$")
 include("${CMAKE_CURRENT_LIST_DIR}/nblood_saf.cmake")
 file(GLOB blood_game CONFIGURE_DEPENDS "${blood_root}/blood/src/*.cpp")
-list(FILTER blood_game EXCLUDE REGEX "/(m32[^/]*|mapedit|startgtk[.]game|startwin[.]game|winbits|config|controls|menu|gamemenu|mirrors|screen|sound|loadsave|levels|actor|demo|view|player|blood|replace)[.]cpp$")
+list(FILTER blood_game EXCLUDE REGEX "/(m32[^/]*|mapedit|startgtk[.]game|startwin[.]game|winbits|config|controls|menu|gamemenu|mirrors|screen|sound|loadsave|levels|actor|demo|view|player|blood|replace|db)[.]cpp$")
 # Keep NBlood's resource lookup/lock on the game side. Only the bounded
 # immutable mip boundaries are shared, with pinned source verification.
 set(blood_classic_voxel_tile "${blood_root}/blood/src/tile.cpp")
@@ -602,7 +602,7 @@ int engineFPSLimit(bool const throttle)
     list(APPEND blood_android_engine "${layer_generated}")
 endforeach()
 
-foreach(source build/src/palette mact/src/control audiolib/src/driver_sdl audiolib/src/drivers audiolib/src/fx_man audiolib/src/midi blood/src/menu blood/src/gamemenu blood/src/mirrors blood/src/screen blood/src/sound blood/src/loadsave blood/src/levels blood/src/actor blood/src/demo blood/src/view blood/src/player blood/src/blood blood/src/replace)
+foreach(source build/src/palette mact/src/control audiolib/src/driver_sdl audiolib/src/drivers audiolib/src/fx_man audiolib/src/midi blood/src/menu blood/src/gamemenu blood/src/mirrors blood/src/screen blood/src/sound blood/src/loadsave blood/src/levels blood/src/actor blood/src/demo blood/src/view blood/src/player blood/src/blood blood/src/replace blood/src/db)
     set(source_path "${blood_root}/${source}.cpp")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source_path}")
     file(READ "${source_path}" source_contents)
@@ -1037,12 +1037,20 @@ void qloadpalette()]=] source_contents "${source_contents}")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/nblood_prox_light.h")
         set(source_contents "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_prox_light.h\"\n#include \"crc32.h\"\n${source_contents}")
         file(READ "${CMAKE_CURRENT_LIST_DIR}/nblood_lights.inc" android_lights)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/nblood_held_prox_light.inc")
+        set(held_actor_hook "void actDoLight(int nSprite)")
+        string(FIND "${source_contents}" "${held_actor_hook}" held_actor_index)
+        if(held_actor_index LESS 0)
+            message(FATAL_ERROR "Missing NBlood held proximity owner hook")
+        endif()
+        string(REPLACE "${held_actor_hook}" "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_held_prox_light.inc\"\n${held_actor_hook}" source_contents "${source_contents}")
         # The renderer rebuilds its light array on map and mode changes.
         # Drop old ownership before any slot can be recycled for a map light.
         string(APPEND source_contents [=[
 #ifdef POLYMER
 void NBloodForgetLightSlots()
 {
+    NBloodForgetHeldProxSprite(-1);
     for (auto &entry : gPolymerLight)
     {
         entry.lightptr = nullptr;
@@ -1079,6 +1087,16 @@ void NBloodForgetLightSlots()
         switch (pSprite->statnum)]=] source_contents "${source_contents}")
         string(REPLACE "/*ANDROID_DECORATION_LIGHTS*/" "#include \"${CMAKE_CURRENT_LIST_DIR}/nblood_decorations.inc\"" source_contents "${source_contents}")
         string(REPLACE "/*ANDROID_MOVING_LIGHTS*/" "${android_lights}" source_contents "${source_contents}")
+    elseif(source_name STREQUAL "db")
+        set(held_db_hook "void DeleteLight(int32_t s)\n{")
+        string(FIND "${source_contents}" "${held_db_hook}" held_db_index)
+        if(held_db_index LESS 0)
+            message(FATAL_ERROR "Missing NBlood held light deletion hook")
+        endif()
+        string(REPLACE "${held_db_hook}" [=[__attribute__((visibility("hidden"))) void NBloodForgetHeldProxSprite(int);
+void DeleteLight(int32_t s)
+{
+    NBloodForgetHeldProxSprite(s);]=] source_contents "${source_contents}")
     elseif(source_name STREQUAL "demo")
         string(REPLACE "    if (!CGameMenuMgr::m_bActive)\n    {\n        gGameMenuMgr.Push(&menuMain, -1);"
             "    if (androidMenuDemo && !CGameMenuMgr::m_bActive)\n    {\n        gGameMenuMgr.Push(&menuMain, -1);" source_contents "${source_contents}")
@@ -1096,6 +1114,21 @@ bool CDemo::SetupPlayback(const char *pzFile)
 {
     androidMenuDemo = pzFile == nullptr;]=] source_contents "${source_contents}")
     elseif(source_name STREQUAL "view")
+        set(held_view_hook "void viewDrawScreen(void)\n{")
+        string(FIND "${source_contents}" "${held_view_hook}" held_view_index)
+        if(held_view_index LESS 0)
+            message(FATAL_ERROR "Missing NBlood held proximity view hook")
+        endif()
+        string(REPLACE "${held_view_hook}" [=[#ifdef POLYMER
+__attribute__((visibility("hidden"))) void NBloodUpdateHeldProxLight(PLAYER *, int);
+#endif
+void viewDrawScreen(void)
+{
+#ifdef POLYMER
+    const bool heldProxVisible = gGameStarted && !gPaused && !CGameMenuMgr::m_bActive && !gDemo.at1 &&
+        gView && gView == gMe && gViewMode == 3 && !gOverlayMap && gViewPos == VIEWPOS_0;
+    if (!heldProxVisible) NBloodUpdateHeldProxLight(nullptr, (int)totalclock);
+#endif]=] source_contents "${source_contents}")
         # Read the primary first-person camera once per frame. The common
         # Build inspector owns ray selection, ART sampling and overlay state.
         set(source_contents "#include \"${EDUKE_ROOT}/source/build/include/android_tile_inspector.h\"\n${source_contents}")
@@ -1122,6 +1155,19 @@ bool CDemo::SetupPlayback(const char *pzFile)
         if(inspector_hook LESS 0)
             message(FATAL_ERROR "Missing NBlood tile inspector primary-camera hook")
         endif()
+        set(held_draw_hook "        DrawMirrors(cX, cY, cZ, cA, q16horiz + fix16_from_int(defaultHoriz) + deliriumPitchI, gInterpolate, bLink && !VanillaMode() ? gViewIndex : -1);")
+        string(FIND "${source_contents}" "${held_draw_hook}" held_draw_index)
+        if(held_draw_index LESS 0)
+            message(FATAL_ERROR "Missing NBlood held proximity primary render hook")
+        endif()
+        string(REPLACE "${held_draw_hook}" [=[#ifdef POLYMER
+        NBloodUpdateHeldProxLight(heldProxVisible && !isCamera
+#ifdef NOONE_EXTENSIONS
+            && gView->sceneQav < 0
+#endif
+            ? gView : nullptr, (int)totalclock);
+#endif
+        DrawMirrors(cX, cY, cZ, cA, q16horiz + fix16_from_int(defaultHoriz) + deliriumPitchI, gInterpolate, bLink && !VanillaMode() ? gViewIndex : -1);]=] source_contents "${source_contents}")
         # Retail CRC does not guarantee the optional widescreen pack exists.
         string(REPLACE "    if ((blood_globalflags&BLOOD_FORCE_WIDELOADSCREEN)"
             [=[    auto const hasTile = [](int id) { return tilesiz[id].x > 0 && tilesiz[id].y > 0; };
