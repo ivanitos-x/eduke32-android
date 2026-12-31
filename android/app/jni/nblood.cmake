@@ -234,6 +234,23 @@ if(NOT adlib_table_sha STREQUAL "281fc9c91208e3154e81a90ca307de205b0d068ed68a056
     message(FATAL_ERROR "NBlood AdLib pitch table changed; revalidate immutable tables")
 endif()
 string(REPLACE "${adlib_table}" "#include \"${EDUKE_ROOT}/source/build/include/android_immutable_tables.h\"\n#define NotePitch AndroidAdlibNotePitch" adlib_contents "${adlib_contents}")
+# These note quotient/remainder tables are deterministic and never written
+# outside the startup loop. Keep the pinned NBlood clamp and note lookup.
+set(adlib_note_decl [=[static uint32_t NoteMod12[MAX_NOTE+1];
+static uint32_t NoteDiv12[MAX_NOTE+1];]=])
+set(adlib_note_init [=[    for (int note = 0; note <= MAX_NOTE; note++)
+    {
+        NoteMod12[note] = note % 12;
+        NoteDiv12[note] = note / 12;
+    }]=])
+foreach(fragment IN ITEMS adlib_note_decl adlib_note_init)
+    string(FIND "${adlib_contents}" "${${fragment}}" note_offset)
+    if(note_offset LESS 0)
+        message(FATAL_ERROR "NBlood AdLib note table changed: ${fragment}")
+    endif()
+endforeach()
+string(REPLACE "${adlib_note_decl}" "#include \"${EDUKE_ROOT}/source/build/include/android_immutable_tables.h\"\nstatic_assert(MAX_NOTE + 1 == 96, \"AdLib note range changed\");\n#define NoteMod12 AndroidAdlibNoteMod12\n#define NoteDiv12 AndroidAdlibNoteDiv12" adlib_contents "${adlib_contents}")
+string(REPLACE "${adlib_note_init}" "" adlib_contents "${adlib_contents}")
 set(adlib_generated "${CMAKE_CURRENT_BINARY_DIR}/nblood-driver_adlib.cpp")
 file(CONFIGURE OUTPUT "${adlib_generated}" CONTENT "${adlib_contents}" @ONLY)
 set_property(SOURCE "${adlib_generated}" APPEND PROPERTY COMPILE_OPTIONS "-iquote${blood_root}/audiolib/src")

@@ -140,8 +140,15 @@ static uint32_t constexpr OctavePitch[MAX_OCTAVE+1] = {
     0x0000, 0x0400, 0x0800, 0x0C00, 0x1000, 0x1400, 0x1800, 0x1C00,
 };
 
+#if defined(EDUKE_SHARED_IMMUTABLE_TABLES)
+#include "android_immutable_tables.h"
+static_assert(MAX_NOTE + 1 == 96, "AdLib note range changed");
+#define NoteMod12 AndroidAdlibNoteMod12
+#define NoteDiv12 AndroidAdlibNoteDiv12
+#else
 static uint32_t NoteMod12[MAX_NOTE+1];
 static uint32_t NoteDiv12[MAX_NOTE+1];
+#endif
 
 // Pitch table
 
@@ -518,11 +525,13 @@ static void AL_ResetVoices(void)
 
 static void AL_CalcPitchInfo(void)
 {
+#if !defined(EDUKE_SHARED_IMMUTABLE_TABLES)
     for (int note = 0; note <= MAX_NOTE; note++)
     {
         NoteMod12[note] = note % 12;
         NoteDiv12[note] = note / 12;
     }
+#endif
 
 #if 0
     for (int finetune = 1; finetune <= FINETUNE_MAX; finetune++)
