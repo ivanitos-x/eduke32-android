@@ -1616,10 +1616,34 @@ public class LauncherActivity extends Activity {
                     catch(Exception e){launchError(e.getMessage());}
                 }).show();
         });
-        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT)
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){
             presetAction(panel,"BAK","Select backup folder",
                 ScopedLauncherBackup.selected(this)==null?"Not granted":"Documents/EDuke32",
                 ()->{dialog.dismiss();openScopedBackupSettings();});
+            if(ScopedLauncherBackup.enabled(this))
+                presetAction(panel,"SYNC","Use shared presets and layout","One-time migration",
+                    ()->{dialog.dismiss();offerSharedMigration();});
+        }
+    }
+    private void offerSharedMigration(){
+        try{
+            final TouchLayoutBackup layout=new TouchLayoutBackup(this);
+            final ScopedLauncherBackup.MigrationSelection choice=
+                    ScopedLauncherBackup.previewMigration(this,layout.migrationSnapshot());
+            batchDialog().setTitle("Use shared data?")
+                .setMessage("Shared data contains "+choice.presetsCount+" custom presets and a touch layout. "+
+                        "This replaces this package's current presets and layout only after preserving a verified private migration safety copy. "+
+                        "Shared and old backup documents are not modified. Game saves and CFG files are not changed here."+
+                        (choice.interrupted?" A previously interrupted migration can be finished here.":""))
+                .setNegativeButton("Keep current",null)
+                .setPositiveButton("Use shared data",(d,w)->{
+                    try{
+                        ScopedLauncherBackup.adoptMigration(this,layout.migrationSnapshot(),choice);
+                        Toast.makeText(this,"Shared presets and layout adopted. Previous local data retained.",Toast.LENGTH_LONG).show();
+                        showLauncher();
+                    }catch(Exception error){launchError(error.getMessage());}
+                }).show();
+        }catch(Exception error){launchError(error.getMessage());}
     }
     private void openScopedBackupSettings() {
         Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);

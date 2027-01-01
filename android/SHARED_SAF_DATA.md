@@ -36,3 +36,26 @@ Host fixtures cover alternating packages, preset rename/delete, layout edits,
 save/CFG refresh, dirty conflicts, grant and active-session restrictions,
 provider changes, pending journals and legacy preservation. Android provider
 behavior and actual cross-package lifecycle still require device verification.
+
+## Explicit first shared-data migration
+
+When both canonical shared JSON documents have been prepared and the package
+has a different older local snapshot, use Launcher settings → **Use shared
+presets and layout**. This is an explicit one-time choice, not an automatic
+overwrite. The preview checks both shared documents and all current local
+custom preset IDs. If any local ID is missing, first prepare a canonical
+copy containing those IDs. Choosing Keep current or cancelling writes nothing.
+
+After confirmation, the exact local and remote digests and the grant are
+checked again. A verified, content-addressed app-private migration safety
+copy is created once for the previous launcher presets and layout. Legacy
+and shared documents are never modified. A write-ahead local marker prevents
+ordinary synchronization if the process is interrupted during adoption.
+The two local stores are applied and checked against their normalized target
+snapshots; true local and remote digests are committed in the private journal
+only after both are verified. Failures attempt to restore the previous local
+snapshots and journal. An interrupted migration can be explicitly retried in
+settings; its original safety copy remains in the app-private files directory.
+No ongoing migration archives are produced. Use sequential package sessions,
+not simultaneous editing. Native saves and CFG files are not changed by this
+metadata adoption operation.

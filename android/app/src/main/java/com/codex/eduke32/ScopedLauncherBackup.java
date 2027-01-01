@@ -187,13 +187,20 @@ final class ScopedLauncherBackup {
         boolean virgin();
         void apply(byte[] data) throws Exception;
     }
+    interface MigrationSnapshot extends LocalSnapshot {
+        // Decode/validate and produce the same normalized bytes as capture()
+        // would after applying this document; this method must not mutate data.
+        byte[] normalized(byte[] data)throws Exception;
+    }
     // Only sequential package sessions are supported. Each package keeps its own
     // digest baseline; a different package's pending provider transaction is HOLD.
     static synchronized boolean syncShared(Context c,String kind,LocalSnapshot local)throws Exception {
         Uri tree=selected(c);
         if(tree==null||!enabled(c)||GameSession.pid(c)!=0)return false;
+        if(migrationPending(c))throw new IOException("Shared migration was interrupted. Open Launcher settings to finish it; the previous local copy is retained.");
         String name=ScopedBackupPolicy.currentName(kind), remoteKey="last."+name, localKey="local."+name;
         try(RandomAccessFile file=lock(c);FileLock ignored=file.getChannel().lock()) {
+            if(migrationPending(c))throw new IOException("Shared migration was interrupted; finish it in Launcher settings.");
             AtomicFile j=journal(c);
             Properties state=loadJournal(j);
             SaveFolderSync.Documents folder=currentFolder(c,tree,false);
@@ -336,19 +343,32 @@ final class ScopedLauncherBackup {
         enable(c);
         return savePresets(c);
     }
-    static synchronized boolean savePresets(Context c)throws Exception {
+    private static JSONObject presetValues(byte[] data)throws Exception {
+        if(data==null||data.length>LIMIT)throw new IOException("Invalid preset backup size");
+        JSONObject root=new JSONObject(new String(data,StandardCharsets.UTF_8));
+        if(root.getInt("schema")!=1)throw new IOException("Unsupported preset backup");
+        JSONObject values=root.getJSONObject("values");
+        validateValues(values);
+        return values;
+    }
+    static MigrationSnapshot presetSnapshot(Context c) {
         SharedPreferences settings=c.getSharedPreferences("launcher_settings",Context.MODE_PRIVATE);
-        return syncShared(c,"presets",new LocalSnapshot(){
+        return new MigrationSnapshot(){
             @Override public byte[] capture()throws Exception{return snapshot(settings.getAll());}
             @Override public boolean virgin(){
                 for(String k:settings.getAll().keySet())if(key(k))return false;
                 return true;
             }
+            @Override public byte[] normalized(byte[] data)throws Exception {
+                JSONObject incoming=presetValues(data);
+                Map<String,Object> values=new TreeMap<>();
+                for(Iterator<String> keys=incoming.keys();keys.hasNext();){
+                    String k=keys.next();values.put(k,incoming.get(k));
+                }
+                return snapshot(values);
+            }
             @Override public void apply(byte[] data)throws Exception{
-                JSONObject root=new JSONObject(new String(data,StandardCharsets.UTF_8));
-                if(root.getInt("schema")!=1)throw new IOException("Unsupported preset backup");
-                JSONObject incoming=root.getJSONObject("values");
-                validateValues(incoming);
+                JSONObject incoming=presetValues(data);
                 SharedPreferences.Editor edit=settings.edit();
                 for(String k:settings.getAll().keySet())if(key(k)&&!incoming.has(k))edit.remove(k);
                 for(Iterator<String> keys=incoming.keys();keys.hasNext();){
@@ -357,7 +377,163 @@ final class ScopedLauncherBackup {
                 }
                 if(!edit.commit())throw new IOException("Could not refresh saved presets");
             }
-        });
+        };
+    }
+    static synchronized boolean savePresets(Context c)throws Exception {
+        return syncShared(c,"presets",presetSnapshot(c));
+    }
+    private static AtomicFile migrationMarker(Context c) {
+        return new AtomicFile(new File(c.getFilesDir(),"launcher-shared-migration.pending"));
+    }
+    private static boolean existsAtomic(AtomicFile file) {
+        File base=file.getBaseFile();
+        return base.exists()||new File(base.getPath()+".new").exists()||new File(base.getPath()+".bak").exists();
+    }
+    private static boolean migrationPending(Context c){return existsAtomic(migrationMarker(c));}
+    private static void writeAtomic(AtomicFile file,byte[] bytes)throws IOException {
+        FileOutputStream out=file.startWrite();
+        try{
+            out.write(bytes);
+            out.getFD().sync();
+            file.finishWrite(out);
+        }catch(IOException | RuntimeException e){file.failWrite(out);throw e;}
+        if(!Arrays.equals(bytes,file.readFully()))throw new IOException("Could not verify migration file");
+    }
+    private static String saveMigrationArchive(Context c,byte[] presets,byte[] layout)throws Exception {
+        // This immutable app-private file is created only by an explicitly
+        // confirmed migration. It retains the exact UTF-8 user-facing snapshots,
+        // not game assets or recurring historical backups.
+        byte[] bytes=new JSONObject().put("schema",1)
+            .put("presets",new String(presets,StandardCharsets.UTF_8))
+            .put("layout",new String(layout,StandardCharsets.UTF_8))
+            .toString().getBytes(StandardCharsets.UTF_8);
+        String name="launcher-shared-migration-before-"+digest(bytes)+".json";
+        AtomicFile archive=new AtomicFile(new File(c.getFilesDir(),name));
+        if(archive.getBaseFile().exists()) {
+            if(!Arrays.equals(bytes,archive.readFully()))throw new IOException("Migration safety copy does not match");
+        } else {
+            // A partial creation is never silently overwritten.
+            if(existsAtomic(archive))throw new IOException("Incomplete migration safety copy retained");
+            writeAtomic(archive,bytes);
+        }
+        return name;
+    }
+    private static Uri migrationTree(Context c)throws IOException {
+        Uri tree=selected(c);
+        if(tree==null||!enabled(c))throw new IOException("Select and grant Documents/EDuke32 first");
+        if(GameSession.pid(c)!=0)throw new IOException("Close the game before changing shared data");
+        return tree;
+    }
+    private static int requireAllPresetIds(byte[] current,byte[] next)throws Exception {
+        JSONObject currentValues=presetValues(current),nextValues=presetValues(next);
+        JSONObject oldCustom=new JSONObject(currentValues.optString("custom_presets","{}"));
+        JSONObject sharedCustom=new JSONObject(nextValues.optString("custom_presets","{}"));
+        int missing=0;
+        for(Iterator<String> ids=oldCustom.keys();ids.hasNext();)if(!sharedCustom.has(ids.next()))missing++;
+        if(missing>0)throw new IOException("Shared data is missing "+missing+" local custom preset(s). Merge them before migration; kept all local data.");
+        String active=nextValues.optString("active_custom_preset","");
+        if(!active.isEmpty()&&!sharedCustom.has(active))throw new IOException("Shared data selects a missing custom preset");
+        return sharedCustom.length();
+    }
+    static final class MigrationSelection {
+        final String tree,presetsHash,layoutHash,localPresetsHash,localLayoutHash;
+        final int presetsCount;
+        final boolean interrupted;
+        MigrationSelection(String tree,String presetsHash,String layoutHash,String localPresetsHash,
+                           String localLayoutHash,int presetsCount,boolean interrupted){
+            this.tree=tree;this.presetsHash=presetsHash;this.layoutHash=layoutHash;
+            this.localPresetsHash=localPresetsHash;this.localLayoutHash=localLayoutHash;
+            this.presetsCount=presetsCount;this.interrupted=interrupted;
+        }
+    }
+    private static byte[] requiredRemote(Context c,SaveFolderSync.Documents folder,String kind)throws IOException {
+        byte[] data=stableRead(c,folder,ScopedBackupPolicy.currentName(kind));
+        if(data==null)throw new IOException("Shared "+kind+" document is missing; no changes made");
+        return data;
+    }
+    static synchronized MigrationSelection previewMigration(Context c,MigrationSnapshot layout)throws Exception {
+        // Read-only preview: no imports, writes or journal recovery until
+        // the user explicitly confirms this exact selection.
+        Uri tree=migrationTree(c);
+        SaveFolderSync.Documents folder=currentFolder(c,tree,false);
+        byte[] remotePresets=requiredRemote(c,folder,"presets"),remoteLayout=requiredRemote(c,folder,"layout");
+        MigrationSnapshot presets=presetSnapshot(c);
+        byte[] localPresets=presets.capture(),localLayout=layout.capture();
+        presets.normalized(remotePresets);layout.normalized(remoteLayout);
+        presets.normalized(localPresets);layout.normalized(localLayout);
+        int count=requireAllPresetIds(localPresets,remotePresets);
+        return new MigrationSelection(tree.toString(),digest(remotePresets),digest(remoteLayout),
+                digest(localPresets),digest(localLayout),count,migrationPending(c));
+    }
+    private static void checkRemoteSelection(Context c,SaveFolderSync.Documents folder,MigrationSelection choice)throws Exception {
+        if(!choice.presetsHash.equals(digest(requiredRemote(c,folder,"presets")))
+                ||!choice.layoutHash.equals(digest(requiredRemote(c,folder,"layout"))))
+            throw new IOException("Shared data changed. Review it again before migrating.");
+    }
+    static synchronized String adoptMigration(Context c,MigrationSnapshot layout,MigrationSelection choice)throws Exception {
+        Uri tree=migrationTree(c);
+        if(choice==null||!choice.tree.equals(tree.toString()))throw new IOException("Backup grant changed; review again");
+        try(RandomAccessFile file=lock(c);FileLock ignored=file.getChannel().lock()){
+            if(!choice.tree.equals(migrationTree(c).toString()))throw new IOException("Backup grant changed; review again");
+            SaveFolderSync.Documents folder=currentFolder(c,tree,false);
+            byte[] remotePresets=requiredRemote(c,folder,"presets"),remoteLayout=requiredRemote(c,folder,"layout");
+            if(!choice.presetsHash.equals(digest(remotePresets))||!choice.layoutHash.equals(digest(remoteLayout)))
+                throw new IOException("Shared data changed. Review it again before migrating.");
+            MigrationSnapshot presets=presetSnapshot(c);
+            byte[] localPresets=presets.capture(),localLayout=layout.capture();
+            if(!choice.localPresetsHash.equals(digest(localPresets))||!choice.localLayoutHash.equals(digest(localLayout)))
+                throw new IOException("Local data changed. Review it again before migrating.");
+            requireAllPresetIds(localPresets,remotePresets);
+            String desiredPresets=digest(presets.normalized(remotePresets)),desiredLayout=digest(layout.normalized(remoteLayout));
+            String previousPresets=digest(presets.normalized(localPresets)),previousLayout=digest(layout.normalized(localLayout));
+            AtomicFile j=journal(c);
+            Properties before=loadJournal(j);
+            if(before.containsKey("pending.token"))throw new IOException("An unfinished shared document transaction must be resolved first");
+            String archive=saveMigrationArchive(c,localPresets,localLayout);
+            checkRemoteSelection(c,folder,choice);
+            if(!choice.localPresetsHash.equals(digest(presets.capture()))||!choice.localLayoutHash.equals(digest(layout.capture())))
+                throw new IOException("Local data changed. Review it again before migrating.");
+            if(!choice.tree.equals(migrationTree(c).toString()))throw new IOException("Backup grant changed; review again");
+            AtomicFile marker=migrationMarker(c);
+            // Write-ahead marker survives process interruption before either
+            // local store can be modified; ordinary sync will fail closed.
+            writeAtomic(marker,new JSONObject().put("archive",archive)
+                    .put("presets",choice.presetsHash).put("layout",choice.layoutHash)
+                    .toString().getBytes(StandardCharsets.UTF_8));
+            boolean baselineAttempted=false;
+            try {
+                presets.apply(remotePresets);
+                layout.apply(remoteLayout);
+                String observedPresets=digest(presets.capture()),observedLayout=digest(layout.capture());
+                if(!desiredPresets.equals(observedPresets)||!desiredLayout.equals(observedLayout))
+                    throw new IOException("Could not verify migrated local data");
+                checkRemoteSelection(c,folder,choice);
+                if(!choice.tree.equals(migrationTree(c).toString()))throw new IOException("Backup grant changed during migration");
+                Properties after=(Properties)before.clone();
+                after.setProperty("last.presets.json",choice.presetsHash);
+                after.setProperty("last.touch-layout.json",choice.layoutHash);
+                after.setProperty("local.presets.json",observedPresets);
+                after.setProperty("local.touch-layout.json",observedLayout);
+                baselineAttempted=true;
+                persistJournal(j,after);
+                marker.delete();
+                if(existsAtomic(marker))throw new IOException("Could not clear completed migration marker");
+                return archive;
+            } catch(Exception failure) {
+                boolean restored=true;
+                try{presets.apply(localPresets);}catch(Exception e){failure.addSuppressed(e);restored=false;}
+                try{layout.apply(localLayout);}catch(Exception e){failure.addSuppressed(e);restored=false;}
+                try{
+                    if(!previousPresets.equals(digest(presets.capture()))||!previousLayout.equals(digest(layout.capture())))
+                        throw new IOException("Previous local snapshots could not be verified");
+                }catch(Exception e){failure.addSuppressed(e);restored=false;}
+                if(baselineAttempted)try{persistJournal(j,before);}
+                catch(Exception e){failure.addSuppressed(e);restored=false;}
+                if(restored){marker.delete();if(existsAtomic(marker))restored=false;}
+                throw new IOException((restored?"Migration cancelled; previous local data restored.":"Migration interrupted; previous local data retained in the safety copy. ")
+                        +" "+failure.getMessage(),failure);
+            }
+        }
     }
     private static byte[] snapshot(Map<String,?> data)throws Exception {
         JSONObject values=new JSONObject();
