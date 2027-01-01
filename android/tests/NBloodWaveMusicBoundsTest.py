@@ -10,6 +10,9 @@ args=p.parse_args()
 def extract(src,a,b):
     i=src.index(a);return src[i:src.index(b,i)]
 song=extract(args.sound.read_text(), 'int sndPlaySong(const char *songName, bool bLoop)', 'bool sndIsSongPlaying(void)')
+generated=args.sound.read_text()
+refresh=generated[generated.index('void AndroidRefreshMusic()\n{'):]
+refresh=refresh[:refresh.index('\n}')+2]
 fmt=args.formats.read_text()
 getwav=extract(fmt,'static playbackstatus MV_GetNextWAVBlock(VoiceNode *voice)','static playbackstatus MV_GetNextVOCBlock')
 playwav=extract(fmt,'int MV_PlayWAV(char *ptr, uint32_t length,','int MV_PlayVOC3D(')
@@ -17,6 +20,12 @@ assert song.count('FX_Play(pNewSongPtr, nNewSongSize, bLoop ? 0 : -1, 0, 0, Musi
 assert 'AndroidWavParseMetadata(ptr, length, &metadata)' in playwav
 prefix=r"""
 #include "android_wav_metadata.h"
+#include "android_music_candidates.h"
+#define Bstrcasecmp _stricmp
+static bool enabled=false;
+static bool AndroidMusicMp3Enabled(){return enabled;}
+#include <vector>
+static std::vector<std::string> replacements;
 #include <vector>
 #include <algorithm>
 #include <cassert>
@@ -55,7 +64,8 @@ static std::vector<unsigned char> vfs;static int reportedSize,readOverride=-2;
 static size_t allocated=0,physical=0;static char *last=nullptr;static bool rejectVoice=false;
 static uint32_t fxLen;static int fxLoop,fxEnd;
 static int explicitOpens=0,implicitOpens=0,explicitResult=1,implicitResult=1;
-static int kopen4loadfrommod(const char *path,int mode){assert(mode==0 && requestedTrack && !strcmp(path,requestedTrack));++explicitOpens;return explicitResult;}
+static int kopen4loadfrommod(const char *path,int mode){assert(mode==0);if(!requestedTrack){replacements.push_back(path);return explicitResult;}
+assert(!strcmp(path,requestedTrack));++explicitOpens;return explicitResult;}
 static int S_OpenAudio(const char *,int mode,int music){assert(mode==0 && music==1);++implicitOpens;return implicitResult;}
 static int32_t kfilelength(int){return reportedSize;}
 static int kread(int,char *out,int n){if(readOverride!=-2)return readOverride;int k=(int)min<size_t>(n,vfs.size());assert((size_t)k<=physical);memcpy(out,vfs.data(),k);return k;}
@@ -93,6 +103,15 @@ static int FX_Play(char *ptr,uint32_t len,int loopstart,int loopend,int pitch,in
  return MV_PlayWAV(ptr,len,loopstart,loopend,pitch,vol,left,right,priority,volume,callback);
 }
 """
+mp3=r"""
+static int mp3Calls=0,mp3Loop=0;
+static int MV_PlayMP3(char *ptr,uint32_t len,int loop,int end,int pitch,int vol,int left,int right,int priority,fix16_t volume,intptr_t callback){
+ assert(ptr==last && len==allocated && len<=physical && callback==(intptr_t)&nWaveMusicHandle);
+ assert(!end && !pitch && vol==MusicVolume && left==vol && right==vol && priority==FX_MUSIC_PRIORITY && volume==fix16_one);
+ ++mp3Calls;mp3Loop=loop;return rejectVoice?-1:12;
+}
+"""
+mp3+=(root/'android/app/jni/nblood_music_mp3.inc').read_text()
 main=r"""
 static void le(std::vector<unsigned char>&b,size_t p,uint32_t v,int n){for(int i=0;i<n;++i)b[p+i]=(v>>(8*i))&255;}
 static std::vector<unsigned char> wav(){
@@ -160,13 +179,39 @@ int main(){
  assert(sndPlaySong("LOOSE",false)==0 && implicitOpens==io+1 && bWaveMusic);
  active=pSongPtr;activeHandle=nWaveMusicHandle;activeSize=nSongSize;implicitResult=-1;
  assert(sndPlaySong("MISSING",false)==2 && implicitOpens==io+2 && pSongPtr==active && bWaveMusic && nWaveMusicHandle==activeHandle && nSongSize==activeSize);
+ requestedTrack="test.MP3";explicitResult=1;input(wav());
+ assert(sndPlaySong("test",true)==2 && !mp3Calls && pSongPtr==active);
+ enabled=true;rejectVoice=true;
+ assert(sndPlaySong("test",true)==5 && mp3Calls==1 && pSongPtr==active && replacements.empty());
+ rejectVoice=false;readOverride=2;
+ assert(sndPlaySong("test",true)==4 && mp3Calls==1 && pSongPtr==active);
+ readOverride=-2;
+ assert(!sndPlaySong("test",false) && mp3Calls==2 && mp3Loop==-1 && nWaveMusicHandle==12);
+ requestedTrack=nullptr;rejectVoice=true;rffAvailable=true;
+ assert(!sndPlaySong("dir/test.mid",true) && !bWaveMusic && mp3Calls==5);
+ assert((replacements==std::vector<std::string>{"dir/test.mp3","test.mp3","music/test.mp3"}));
+ rejectVoice=false;
+ assert(!sndPlaySong("dir/test.mid",true) && bWaveMusic && mp3Loop==0 && mp3Calls==6);
+ rffAvailable=false;implicitResult=1;
+ assert(!sndPlaySong("loose.wav",false) && mp3Calls==6);
+ input({'M','T','h','d'});
+ assert(!sndPlaySong("loose.mid",false) && mp3Calls==7 && bWaveMusic);
+ AndroidRefreshMusic();assert(mp3Calls==7 && bloodLoopSong.empty());
+ rffAvailable=true;enabled=false;
+ assert(!sndPlaySong("ambient",true) && !bWaveMusic && bloodLoopSong=="ambient");
+ enabled=true;rejectVoice=true;active=pSongPtr;
+ AndroidRefreshMusic();assert(!bWaveMusic && pSongPtr==active && bloodLoopSong=="ambient");
+ rejectVoice=false;AndroidRefreshMusic();assert(bWaveMusic && bloodLoopSong=="ambient");
+ enabled=false;AndroidRefreshMusic();assert(!bWaveMusic && bloodLoopSong=="ambient");
+ enabled=true;assert(!sndPlaySong("direct.mp3",true) && bWaveMusic && bloodLoopSong.empty());
+ active=pSongPtr;enabled=false;AndroidRefreshMusic();assert(pSongPtr==active && bWaveMusic);
  freeNull(pSongPtr);
- puts("PASS NBlood actual song and WAV callbacks: exact bounds, one-shot EOF, repeat, malformed lengths, explicit exact-path miss/invalid/short/success, no substitution, implicit RFF and loose fallback, ownership and preserved MIDI");
+ puts("PASS NBlood actual song and WAV callbacks: exact bounds, one-shot EOF, repeat, malformed lengths, explicit exact-path miss/invalid/short/success, no substitution, implicit RFF and loose fallback, ownership, MP3 resolution, live toggle and preserved MIDI");
 }
 """
 with tempfile.TemporaryDirectory() as d:
     q=Path(d); f=q/'test.cpp'
-    f.write_text(prefix+getwav+playwav+fx+song+main)
+    f.write_text(prefix+getwav+playwav+fx+mp3+song+refresh+main)
     subprocess.run(['cl','/nologo','/EHsc','/std:c++17','/I'+str(root/'source/build/include'),str(f),str(root/'android/app/jni/core_wav_metadata.cpp'),'/Fe:test.exe'],cwd=q,check=True)
     env=os.environ.copy();env.pop('EDUKE_SESSION_TRACK',None)
     subprocess.run([str(q/'test.exe')],cwd=q,env=env,check=True)

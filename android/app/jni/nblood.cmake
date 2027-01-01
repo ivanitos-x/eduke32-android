@@ -1625,6 +1625,11 @@ void StartLevel(GAMEOPTIONS *pOpt)
                 videoClearScreen(0);
                 gGameMenuMgr.Draw();]=] source_contents "${source_contents}")
     elseif(source_name MATCHES "^(drivers|fx_man)$")
+        if(source_name STREQUAL "fx_man")
+            # Music calls MV_PlayMP3 directly. Keep sound effect dispatch unchanged.
+            blood_audio_replace(source_contents "MV_PlayXA, MV_PlayXMP }" "MV_PlayXA, MV_PlayXMP, FX_BadFmt }")
+            blood_audio_replace(source_contents "MV_PlayXA3D, MV_PlayXMP3D }" "MV_PlayXA3D, MV_PlayXMP3D, FX_BadFmt3D }")
+        endif()
         string(REPLACE "#ifdef __linux__" "#if defined(__linux__) && !defined(__ANDROID__)" source_contents "${source_contents}")
     elseif(source_name STREQUAL "midi")
         # Keep NBlood's own sequencer headers and driver/state ABI. The exact
@@ -1760,6 +1765,11 @@ file(CONFIGURE OUTPUT "${blood_keyboard_vfs}" CONTENT [=[
 {
   "version": 0,
   "roots": [{
+    "type": "file",
+    "name": "@mp3_header@",
+    "external-contents": "@CMAKE_CURRENT_BINARY_DIR@/nblood-multivoc.h",
+    "use-external-name": false
+  }, {
     "type": "file",
     "name": "@blood_root@/mact/include/keyboard.h",
     "external-contents": "@blood_keyboard_overlay@/keyboard.h",
