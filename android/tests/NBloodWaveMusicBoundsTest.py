@@ -39,14 +39,24 @@ static void OSD_Printf(const char *,...){}
 static bool AndroidProbeEnabled(){return false;}
 int MusicVolume=127,MusicToggle=1;
 struct DICTNODE{int size;};
-struct Resource{DICTNODE *Lookup(const char *,const char *){return nullptr;}void Load(DICTNODE *,char *){assert(false);}}gSoundRes;
+static DICTNODE rffSong{4};
+static bool rffAvailable=false;
+static int rffLookups=0,rffLoads=0;
+static const char *requestedTrack=nullptr;
+static const char *FakeGetEnv(const char *key){assert(!strcmp(key,"EDUKE_SESSION_TRACK"));return requestedTrack;}
+#define getenv FakeGetEnv
+struct Resource{
+ DICTNODE *Lookup(const char *,const char *type){assert(!strcmp(type,"MID"));++rffLookups;return rffAvailable?&rffSong:nullptr;}
+ void Load(DICTNODE *node,char *out){assert(node==&rffSong);++rffLoads;memcpy(out,"MThd",4);}
+}gSoundRes;
 DICTNODE *hSong;char *pSongPtr=nullptr;int nSongSize=0;bool bWaveMusic=false;int nWaveMusicHandle=-1;
 static int stops=0,midiStops=0,midiPlays=0,closes=0,fxCalls=0;
 static std::vector<unsigned char> vfs;static int reportedSize,readOverride=-2;
 static size_t allocated=0,physical=0;static char *last=nullptr;static bool rejectVoice=false;
 static uint32_t fxLen;static int fxLoop,fxEnd;
-static int kopen4loadfrommod(const char *,int){return 1;}
-static int S_OpenAudio(const char *,int,int){return 1;}
+static int explicitOpens=0,implicitOpens=0,explicitResult=1,implicitResult=1;
+static int kopen4loadfrommod(const char *path,int mode){assert(mode==0 && requestedTrack && !strcmp(path,requestedTrack));++explicitOpens;return explicitResult;}
+static int S_OpenAudio(const char *,int mode,int music){assert(mode==0 && music==1);++implicitOpens;return implicitResult;}
 static int32_t kfilelength(int){return reportedSize;}
 static int kread(int,char *out,int n){if(readOverride!=-2)return readOverride;int k=(int)min<size_t>(n,vfs.size());assert((size_t)k<=physical);memcpy(out,vfs.data(),k);return k;}
 static void kclose(int){++closes;}
@@ -112,7 +122,46 @@ int main(){
  input(full);rejectVoice=true;failed(sndPlaySong("synthetic",false));rejectVoice=false;
  input({'M','T','h','d'});prev=fxCalls;assert(sndPlaySong("synthetic",false)==0 && fxCalls==prev && midiPlays==1);
  assert(!bWaveMusic && nSongSize==4 && stops==2);freeNull(pSongPtr);
- puts("PASS NBlood actual song and WAV callbacks: exact bounds, one-shot EOF, repeat, failed transaction, malformed length and preserved MIDI");
+ // Implicit RFF-first policy: matching MID does not open loose VFS.
+ rffAvailable=true;
+ int io=implicitOpens,eo=explicitOpens,rl=rffLookups,loads=rffLoads,mid=midiPlays;
+ assert(sndPlaySong("COLLISION",true)==0 && implicitOpens==io && explicitOpens==eo);
+ assert(rffLookups==rl+2 && rffLoads==loads+1 && midiPlays==mid+1 && !bWaveMusic);
+ assert(nSongSize==4 && !memcmp(pSongPtr,"MThd",4));
+ // Exact explicit VFS request, even with a same-name RFF MIDI available.
+ requestedTrack="music/pack.v1/COLLISION.wav";
+ auto active=pSongPtr;int activeSize=nSongSize,activeHandle=nWaveMusicHandle;
+ int closeBefore=closes,fxBefore=fxCalls,stopBefore=stops,midiStopBefore=midiStops;
+ rl=rffLookups;loads=rffLoads;mid=midiPlays;
+ explicitResult=-1;
+ assert(sndPlaySong("COLLISION",true)==2 && explicitOpens==eo+1);
+ assert(rffLookups==rl && rffLoads==loads && implicitOpens==io && closes==closeBefore);
+ assert(pSongPtr==active && nSongSize==activeSize && nWaveMusicHandle==activeHandle && !bWaveMusic);
+ assert(midiPlays==mid && stops==stopBefore && midiStops==midiStopBefore && fxCalls==fxBefore);
+ explicitResult=1;input({'b','a','d','!'});
+ assert(sndPlaySong("COLLISION",false)==5 && explicitOpens==eo+2 && fxCalls==fxBefore+1 && closes==closeBefore+1);
+ assert(rffLookups==rl && rffLoads==loads && implicitOpens==io && pSongPtr==active && nSongSize==activeSize && !bWaveMusic);
+ assert(midiPlays==mid && stops==stopBefore && midiStops==midiStopBefore);
+ input(wav());readOverride=3;
+ assert(sndPlaySong("COLLISION",false)==4 && explicitOpens==eo+3 && closes==closeBefore+2 && fxCalls==fxBefore+1);
+ assert(rffLookups==rl && rffLoads==loads && pSongPtr==active && nSongSize==activeSize && !bWaveMusic);
+ input(wav());
+ assert(sndPlaySong("COLLISION",true)==0 && explicitOpens==eo+4 && closes==closeBefore+3 && bWaveMusic);
+ assert(rffLookups==rl && rffLoads==loads && implicitOpens==io && nSongSize==108 && pSongPtr==last);
+ assert(midiPlays==mid && midiStops==midiStopBefore+1 && voice.Loop.Size==64);
+ active=pSongPtr;activeHandle=nWaveMusicHandle;activeSize=nSongSize;stopBefore=stops;fxBefore=fxCalls;
+ explicitResult=-1;
+ assert(sndPlaySong("COLLISION",false)==2 && pSongPtr==active && bWaveMusic && nWaveMusicHandle==activeHandle && nSongSize==activeSize);
+ assert(fxCalls==fxBefore && stops==stopBefore && rffLookups==rl && rffLoads==loads);
+ requestedTrack=nullptr;rffAvailable=true;
+ assert(sndPlaySong("COLLISION",false)==0 && !bWaveMusic && rffLoads==loads+1 && stops==stopBefore+1);
+ // Implicit loose fallback and missing implicit track still retain native semantics.
+ rffAvailable=false;input(wav());
+ assert(sndPlaySong("LOOSE",false)==0 && implicitOpens==io+1 && bWaveMusic);
+ active=pSongPtr;activeHandle=nWaveMusicHandle;activeSize=nSongSize;implicitResult=-1;
+ assert(sndPlaySong("MISSING",false)==2 && implicitOpens==io+2 && pSongPtr==active && bWaveMusic && nWaveMusicHandle==activeHandle && nSongSize==activeSize);
+ freeNull(pSongPtr);
+ puts("PASS NBlood actual song and WAV callbacks: exact bounds, one-shot EOF, repeat, malformed lengths, explicit exact-path miss/invalid/short/success, no substitution, implicit RFF and loose fallback, ownership and preserved MIDI");
 }
 """
 with tempfile.TemporaryDirectory() as d:

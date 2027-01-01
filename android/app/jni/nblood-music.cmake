@@ -3,15 +3,16 @@
 set(original [=[    hSong = gSoundRes.Lookup(songName, "MID");
     int32_t fp = hSong ? -1 : S_OpenAudio(songName, 0, 1);]=])
 set(replacement [=[    const char *requested = getenv("EDUKE_SESSION_TRACK");
-    char resourceName[BMAX_PATH];
     int32_t fp;
     if (requested)
     {
         fp = kopen4loadfrommod(requested, 0);
-        Bstrncpyz(resourceName, requested, sizeof(resourceName));
-        char *dot = strrchr(resourceName, '.');
-        if (dot) *dot = 0;
-        songName = resourceName;
+        if (EDUKE32_PREDICT_FALSE(fp < 0))
+        {
+            OSD_Printf(OSD_ERROR "sndPlaySong(): error: can't open requested session track \"%s\" for playback!\n", requested);
+            return 2;
+        }
+        songName = requested;
         hSong = nullptr;
     }
     else
