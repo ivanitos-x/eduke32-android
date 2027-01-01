@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <queries>
+        <package android:name="com.codex.eduke32" />
+        <package android:name="com.codex.eduke32.debug" />
+    </queries>
     <uses-feature android:glEsVersion="0x00010001" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
@@ -17,6 +21,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name="com.codex.eduke32.SessionArbiterService" android:exported="true" />
         <receiver android:name="com.codex.eduke32.RendererPreferenceReceiver" android:exported="false" />
         <!-- GameActivity extends Activity through the bundled SDLActivity source set. -->
         <activity android:name="com.codex.eduke32.GameActivity" android:process=":game"

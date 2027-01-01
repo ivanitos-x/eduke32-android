@@ -962,6 +962,11 @@ public class LauncherActivity extends Activity {
     private void launchPreset(RendererMode renderer) { launchPreset(renderer,false); }
 
     private boolean switching;
+    private java.util.concurrent.atomic.AtomicBoolean exclusiveAttempt;
+    private SessionLeaseClient.Reservation exclusiveReservation;
+    private void releaseExclusiveReservation(){
+        if(exclusiveReservation!=null){exclusiveReservation.close();exclusiveReservation=null;}
+    }
     private boolean resumed;
     private LauncherSnowView launcherSnow;
     private LaunchPlan dispatched;
@@ -973,6 +978,7 @@ public class LauncherActivity extends Activity {
         // A singleInstance task can still be alive during a PID visibility race.
         // Only retry a handoff acknowledged by that task for our exact request.
         if (dispatched != null) {
+            releaseExclusiveReservation();
             LaunchPlan plan = dispatched;
             dispatched = null;
             switching = false;
@@ -989,8 +995,14 @@ public class LauncherActivity extends Activity {
     @Override protected void onPause() {
         if(flushOpenDraft!=null)flushOpenDraft.run();
         resumed=false;
+        if(exclusiveAttempt!=null)exclusiveAttempt.set(true);
         if (launcherSnow != null) launcherSnow.setRunning(false);
         super.onPause();
+    }
+    @Override protected void onDestroy(){
+        if(exclusiveAttempt!=null)exclusiveAttempt.set(true);
+        releaseExclusiveReservation();
+        super.onDestroy();
     }
     private void clearFinishedAudio(){
         if(runningAudioKey!=null && GameSession.pid(this)==0){
@@ -1182,6 +1194,33 @@ public class LauncherActivity extends Activity {
         getWindow().getDecorView().postDelayed(()->waitForExit(plan,oldPid,deadline),120);
     }
     private void startFresh(LaunchPlan plan) {
+        if(exclusiveAttempt!=null)return;
+        switching=true;
+        java.util.concurrent.atomic.AtomicBoolean attempt=new java.util.concurrent.atomic.AtomicBoolean();
+        exclusiveAttempt=attempt;
+        getWindow().getDecorView().postDelayed(()->{
+            if(exclusiveAttempt==attempt){attempt.set(true);exclusiveAttempt=null;switching=false;
+                if(resumed&&!isDestroyed())launchError("Session coordinator timed out; launch cancelled");}
+        },25000);
+        new Thread(()->{
+            try {
+                SessionLeaseClient.Reservation reservation=SessionLeaseClient.acquire(getApplicationContext(),plan.request,attempt);
+                runOnUiThread(()->{
+                    if(exclusiveAttempt!=attempt||attempt.get()||!resumed||isDestroyed()||isFinishing()){
+                        reservation.close();if(exclusiveAttempt==attempt){exclusiveAttempt=null;switching=false;}return;
+                    }
+                    exclusiveAttempt=null;
+                    exclusiveReservation=reservation;
+                    startFreshLeased(plan);
+                });
+            }catch(Exception error){runOnUiThread(()->{
+                if(exclusiveAttempt!=attempt)return;
+                exclusiveAttempt=null;switching=false;
+                if(!attempt.get()&&resumed&&!isDestroyed())launchError(error.getMessage());
+            });}
+        },"ExclusiveGameLease").start();
+    }
+    private void startFreshLeased(LaunchPlan plan) {
         try {
             plan.validate();
             if (GameSession.pid(this)!=0) throw new java.io.IOException("A game is already starting.");
@@ -1213,6 +1252,8 @@ public class LauncherActivity extends Activity {
             if((!plan.emergency || plan.game == GamePreset.SHADOWWARRIOR) && !writeRendererConfig(plan.emergency ? RendererMode.CLASSIC : plan.renderer, (plan.scoped||plan.game==GamePreset.SHADOWWARRIOR)?plan.profile:presetConfigDir()))
                 throw new java.io.IOException("Could not save renderer settings");
             Intent intent=new Intent(this,GameActivity.class);
+            if(exclusiveReservation==null)throw new java.io.IOException("Missing exclusive game reservation");
+            exclusiveReservation.addTo(intent);
             intent.putExtra("game_preset",plan.game.id);
             intent.putExtra("session_renderer",plan.renderer.id);
             intent.putExtra(GameSession.SIGNATURE,plan.signature);
@@ -1252,7 +1293,7 @@ public class LauncherActivity extends Activity {
             }
             DiagnosticApp.phase(plan.request,"Launcher.startActivity_returned");
 
-        } catch(Exception e) { dispatched=null; switching=false; launchError(e.getMessage()); }
+        } catch(Exception e) { releaseExclusiveReservation();dispatched=null; switching=false; launchError(e.getMessage()); }
     }
 
     @Override

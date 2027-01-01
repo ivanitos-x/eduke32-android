@@ -5,7 +5,7 @@ import os, subprocess, tempfile
 java = Path(__file__).resolve().parents[1]/'app/src/main/java/com/codex/eduke32'
 source = (java/'SaveFolderSync.java').read_text()
 fields = source[source.index('    private static final ScheduledExecutorService'):source.index('    private static final class Binding')]
-methods = source[source.index('    static synchronized void start('):source.index('    private static void syncLocked(')]
+methods = source[source.index('    static synchronized void start('):source.index('    private static boolean syncLocked(')]
 activity = (java/'GameActivity.java').read_text()
 assert activity.index('SaveFolderSync.flush();') < activity.index('android.os.Process.killProcess',activity.index('SaveFolderSync.flush();'))
 assert source.count('FileLock ignored = lock.getChannel().lock()') == 2
@@ -15,6 +15,8 @@ import java.util.*;
 import java.util.concurrent.*;
 class SaveFolderSync {
     static class Context {Context getApplicationContext(){return this;}}
+    static class GameSession {static int value;static int pid(Context c){return value;}}
+    static class SessionLeaseClient {static boolean launching;static boolean localLaunching(){return launching;}}
     static class Uri {static Uri parse(String v){return new Uri();}}
     static class GamePreset {static GamePreset fromId(String id){return new GamePreset();}}
     static class Binding {
@@ -41,10 +43,11 @@ class SaveFolderSync {
     }
     static volatile int local=1;
     static List<String> writes=new CopyOnWriteArrayList<>();
-    static void syncLocked(Binding b){
+    static boolean syncLocked(Binding b){
         assert Thread.holdsLock(io) && !Thread.holdsLock(events) && !Thread.holdsLock(SaveFolderSync.class);
         writes.add(b.profile.getName()+local);
         if(writes.size()==1){entered.countDown();await(release);}
+        return true;
     }
     static void start(String name){start(new Context(),"rr","tree",name);}
     public static void main(String[] args)throws Exception{
@@ -61,7 +64,7 @@ class SaveFolderSync {
             await(stopped);assert !finalWrite.isDone();
             callers.submit(()->first.onEvent(8,"late.sav")).get(2,TimeUnit.SECONDS);
             assert active==null && pending==null;
-            release.countDown();finalWrite.get(3,TimeUnit.SECONDS);
+            release.countDown();assert Boolean.TRUE.equals(finalWrite.get(3,TimeUnit.SECONDS));
             assert writes.equals(Arrays.asList("A1","A2")):writes;
             start("B");Binding old=active;FileObserver second=observer;
             CountDownLatch running=new CountDownLatch(1);
@@ -73,10 +76,17 @@ class SaveFolderSync {
                 second.onEvent(8,"late.sav");assert pending==latest;
             }
             obsolete.get(2,TimeUnit.SECONDS);
-            flush();flush();
+            assert flush();assert !flush();
             assert writes.equals(Arrays.asList("A1","A2","C2")):writes;
             start("D");start("fail");flush();
             assert writes.size()==3 && active==null && observer==null;
+            File closed=java.nio.file.Files.createTempDirectory("closed-session-test").toFile();
+            try {
+                GameSession.value=42;assert !recoverClosed(new Context(),new GamePreset(),new Uri(),closed);
+                GameSession.value=0;SessionLeaseClient.launching=true;assert !recoverClosed(new Context(),new GamePreset(),new Uri(),closed);
+                SessionLeaseClient.launching=false;assert recoverClosed(new Context(),new GamePreset(),new Uri(),closed);
+                assert writes.size()==4;
+            }finally{closed.delete();}
             System.out.println("PASS blocked provider, debounce, final save, stale binding and failed start");
         }finally{release.countDown();worker.shutdownNow();callers.shutdownNow();}
     }

@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.*;
 import android.os.Build;
+import android.net.Uri;
 import java.io.File;
 import java.io.IOException;
 import org.json.JSONObject;
@@ -19,6 +20,22 @@ final class GameSession extends BroadcastReceiver {
         File tmp=new File(c.getFilesDir(),"last-launch.tmp");
         StorageText.write(tmp,intent.getStringExtra(REQUEST)+"\n"+intent.getStringExtra(SIGNATURE));
         if (!tmp.renameTo(pending(c))) throw new IOException("Cannot commit launch request");
+    }
+    // Only after the coordinator proves both game processes and launch prep are quiescent.
+    static boolean recoverClosedSession(Context c,String request){
+        try {
+            if(pid(c)!=0||SessionLeaseClient.localLaunching())return false;
+            String[] record=StorageText.read(pending(c)).split("\\n",2);
+            if(record.length!=2||!request.equals(record[0]))return false;
+            org.json.JSONArray wire=new org.json.JSONArray(record[1]);
+            String game=wire.getString(0),custom=wire.getString(LaunchIdentity.CUSTOM);
+            if(!game.equals(GamePreset.fromId(game).id))return false;
+            int split=custom.lastIndexOf('|');
+            if(split<0)return false;
+            Uri tree=Uri.parse(custom.substring(split+1));
+            if(!"content".equals(tree.getScheme()))return false;
+            return SaveFolderSync.recoverClosed(c,GamePreset.fromId(game),tree,new File(wire.getString(LaunchIdentity.PROFILE)));
+        }catch(Exception error){DiagnosticApp.stage("Closed game recovery could not verify its profile");return false;}
     }
     static boolean expected(Context c, Intent i) {
         try {

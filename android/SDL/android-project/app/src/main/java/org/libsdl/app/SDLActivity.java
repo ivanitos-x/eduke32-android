@@ -280,6 +280,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
     // Load the .so
     protected boolean cancelSDLLaunch() { return false; }
+    protected boolean beforeNativeGameStart() { return true; }
 
     public void loadLibraries() {
        for (String lib : getLibraries()) {
@@ -1985,7 +1986,9 @@ class SDLMain implements Runnable {
 
         Log.v("SDL", "Running main function " + function + " from library " + library);
 
-        SDLActivity.nativeRunMain(library, function, arguments);
+        if(SDLActivity.mSingleton.beforeNativeGameStart())
+            SDLActivity.nativeRunMain(library, function, arguments);
+        else Log.w("SDL", "Native game start not authorized");
 
         Log.v("SDL", "Finished main function");
 

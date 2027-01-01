@@ -772,6 +772,8 @@ public final class GameActivity extends SDLActivity {
     }
 
     private SafReadTree safResources;
+    private SessionLeaseClient.GameLease exclusiveLease;
+    private volatile boolean nativeStartAuthorized;
     public boolean safExists(String name) { return safResources!=null&&safResources.exists(name); }
     public int safOpen(String name) { return safResources==null?-1:safResources.open(name); }
     public String[] safList(String directory,boolean folders) { return safResources==null?new String[0]:safResources.list(directory,folders); }
@@ -809,16 +811,15 @@ public final class GameActivity extends SDLActivity {
         }
         menuFrameRate = getSharedPreferences("game_display", MODE_PRIVATE).getInt(frameRateKey(),0);
         super.onCreate(state);
-        if (!GameSession.expected(this,getIntent())) {
+        if (!GameSession.expected(this,getIntent()) || exclusiveLease==null) {
             DiagnosticApp.phase(attempt,"GameActivity.onCreate finish_invalid_request");
             finishAndRemoveTask(); return;
         }
-        if(mBrokenLibraries) { DiagnosticApp.stage("SDL initialization stopped: broken native libraries");return; }
+        if(mBrokenLibraries) { DiagnosticApp.stage("SDL initialization stopped: broken native libraries");finishAndRemoveTask();return; }
         nativeSetSwapProbe(diagnosticsEnabled);
         DiagnosticApp.phase(attempt,"GameActivity.registering");
         session = new GameSession(this);
-        if(safResources!=null)SaveFolderSync.start(this,getIntent().getStringExtra("game_preset"),
-                getIntent().getStringExtra("saf_tree"),getIntent().getStringExtra("saf_profile"));
+        // Save observation begins only after the exclusive native-start authorization.
         hideGameSystemBars();
         DiagnosticApp.stage("SDL Java initialization complete");
         displayManager = (DisplayManager)getSystemService(Context.DISPLAY_SERVICE);
@@ -965,14 +966,22 @@ public final class GameActivity extends SDLActivity {
             }
         }
         ShutdownDeadline deadline=null;
-        if (isFinishing() && !isChangingConfigurations() && session != null) {
+        if (isFinishing() && !isChangingConfigurations() && session != null && exclusiveLease==null) {
             // SDLActivity joins the engine thread without a deadline.
             deadline=new ShutdownDeadline();
             new Thread(deadline,"GameExitDeadline").start();
         }
+        Thread nativeThread=mSDLThread;
         try { super.onDestroy(); }
         finally { if(deadline!=null)deadline.cancel(); }
-        if(safResources!=null&&isFinishing()&&!isChangingConfigurations())SaveFolderSync.flush();
+        boolean exited=nativeThread==null||!nativeThread.isAlive();
+        boolean flushed=false;
+        if(safResources!=null&&nativeStartAuthorized&&isFinishing()&&!isChangingConfigurations()&&exited)flushed=SaveFolderSync.flush();
+        if(exclusiveLease!=null&&isFinishing()&&!isChangingConfigurations()) {
+            if(!nativeStartAuthorized)exclusiveLease.abortBeforeStart();
+            else exclusiveLease.acknowledge(exited&&session!=null&&!mBrokenLibraries&&flushed);
+            if(!exited)return; // Never kill an engine thread which may still be writing.
+        }
         // Native game engines leave process-wide state behind after SDL exits.
         // This Activity runs in :game, so the launcher remains alive.
         if (isFinishing() && !isChangingConfigurations()) {
@@ -989,15 +998,33 @@ public final class GameActivity extends SDLActivity {
     @Override protected boolean cancelSDLLaunch() {
         boolean valid=GameSession.expected(this,getIntent());
         DiagnosticApp.phase(getIntent().getStringExtra(GameSession.REQUEST),"GameActivity.cancelSDLLaunch valid="+valid);
-        if (valid) return false;
+        if (valid) {
+            try {
+                exclusiveLease=SessionLeaseClient.attach(this,getIntent(),()->{
+                    if(!isFinishing()&&!isDestroyed())finishAndRemoveTask();
+                });
+                return false;
+            }catch(java.io.IOException error){
+                DiagnosticApp.stage("Exclusive game reservation unavailable: "+error.getMessage());
+                return true;
+            }
+        }
         GameSession.acknowledgeExpiredTask(this, getIntent());
         DiagnosticApp.stage("Expired SDL launch rejected; returning to launcher");
         return true;
     }
 
+    @Override protected boolean beforeNativeGameStart(){
+        if(exclusiveLease==null||safResources==null||isFinishing()||isDestroyed())return false;
+        if(!exclusiveLease.start())return false;
+        nativeStartAuthorized=true;
+        SaveFolderSync.start(this,getIntent().getStringExtra("game_preset"),
+                getIntent().getStringExtra("saf_tree"),getIntent().getStringExtra("saf_profile"));
+        return true;
+    }
     @Override public void loadLibraries() {
         DiagnosticApp.stage("Loading SDL2 and main native libraries");
-        if (!GameSession.expected(this,getIntent()))
+        if (!GameSession.expected(this,getIntent()) || exclusiveLease==null)
             throw new IllegalStateException("Expired game session. Launch the game from the launcher.");
         DiagnosticApp.phase(getIntent().getStringExtra(GameSession.REQUEST),"GameActivity.loadLibraries validated");
         GameDiagnostics.begin(this,getIntent());

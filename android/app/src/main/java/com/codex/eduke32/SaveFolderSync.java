@@ -508,11 +508,20 @@ final class SaveFolderSync {
         return binding;
     }
 
-    static void flush() {
+    static boolean recoverClosed(Context context,GamePreset game,Uri selected,File profile)throws IOException {
+        if(GameSession.pid(context)!=0||SessionLeaseClient.localLaunching()||!profile.isDirectory())return false;
+        Binding binding=new Binding(context,game,selected,profile);
+        synchronized(io){
+            if(GameSession.pid(context)!=0||SessionLeaseClient.localLaunching())return false;
+            return syncLocked(binding)&&GameSession.pid(context)==0&&!SessionLeaseClient.localLaunching();
+        }
+    }
+    static boolean flush() {
         Binding binding;
         synchronized (SaveFolderSync.class) { binding = detach(); }
         // GameActivity kills the process immediately after this returns.
-        if (binding != null) synchronized (io) { syncLocked(binding); }
+        if (binding != null) synchronized (io) { return syncLocked(binding); }
+        return false;
     }
 
     private static void sync(Binding binding) {
@@ -524,14 +533,15 @@ final class SaveFolderSync {
         }
     }
 
-    private static void syncLocked(Binding binding) {
+    private static boolean syncLocked(Binding binding) {
         try (RandomAccessFile lock = profileLock(binding); FileLock ignored = lock.getChannel().lock()) {
             Properties state = binding.readState();
             Map<String,File> local = localSaves(binding);
             Documents folder = storage(binding, SAVE_ROOT, !local.isEmpty());
-            if (folder == null) return;
+            if (folder == null) return local.isEmpty()&&!state.containsKey("pending.token");
             SaveDocumentWriter<Uri> writer = new SaveDocumentWriter<>(folder, state, binding::writeState);
             writer.recover();
+            SaveDocumentWriter.requireSettled(folder.files().keySet());
             boolean copied = false, failed = false;
             for (Map.Entry<String,File> file : local.entrySet()) {
                 try { copied |= writer.publish(file.getValue(), file.getKey(), true); }
@@ -542,8 +552,10 @@ final class SaveFolderSync {
                 }
             }
             if (copied) DiagnosticApp.stage("Saved game files copied to " + SAVE_ROOT + "/" + binding.game.id);
+            if(!failed)SaveDocumentWriter.requireSettled(folder.files().keySet());
             if (!failed) synchronized (warnings) { lastWarning = null; }
-        } catch (IOException | RuntimeException error) { warn(binding.app, error); }
+            return !failed&&!state.containsKey("pending.token");
+        } catch (IOException | RuntimeException error) { warn(binding.app, error); return false; }
     }
 
     private static void warn(Context app, Exception error) {
