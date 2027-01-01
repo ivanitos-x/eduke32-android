@@ -18,6 +18,11 @@ final class SaveFolderSync {
     private static final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     private static final String SAVE_ROOT = "saves";
     private static final String PREVIOUS_SAVE_ROOT = "eduke32-saves";
+    // The class monitor orders start/flush only. Observer callbacks never acquire
+    // it or the provider lock. Never wait for provider work inside events.
+    private static final Object events = new Object();
+    private static final Object io = new Object();
+    private static final Object warnings = new Object();
     private static FileObserver observer;
     private static ScheduledFuture<?> pending;
     private static Binding active;
@@ -193,7 +198,13 @@ final class SaveFolderSync {
         return game == null ? null : new Documents(binding, game);
     }
 
-    static synchronized void prepareScoped(Context context, GamePreset game, Uri selected, File profile, boolean importRoot) throws IOException {
+    static void prepareScoped(Context context, GamePreset game, Uri selected, File profile, boolean importRoot) throws IOException {
+        synchronized (io) {
+            prepareLocked(context, game, selected, profile, importRoot);
+        }
+    }
+
+    private static void prepareLocked(Context context, GamePreset game, Uri selected, File profile, boolean importRoot) throws IOException {
         Binding binding = new Binding(context, game, selected, profile);
         if (!profile.isDirectory() && !profile.mkdirs()) throw new IOException("Cannot create the save profile");
         try (RandomAccessFile lock = profileLock(binding); FileLock ignored = lock.getChannel().lock()) {
@@ -382,42 +393,67 @@ final class SaveFolderSync {
     }
 
     static synchronized void start(Context context, String preset, String tree, String profile) {
-        stop();
+        detach();
         if (tree == null || profile == null) return;
         try {
             Binding binding = new Binding(context, GamePreset.fromId(preset), Uri.parse(tree), new File(profile));
-            active = binding;
             observer = new FileObserver(binding.profile.getPath(), FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO) {
                 @Override public void onEvent(int event, String path) {
                     if (path != null && NativeSaveFiles.allowed(binding.game, path)) schedule(binding);
                 }
             };
             observer.startWatching();
+            synchronized (events) { active = binding; }
             schedule(binding);
-        } catch (IOException | RuntimeException error) { warn(context.getApplicationContext(), error); }
+        } catch (IOException | RuntimeException error) {
+            detach();
+            warn(context.getApplicationContext(), error);
+        }
     }
 
-    private static synchronized void schedule(Binding binding) {
-        if (active != binding) return;
-        if (pending != null) pending.cancel(false);
-        pending = worker.schedule(() -> sync(binding), 800, TimeUnit.MILLISECONDS);
+    private static void schedule(Binding binding) {
+        synchronized (events) {
+            if (active != binding) return;
+            if (pending != null) pending.cancel(false);
+            pending = worker.schedule(() -> sync(binding), 800, TimeUnit.MILLISECONDS);
+        }
     }
 
-    private static void stop() {
-        if (observer != null) observer.stopWatching();
+    // Called under the class monitor. Invalidate callbacks before stopping the watch.
+    private static Binding detach() {
+        Binding binding;
+        synchronized (events) {
+            binding = active;
+            active = null;
+            if (pending != null) pending.cancel(false);
+            pending = null;
+        }
+        FileObserver previous = observer;
         observer = null;
-        if (pending != null) pending.cancel(false);
-        pending = null;
+        if (previous != null) {
+            try { previous.stopWatching(); }
+            catch (RuntimeException error) { DiagnosticApp.stage("Save observer stop failed: " + error); }
+        }
+        return binding;
     }
 
-    static synchronized void flush() {
-        stop();
-        Binding binding = active;
-        active = null;
-        if (binding != null) sync(binding);
+    static void flush() {
+        Binding binding;
+        synchronized (SaveFolderSync.class) { binding = detach(); }
+        // GameActivity kills the process immediately after this returns.
+        if (binding != null) synchronized (io) { syncLocked(binding); }
     }
 
-    private static synchronized void sync(Binding binding) {
+    private static void sync(Binding binding) {
+        synchronized (io) {
+            synchronized (events) {
+                if (active != binding) return;
+            }
+            syncLocked(binding);
+        }
+    }
+
+    private static void syncLocked(Binding binding) {
         try (RandomAccessFile lock = profileLock(binding); FileLock ignored = lock.getChannel().lock()) {
             Properties state = binding.readState();
             Map<String,File> local = localSaves(binding);
@@ -435,15 +471,17 @@ final class SaveFolderSync {
                 }
             }
             if (copied) DiagnosticApp.stage("Saved game files copied to " + SAVE_ROOT + "/" + binding.game.id);
-            if (!failed) lastWarning = null;
+            if (!failed) synchronized (warnings) { lastWarning = null; }
         } catch (IOException | RuntimeException error) { warn(binding.app, error); }
     }
 
     private static void warn(Context app, Exception error) {
         String detail = error.getMessage();
         DiagnosticApp.stage("Save files kept locally; SAF sync: " + error);
-        if (Objects.equals(lastWarning, detail)) return;
-        lastWarning = detail;
+        synchronized (warnings) {
+            if (Objects.equals(lastWarning, detail)) return;
+            lastWarning = detail;
+        }
         String action = detail != null && detail.contains("different copy")
                 ? "Move the other copy out of the saves folder before retrying."
                 : "Check folder access or select a writable on-device folder that supports renaming.";
