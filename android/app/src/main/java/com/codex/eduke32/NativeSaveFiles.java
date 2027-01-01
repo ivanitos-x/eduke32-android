@@ -34,6 +34,10 @@ final class NativeSaveFiles {
         }
     }
 
+    static boolean configuration(GamePreset game,String filename) {
+        return allowed(game,filename)&&name(filename).endsWith(".cfg");
+    }
+
     static String addon(GamePreset game, File profile) {
         if (game != GamePreset.SHADOWWARRIOR) return "";
         String leaf = profile.getName();

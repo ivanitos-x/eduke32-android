@@ -18,6 +18,7 @@ final class SaveFolderSync {
     private static final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     private static final String SAVE_ROOT = "saves";
     private static final String PREVIOUS_SAVE_ROOT = "eduke32-saves";
+    private static final String SESSION_OPEN = "session.open";
     // The class monitor orders start/flush only. Observer callbacks never acquire
     // it or the provider lock. Never wait for provider work inside events.
     private static final Object events = new Object();
@@ -211,6 +212,9 @@ final class SaveFolderSync {
         try (RandomAccessFile lock = profileLock(binding); FileLock ignored = lock.getChannel().lock()) {
             Properties state = binding.readState();
             Documents target = storage(binding, SAVE_ROOT, false);
+            // A pending publication from a previous build is evidence of an
+            // interrupted local write even if that build had no session marker.
+            if(state.containsKey("pending.token"))state.setProperty(SESSION_OPEN,"true");
             if (target != null) new SaveDocumentWriter<>(target, state, binding::writeState).recover();
             Map<String,File> local = localSaves(binding);
             if (target == null) {
@@ -310,18 +314,27 @@ final class SaveFolderSync {
 
     // Only the canonical saves/<game>/<addon> entry can advance a known clean cache.
     // The caller owns the profile lock, before the engine starts.
-    private static void refreshSynced(File local, File staging, String name, Properties state) throws IOException {
+    private static void refreshSynced(GamePreset game,File local, File staging, String name, Properties state) throws IOException {
         String key = "last." + name;
         String shared = fileDigest(staging);
         String baseline = state.getProperty(key);
         String current = fileDigest(local);
-        if (shared.equals(baseline)) return; // Local changes are pending publication.
+        if (shared.equals(baseline)) return; // Known local changes are pending publication.
         if (!shared.equals(current)) {
-            if (!current.equals(baseline))
-                throw new IOException("Different local and shared copies of "+name+"; both retained");
+            if (!current.equals(baseline)) {
+                // Before native startup, a legacy/non-open private CFG is a
+                // working cache, not a separately authoritative configuration.
+                // The shared copy was already validated and read twice. Native
+                // progress slots and interrupted local session writes are not caches.
+                if(!NativeSaveFiles.configuration(game,name))
+                    throw new IOException("Different local and shared progress slot "+name+"; both retained");
+                if("true".equals(state.getProperty(SESSION_OPEN)))
+                    throw new IOException("Interrupted session has a different local configuration "+name+"; both retained");
+            }
             try (FileOutputStream out = new FileOutputStream(staging, true)) { out.getFD().sync(); }
             try { android.system.Os.rename(staging.getPath(), local.getPath()); }
             catch (android.system.ErrnoException error) { throw new IOException("Cannot refresh " + name, error); }
+            if(!shared.equals(fileDigest(local)))throw new IOException("Could not verify refreshed "+name);
         }
         state.setProperty(key, shared);
     }
@@ -367,7 +380,7 @@ final class SaveFolderSync {
                 }
                 SaveDocumentWriter.requireSettled(from.files().keySet());
                 if(checked.equals(key)&&local.containsKey(checked)) {
-                    refreshSynced(local.get(checked),staging,checked,state);
+                    refreshSynced(binding.game,local.get(checked),staging,checked,state);
                     binding.writeState(state);
                     continue;
                 }
@@ -463,22 +476,34 @@ final class SaveFolderSync {
                 + " (" + source.length() + " bytes). Kept current slot.");
     }
 
-    static synchronized void start(Context context, String preset, String tree, String profile) {
+    static synchronized boolean start(Context context, String preset, String tree, String profile) {
         detach();
-        if (tree == null || profile == null) return;
+        if (tree == null || profile == null) return false;
+        Binding binding=null;
+        boolean introducedMarker=false;
         try {
-            Binding binding = new Binding(context, GamePreset.fromId(preset), Uri.parse(tree), new File(profile));
+            binding = new Binding(context, GamePreset.fromId(preset), Uri.parse(tree), new File(profile));
+            final Binding watched=binding;
             observer = new FileObserver(binding.profile.getPath(), FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO) {
                 @Override public void onEvent(int event, String path) {
-                    if (path != null && NativeSaveFiles.allowed(binding.game, path)) schedule(binding);
+                    if (path != null && NativeSaveFiles.allowed(watched.game, path)) schedule(watched);
                 }
             };
             observer.startWatching();
+            // Called only after the exclusive session START was granted, before
+            // SDL enters native code. Persist in the existing profile journal.
+            introducedMarker=markSessionOpen(binding);
             synchronized (events) { active = binding; }
             schedule(binding);
+            return true;
         } catch (IOException | RuntimeException error) {
             detach();
+            // A successfully introduced marker may be cleared only if native
+            // was never entered. Preserve a marker from an older interrupted game.
+            if(introducedMarker&&binding!=null)try{clearUnstartedMarker(binding);}
+            catch(IOException failure){error.addSuppressed(failure);}
             warn(context.getApplicationContext(), error);
+            return false;
         }
     }
 
@@ -513,14 +538,14 @@ final class SaveFolderSync {
         Binding binding=new Binding(context,game,selected,profile);
         synchronized(io){
             if(GameSession.pid(context)!=0||SessionLeaseClient.localLaunching())return false;
-            return syncLocked(binding)&&GameSession.pid(context)==0&&!SessionLeaseClient.localLaunching();
+            return syncLocked(binding,true)&&GameSession.pid(context)==0&&!SessionLeaseClient.localLaunching();
         }
     }
     static boolean flush() {
         Binding binding;
         synchronized (SaveFolderSync.class) { binding = detach(); }
         // GameActivity kills the process immediately after this returns.
-        if (binding != null) synchronized (io) { return syncLocked(binding); }
+        if (binding != null) synchronized (io) { return syncLocked(binding,true); }
         return false;
     }
 
@@ -529,16 +554,40 @@ final class SaveFolderSync {
             synchronized (events) {
                 if (active != binding) return;
             }
-            syncLocked(binding);
+            syncLocked(binding,false);
         }
     }
 
-    private static boolean syncLocked(Binding binding) {
+    private static boolean markSessionOpen(Binding binding)throws IOException {
+        synchronized(io){
+            try(RandomAccessFile lock=profileLock(binding);FileLock ignored=lock.getChannel().lock()){
+                Properties state=binding.readState();
+                if("true".equals(state.getProperty(SESSION_OPEN)))return false;
+                state.setProperty(SESSION_OPEN,"true");binding.writeState(state);return true;
+            }
+        }
+    }
+    private static void clearUnstartedMarker(Binding binding)throws IOException {
+        synchronized(io){
+            try(RandomAccessFile lock=profileLock(binding);FileLock ignored=lock.getChannel().lock()){
+                Properties state=binding.readState();
+                if(!state.containsKey("pending.token")){state.remove(SESSION_OPEN);binding.writeState(state);}
+            }
+        }
+    }
+    private static boolean finishSynced(Binding binding,Properties state,boolean finalizing)throws IOException {
+        if(state.containsKey("pending.token"))return false;
+        if(finalizing&&state.remove(SESSION_OPEN)!=null)binding.writeState(state);
+        return true;
+    }
+
+    private static boolean syncLocked(Binding binding,boolean finalizing) {
         try (RandomAccessFile lock = profileLock(binding); FileLock ignored = lock.getChannel().lock()) {
             Properties state = binding.readState();
             Map<String,File> local = localSaves(binding);
             Documents folder = storage(binding, SAVE_ROOT, !local.isEmpty());
-            if (folder == null) return local.isEmpty()&&!state.containsKey("pending.token");
+            if (folder == null) return local.isEmpty()&&finishSynced(binding,state,finalizing);
+            if(state.containsKey("pending.token"))state.setProperty(SESSION_OPEN,"true");
             SaveDocumentWriter<Uri> writer = new SaveDocumentWriter<>(folder, state, binding::writeState);
             writer.recover();
             SaveDocumentWriter.requireSettled(folder.files().keySet());
@@ -554,7 +603,7 @@ final class SaveFolderSync {
             if (copied) DiagnosticApp.stage("Saved game files copied to " + SAVE_ROOT + "/" + binding.game.id);
             if(!failed)SaveDocumentWriter.requireSettled(folder.files().keySet());
             if (!failed) synchronized (warnings) { lastWarning = null; }
-            return !failed&&!state.containsKey("pending.token");
+            return !failed&&finishSynced(binding,state,finalizing);
         } catch (IOException | RuntimeException error) { warn(binding.app, error); return false; }
     }
 

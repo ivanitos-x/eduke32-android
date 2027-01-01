@@ -1018,9 +1018,8 @@ public final class GameActivity extends SDLActivity {
         if(exclusiveLease==null||safResources==null||isFinishing()||isDestroyed())return false;
         if(!exclusiveLease.start())return false;
         nativeStartAuthorized=true;
-        SaveFolderSync.start(this,getIntent().getStringExtra("game_preset"),
+        return SaveFolderSync.start(this,getIntent().getStringExtra("game_preset"),
                 getIntent().getStringExtra("saf_tree"),getIntent().getStringExtra("saf_profile"));
-        return true;
     }
     @Override public void loadLibraries() {
         DiagnosticApp.stage("Loading SDL2 and main native libraries");

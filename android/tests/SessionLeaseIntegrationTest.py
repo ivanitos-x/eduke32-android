@@ -42,5 +42,8 @@ assert shutdown.index('super.onDestroy()') < shutdown.index('SaveFolderSync.flus
 assert '!nativeThread.isAlive()' in shutdown and 'if(!exited)return' in shutdown
 assert 'exclusiveLease.abortBeforeStart()' in shutdown
 assert 'if(SDLActivity.mSingleton.beforeNativeGameStart())' in sdl
+start=activity[activity.index('protected boolean beforeNativeGameStart()'):activity.index('public void loadLibraries()')]
+assert start.index('exclusiveLease.start()') < start.index('SaveFolderSync.start(')
+assert 'return SaveFolderSync.start(' in start
 assert 'session != null && exclusiveLease==null' in activity
 print('PASS exclusive session manifest, pinned IPC caller, pre-SDL reservation, exit/SAF acknowledgement and cancellation contract')
