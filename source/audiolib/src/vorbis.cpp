@@ -390,7 +390,7 @@ int MV_PlayVorbis(char *ptr, uint32_t length, int loopstart, int loopend, int pi
     //if (vd->task.valid() && !vd->task.ready())
     //    vd->task.wait();
 
-    voice->task = async::spawn([voice]() -> int
+    return MV_StartVoiceTask(voice, [voice]() -> int
     {
 #if defined _WIN32
         debugThreadName("MV_PlayVorbis");
@@ -438,8 +438,6 @@ int MV_PlayVorbis(char *ptr, uint32_t length, int loopstart, int loopend, int pi
         MV_PlayVoice(voice);
         return MV_Ok;
     });
-
-    return voice->handle;
 }
 
 void MV_ReleaseVorbisVoice(VoiceNode *voice)

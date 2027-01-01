@@ -117,7 +117,7 @@ int MV_PlayXMP(char *ptr, uint32_t length, int loopstart, int loopend, int pitch
     xd->ptr = ptr;
     xd->length = length;
 
-    voice->task = async::spawn([voice]() -> int
+    return MV_StartVoiceTask(voice, [voice]() -> int
     {
         auto xd = (xmp_data *)voice->rawdataptr;
         auto ctx = xd->ctx;
@@ -153,10 +153,7 @@ int MV_PlayXMP(char *ptr, uint32_t length, int loopstart, int loopend, int pitch
         voice->FixedPointBufferSize = (voice->RateScale * MV_MIXBUFFERSIZE) - voice->RateScale;
         MV_PlayVoice(voice);
         return MV_Ok;
-    }
-    );
-
-    return voice->handle;
+    });
 }
 
 void MV_ReleaseXMPVoice(VoiceNode * voice)

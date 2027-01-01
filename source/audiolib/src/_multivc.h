@@ -178,8 +178,30 @@ typedef struct VoiceNode
     int handle;
     int priority;
 
+#ifdef __ANDROID__
+    // A scene stop can wait on its own reference while the mixer consumes the result.
+    async::shared_task<int> task;
+#else
     async::task<int> task;
+#endif
 } VoiceNode;
+
+template<class Init>
+static inline int MV_StartVoiceTask(VoiceNode *voice, Init init)
+{
+#ifdef __ANDROID__
+    // The worker publishes the voice under this lock. Install its completion
+    // handle first so the mixer cannot consume an untracked initialization.
+    MV_Lock();
+    voice->task = async::spawn(init).share();
+    int const handle = voice->handle;
+    MV_Unlock();
+    return handle;
+#else
+    voice->task = async::spawn(init);
+    return voice->handle;
+#endif
+}
 
 typedef struct
 {

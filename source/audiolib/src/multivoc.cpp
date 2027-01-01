@@ -119,6 +119,9 @@ static bool MV_Mix(VoiceNode * const voice, int const buffer)
             return true;
 
         auto result = voice->task.get();
+#ifdef __ANDROID__
+        voice->task = {};
+#endif
 
         if (result != MV_Ok)
         {
@@ -224,6 +227,9 @@ static void MV_FreeHandle(VoiceNode* voice)
     if (voice->handle < MV_MINVOICEHANDLE)
         return;
 
+#ifdef __ANDROID__
+    voice->task = {};
+#endif
     MV_Handles[voice->handle - MV_MINVOICEHANDLE] = nullptr;
     voice->handle = 0;
     voice->length = 0;
@@ -384,6 +390,24 @@ VoiceNode *MV_BeginService(int handle)
     if (!MV_Installed)
         return nullptr;
 
+#ifdef __ANDROID__
+    MV_Lock();
+    auto voice = MV_GetVoice(handle);
+    if (voice && voice->task.valid() && !voice->task.ready())
+    {
+        auto task = voice->task;
+        MV_Unlock();
+        task.wait();
+        MV_Lock();
+        if (voice != MV_GetVoice(handle)) voice = nullptr;
+    }
+    if (!voice)
+    {
+        MV_Unlock();
+        MV_SetErrorCode(MV_VoiceNotFound);
+    }
+    return voice;
+#else
     auto voice = MV_GetVoice(handle);
 
     if (voice == nullptr)
@@ -398,6 +422,7 @@ VoiceNode *MV_BeginService(int handle)
     MV_Lock();
 
     return voice;
+#endif
 }
 
 static inline void MV_EndService(void) { MV_Unlock(); }
@@ -409,11 +434,35 @@ int MV_VoicePlaying(int handle)
     return MV_Installed && voice != nullptr && !voice->Paused.load(std::memory_order_relaxed);
 }
 
+#ifdef __ANDROID__
+// Called by the game thread before taking the voice-list lock. Initializers
+// own handles before they appear on VoiceList and finish through MV_PlayVoice.
+static void MV_DrainVoiceStarts(bool includeMusic)
+{
+    async::shared_task<int> pending[MV_MAXVOICES];
+    int count = 0;
+    MV_Lock();
+    for (int i = 0; i < MV_MaxVoices; ++i)
+    {
+        auto voice = MV_Handles[i];
+        if (voice && (includeMusic || voice->priority != MV_MUSIC_PRIORITY)
+            && voice->task.valid() && !voice->task.ready())
+            pending[count++] = voice->task;
+    }
+    MV_Unlock();
+    for (int i = 0; i < count; ++i)
+        pending[i].wait();
+}
+#endif
+
 int MV_KillAllVoices(bool useCallBack)
 {
     if (!MV_Installed)
         return MV_Error;
 
+#ifdef __ANDROID__
+    MV_DrainVoiceStarts(false);
+#endif
     MV_Lock();
 
     if (&VoiceList == VoiceList.next)
@@ -969,6 +1018,9 @@ int MV_Shutdown(void)
     if (!MV_Installed)
         return MV_Ok;
 
+#ifdef __ANDROID__
+    MV_DrainVoiceStarts(true);
+#endif
     MV_KillAllVoices();
 
     MV_Installed = FALSE;
