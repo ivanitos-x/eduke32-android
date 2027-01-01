@@ -950,18 +950,28 @@ public final class GameActivity extends SDLActivity {
         if (diagnostics != null) diagnostics.close();
         diagnostics = null;
         mainHandler.removeCallbacksAndMessages(null);
-        if (isFinishing() && !isChangingConfigurations() && session != null) {
-            // SDLActivity joins the engine thread without a deadline. A stopped
-            // renderer cannot always pump quit (e.g. while blocked in a driver).
-            // Only this already-finishing :game process may terminate itself.
-            new Thread(() -> {
+        // The deadline covers SDL shutdown only. Never race the final SAF write.
+        class ShutdownDeadline implements Runnable {
+            private boolean armed=true;
+            synchronized void cancel(){armed=false;}
+            @Override public void run(){
                 android.os.SystemClock.sleep(4000);
-                android.util.Log.w("EDuke32","SDL shutdown timeout in finishing game process");
-                DiagnosticApp.phase(attempt,"GameActivity.GameExitDeadline kill_shutdown_timeout");
-                android.os.Process.killProcess(android.os.Process.myPid());
-            }, "GameExitDeadline").start();
+                synchronized(this){
+                    if(!armed)return;
+                    android.util.Log.w("EDuke32","SDL shutdown timeout in finishing game process");
+                    DiagnosticApp.phase(attempt,"GameActivity.GameExitDeadline kill_shutdown_timeout");
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                }
+            }
         }
-        super.onDestroy();
+        ShutdownDeadline deadline=null;
+        if (isFinishing() && !isChangingConfigurations() && session != null) {
+            // SDLActivity joins the engine thread without a deadline.
+            deadline=new ShutdownDeadline();
+            new Thread(deadline,"GameExitDeadline").start();
+        }
+        try { super.onDestroy(); }
+        finally { if(deadline!=null)deadline.cancel(); }
         if(safResources!=null&&isFinishing()&&!isChangingConfigurations())SaveFolderSync.flush();
         // Native game engines leave process-wide state behind after SDL exits.
         // This Activity runs in :game, so the launcher remains alive.

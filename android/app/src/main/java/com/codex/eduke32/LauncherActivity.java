@@ -367,7 +367,7 @@ public class LauncherActivity extends Activity {
                 String batch=entry.optString("batch");
                 if(!batch.isEmpty()){
                     if(!batch.equals(new File(batch).getName()))throw new java.io.IOException("Invalid saved BAT name");
-                    new SafReadTree(this,Uri.parse(uri)).resourceTree().readText(batch,65536);
+                    readScopedBatch(new SafReadTree(this,Uri.parse(uri)),batch);
                 }
                 rememberLegacySafPreset(id,entry,uri);
                 getSharedPreferences("launcher_settings",MODE_PRIVATE).edit()
@@ -475,13 +475,16 @@ public class LauncherActivity extends Activity {
         return name.isEmpty()?"eduke32 ":readBatch(root,name);
     }
 
+    private String readScopedBatch(SafReadTree scoped,String name)throws java.io.IOException {
+        ResourceTree resources=scoped.resourceTree();
+        return resources.isFile(name)?resources.readText(name,65536):scoped.recoverBatch(name);
+    }
+
     private String readBatch(File root,String name)throws java.io.IOException {
         if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT){
             SafReadTree scoped=safTree("saf_tree");
             if(scoped==null)throw new java.io.IOException("Select a game folder");
-            ResourceTree resources=scoped.resourceTree();
-            if(!resources.isFile(name))return scoped.recoverBatch(name);
-            return resources.readText(name,65536);
+            return readScopedBatch(scoped,name);
         }
         File file=BatchLaunch.scoped(root,name);
         if(file!=null && !file.exists() && presetBackup!=null){
@@ -980,6 +983,8 @@ public class LauncherActivity extends Activity {
             }
         }
         clearFinishedAudio();
+        if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT && pendingSafPick==null
+                && GameSession.pid(this)==0 && activateScopedBackup())showLauncher();
     }
     @Override protected void onPause() {
         if(flushOpenDraft!=null)flushOpenDraft.run();
@@ -1265,11 +1270,16 @@ public class LauncherActivity extends Activity {
         if(org.libsdl.app.BuildConfig.SAF_EXPERIMENT)activateScopedBackup();
         showLauncher();
     }
-    private void activateScopedBackup() {
+    private boolean activateScopedBackup() {
+        if(ScopedLauncherBackup.selected(this)==null||GameSession.pid(this)!=0)return false;
+        boolean changed=false;
         try {
-            if(!ScopedLauncherBackup.activate(this))return;
-            new TouchLayoutBackup(this).migrate();
+            changed=ScopedLauncherBackup.activate(this);
         }catch(Exception e){launchError(e.getMessage());}
+        try {
+            changed|=new TouchLayoutBackup(this).migrate();
+        }catch(Exception e){launchError(e.getMessage());}
+        return changed;
     }
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);

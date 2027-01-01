@@ -34,7 +34,11 @@ public class SelectionTest {
         public String toString(){return id;}
         String getAuthority(){return "com.android.externalstorage.documents";}
     }
+    static class DirectGameStorage {
+        static File selected(Object context,GamePreset game){return null;}
+    }
     static class DocumentsContract {
+        static Uri buildTreeDocumentUri(String a,String id){return Uri.parse("content://"+a+"/tree/"+id);}
         static final String EXTRA_INITIAL_URI="initial";
         static Uri buildDocumentUri(String a,String id){return Uri.parse(id);}
         static String getTreeDocumentId(Uri u){return u.id.substring(u.id.indexOf("/tree/")+6);}
@@ -77,10 +81,28 @@ public class SelectionTest {
         String id="duke3d";
         static GamePreset fromId(String id){return DUKE3D;}
     }
-    static class SafReadTree {
+    static class ResourceTree {
+        static boolean present=true,readable=true;
+        static int reads;
+        boolean isFile(String name){return present;}
+        String readText(String name,int limit)throws java.io.IOException{
+            assert limit==65536 && present;
+            reads++;
+            if(!readable)throw new java.io.IOException("unreadable");
+            return "live";
+        }
+    }
+    static class SafReadTree extends ResourceTree {
+        static boolean backup;
+        static int recoveries;
         SafReadTree(Object o,Uri u){}
-        SafReadTree resourceTree(){return this;}
-        void readText(String name,int limit) {}
+        ResourceTree resourceTree(){return this;}
+        String recoverBatch(String name)throws java.io.IOException{
+            assert !present && name.equals("DNF.bat");
+            recoveries++;
+            if(!backup)throw new java.io.IOException("no backup");
+            return "recovered";
+        }
         static boolean covers(Uri u,Uri v){
             return ScopedBackupPolicy.covers(u.getAuthority(),DocumentsContract.getTreeDocumentId(u),DocumentsContract.getTreeDocumentId(v));
         }
@@ -117,6 +139,10 @@ if 'private void saveNamedPreset(' in source:
     code += method('    private void selectSavedBatch(')
 code += section('    private static final int PICK_SAF_FOLDER', '    private SafReadTree safTree(')
 code += section('    private String activeCustomPreset(', '        File folder = DirectGameStorage.selected(this, preset);') + '        return "";\n    }\n'
+code += method('    private String legacySafUri(')
+code += method('    private String presetSafUri(')
+code += method('    private void rememberLegacySafPreset(')
+code += method('    private String readScopedBatch(')
 code += section('    private boolean selectCustomPreset(', '            File folder = new File(entry.getString("folder"));') + '''
         } catch(Exception e){launchError(e.getMessage());} return false;
     }
@@ -151,6 +177,22 @@ code += r'''
         SelectionTest a=new SelectionTest();
         assert !a.click("Imperium").showing;
         assert a.activeCustomPreset(a.customPresets()).equals("Imperium");
+        assert ResourceTree.reads==1 && SafReadTree.recoveries==0;
+        String before=settings.toString();
+        ResourceTree.present=false;
+        assert !a.selectCustomPreset("DNF",entries.get("DNF"));
+        assert settings.toString().equals(before) && original.equals(entries.toString());
+        SafReadTree.backup=true;
+        ResourceTree.present=true;
+        ResourceTree.readable=false;
+        assert !a.selectCustomPreset("DNF",entries.get("DNF"));
+        assert settings.toString().equals(before) && original.equals(entries.toString());
+        assert ResourceTree.reads==2 && SafReadTree.recoveries==1;
+        ResourceTree.present=false;
+        assert a.selectCustomPreset("DNF",entries.get("DNF")) && SafReadTree.recoveries==2;
+        assert settings.get("duke3d_batch").equals("DNF.bat");
+        ResourceTree.present=ResourceTree.readable=true;
+        assert a.selectCustomPreset("Imperium",entries.get("Imperium"));
         Dialog old=a.click("SSTTC");
         assert old.showing && a.picker.initial.id.equals("primary:Mods/SSTTC");
         a.onActivityResult(PICK_SAF_CUSTOM,RESULT_OK,new Intent(tree("SSTTC")));
@@ -235,6 +277,6 @@ if 'private void saveNamedPreset(' not in source:
 with tempfile.TemporaryDirectory() as temp:
     f = pathlib.Path(temp) / 'SelectionTest.java'
     f.write_text(code,encoding='utf-8')
-    subprocess.run(['javac','-encoding','UTF-8','-d',temp,str(f),str(folder/'ScopedBackupPolicy.java')],check=True)
+    subprocess.run(['javac','-encoding','UTF-8','-d',temp,str(f),str(folder/'ScopedBackupPolicy.java'),str(folder/'LegacySafPath.java')],check=True)
     subprocess.run(['java','-ea','-cp',temp,'com.codex.eduke32.SelectionTest'] +
                    ([] if 'pendingSafPick' in source else ['before']),check=True)

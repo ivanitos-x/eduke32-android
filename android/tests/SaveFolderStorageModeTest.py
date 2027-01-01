@@ -25,8 +25,10 @@ assert 'previous.getProperty("legacy-recovered")' in folder and 'state.putAll(pr
 backup = (java / 'ScopedLauncherBackup.java').read_text(encoding='utf-8')
 layout = (java / 'TouchLayoutBackup.java').read_text(encoding='utf-8')
 saf = (java / 'SafReadTree.java').read_text(encoding='utf-8')
-assert 'validateValues(incoming);' in backup and 'settings.contains(k)' in backup
-assert 'restoreBytes(data,true)' in layout and 'CustomTouchButtons.hasSavedLayout(activity)' in layout
+assert 'validateValues(incoming);' in backup and 'SharedSnapshotPolicy.decide(' in backup
+assert 'restoreBytes(bytes,false)' in layout and 'CustomTouchButtons.hasSavedLayout(activity)' in layout
+assert 'GameSession.pid(c)!=0' in backup and 'GameSession.pid(activity)!=0' in layout
+assert 'activateScopedBackup())showLauncher();' in launch
 assert 'ScopedLauncherBackup.store(' not in saf and 'backupBatch(' not in saf
 assert 'ScopedLauncherBackup.saveExistingBatRecovery' not in launch
 assert 'ScopedBackupPolicy.name(' not in backup

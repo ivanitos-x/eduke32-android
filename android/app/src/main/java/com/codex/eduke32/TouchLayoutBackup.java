@@ -41,8 +41,7 @@ final class TouchLayoutBackup {
         if (!Double.isFinite(value) || value < lo || value > hi) throw new IOException("Invalid button coordinate or size");
         return (float)value;
     }
-    void save() throws Exception {
-        if (!accessible()) throw new IOException("Storage access is required");
+    private byte[] capture() throws Exception {
         JSONObject positions = new JSONObject();
         for (int i=0; i<ControlLayoutView.PREF_IDS.length; i++) {
             if (i == GameActivity.LEGACY_SATCHEL_SLOT) continue;
@@ -60,11 +59,28 @@ final class TouchLayoutBackup {
         byte[] bytes = new JSONObject().put("schema",1).put("positions",positions)
             .put("custom",custom).toString(2).getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_BYTES) throw new IOException("Touch layout too large");
-        if(scoped()){
-            ScopedLauncherBackup.store(activity,"layout",bytes);
-            if (!prefs.edit().putBoolean(READY,true).commit())throw new IOException("Cannot record layout backup");
-            return;
-        }
+        return bytes;
+    }
+    private boolean virgin() {
+        if(initialized()||CustomTouchButtons.hasSavedLayout(activity))return false;
+        for(String id:ControlLayoutView.PREF_IDS)
+            if(prefs.contains("x_"+id)||prefs.contains("y_"+id)||prefs.contains("size_"+id))return false;
+        return true;
+    }
+    private boolean syncScoped()throws Exception {
+        if(!accessible()||GameSession.pid(activity)!=0)return false;
+        boolean changed=ScopedLauncherBackup.syncShared(activity,"layout",new ScopedLauncherBackup.LocalSnapshot(){
+            @Override public byte[] capture()throws Exception{return TouchLayoutBackup.this.capture();}
+            @Override public boolean virgin(){return TouchLayoutBackup.this.virgin();}
+            @Override public void apply(byte[] bytes)throws Exception{restoreBytes(bytes,false);}
+        });
+        if(!prefs.edit().putBoolean(READY,true).commit())throw new IOException("Cannot record layout backup");
+        return changed;
+    }
+    void save() throws Exception {
+        if (!accessible()) throw new IOException("Storage access is required");
+        if(scoped()){syncScoped();return;}
+        byte[] bytes=capture();
         File parent = file.getBaseFile().getParentFile();
         if (!parent.isDirectory() && !parent.mkdirs()) throw new IOException("Cannot create layout folder");
         FileOutputStream out=null;
@@ -76,28 +92,26 @@ final class TouchLayoutBackup {
         }
         if (!prefs.edit().putBoolean(READY,true).commit()) throw new IOException("Cannot record layout backup");
     }
-    void migrate() throws Exception {
-        if(!accessible()) return;
-        if(scoped() && GameSession.pid(activity)!=0)return;
-        if(scoped() && !initialized()) {
-            byte[] data=ScopedLauncherBackup.latest(activity,"layout");
-            if(data!=null) {
-                restoreBytes(data,true);
-            }
-        }
-        if (scoped() || !exists()) save();
+    boolean migrate() throws Exception {
+        if(!accessible())return false;
+        if(scoped())return syncScoped();
+        if(!exists())save();
+        return false;
     }
     void changed() throws Exception {
-        if (!accessible() || (!initialized() && exists())) return;
+        if(!accessible())return;
+        // In-game edits are durable locally and published after the game exits.
+        if(scoped()){syncScoped();return;}
+        if(!initialized()&&exists())return;
         save();
     }
     void restore() throws Exception {
         if (scoped()?ScopedLauncherBackup.selected(activity)==null:!DirectGameStorage.hasAccess(activity)) throw new IOException("Storage access is required");
         byte[] bytes;
         if(scoped()){
-            bytes=ScopedLauncherBackup.latest(activity,"layout");
-            if(bytes==null)throw new IOException("No saved touch layout");
-            if(bytes.length>MAX_BYTES)throw new IOException("Touch layout too large");
+            if(!accessible())throw new IOException("Enable backup access first");
+            syncScoped();
+            return;
         } else try (java.io.InputStream in=file.openRead(); java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()) {
             byte[] buffer=new byte[4096];
             for (int n; (n=in.read(buffer))!=-1;) {

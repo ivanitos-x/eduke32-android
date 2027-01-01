@@ -63,10 +63,13 @@ final class ScopedLauncherBackup {
         }
         return files;
     }
-    private static SaveFolderSync.Documents currentFolder(Context c, Uri tree, boolean create) throws IOException {
+    private static SaveFolderSync.Documents folder(Context c,Uri tree,String name,boolean create)throws IOException {
         Uri root=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
-        Uri dir=new SaveFolderSync.Documents(c,tree,root).childDirectory(ScopedBackupPolicy.currentDirectory(c.getPackageName()),create);
+        Uri dir=new SaveFolderSync.Documents(c,tree,root).childDirectory(name,create);
         return dir==null?null:new SaveFolderSync.Documents(c,tree,dir);
+    }
+    private static SaveFolderSync.Documents currentFolder(Context c,Uri tree,boolean create)throws IOException {
+        return folder(c,tree,ScopedBackupPolicy.currentDirectory(c.getPackageName()),create);
     }
     private static byte[] read(Context c,Uri u) throws IOException {
         try(InputStream in=c.getContentResolver().openInputStream(u); ByteArrayOutputStream out=new ByteArrayOutputStream()) {
@@ -85,7 +88,7 @@ final class ScopedLauncherBackup {
         if(dir==null)return null;
         return ScopedBackupPolicy.newestSnapshot(kind,children(c,tree,DocumentsContract.getDocumentId(dir)),u->read(c,u));
     }
-    private static AtomicFile journal(Context c) { return new AtomicFile(new File(c.getFilesDir(),"launcher-backup-sync.properties")); }
+    private static AtomicFile journal(Context c) { return new AtomicFile(new File(c.getFilesDir(),"launcher-shared-sync.properties")); }
 
     private static Properties loadJournal(AtomicFile file) throws IOException {
         Properties state=new Properties();
@@ -94,57 +97,164 @@ final class ScopedLauncherBackup {
         return state;
     }
 
-    private static SaveDocumentWriter<Uri> writer(Context c,SaveFolderSync.Documents folder) throws IOException {
-        AtomicFile file=journal(c);
-        return new SaveDocumentWriter<>(folder,loadJournal(file),state->{
-            FileOutputStream out=file.startWrite();
-            try {
-                state.store(out,"Launcher backup transaction");
-                out.getFD().sync();
-                file.finishWrite(out);
-            } catch(IOException | RuntimeException e) { file.failWrite(out); throw e; }
-            if(!state.equals(loadJournal(file)))throw new IOException("Could not retain launcher backup transaction");
-        });
+    private static void persistJournal(AtomicFile file,Properties state)throws IOException {
+        FileOutputStream out=file.startWrite();
+        try {
+            state.store(out,"Launcher backup transaction");
+            out.getFD().sync();
+            file.finishWrite(out);
+        } catch(IOException | RuntimeException e) { file.failWrite(out); throw e; }
+        if(!state.equals(loadJournal(file)))throw new IOException("Could not retain launcher backup transaction");
+    }
+    private static SaveDocumentWriter<Uri> writer(SaveFolderSync.Documents folder,AtomicFile file,Properties state) {
+        return new SaveDocumentWriter<>(folder,state,next->persistJournal(file,next));
     }
 
     private static RandomAccessFile lock(Context c) throws IOException {
         return new RandomAccessFile(new File(c.getFilesDir(),"launcher-backup-sync.lock"),"rw");
     }
 
-    static synchronized byte[] latest(Context c,String kind) throws Exception {
+    private static String digest(byte[] data)throws IOException {
+        return data==null?null:SaveDocumentWriter.digest(new ByteArrayInputStream(data));
+    }
+    private static byte[] stableRead(Context c,SaveFolderSync.Documents folder,String name)throws IOException {
+        if(folder==null)return null;
+        Map<String,Uri> files=folder.files();
+        SaveDocumentWriter.requireSettled(files.keySet());
+        Uri document=ScopedBackupPolicy.currentFile(files,name);
+        if(document==null)return null;
+        byte[] data=read(c,document);
+        Map<String,Uri> next=folder.files();
+        SaveDocumentWriter.requireSettled(next.keySet());
+        Uri check=ScopedBackupPolicy.currentFile(next,name);
+        if(check==null||!digest(data).equals(digest(read(c,check))))
+            throw new IOException("Shared metadata changed while reading; retry after the other game closes");
+        return data;
+    }
+    private static byte[] oldCurrent(Context c,Uri tree,String dir,String name)throws Exception {
+        SaveFolderSync.Documents old=folder(c,tree,dir,false);
+        if(old==null)return null;
+        // Old package-specific folders are read-only, including pending work.
+        return stableRead(c,old,name);
+    }
+    private static byte[] migrationSource(Context c,Uri tree,String kind)throws Exception {
+        String name=ScopedBackupPolicy.currentName(kind);
+        byte[] release=oldCurrent(c,tree,"Launcher",name);
+        byte[] debug=oldCurrent(c,tree,"Launcher-debug",name);
+        if(SharedSnapshotPolicy.compatibleLegacy(digest(release),digest(debug))!=null)
+            return release==null?debug:release;
+        byte[] snapshot=latestSnapshot(c,tree,kind);
+        if(snapshot!=null)return snapshot;
+        release=legacyFile(c,"Presets",name);
+        debug=legacyFile(c,"Presets-debug",name);
+        if(kind.equals("presets")) {
+            if(release!=null)release=new JSONObject().put("schema",1).put("values",convertLegacy(c,release)).toString().getBytes(StandardCharsets.UTF_8);
+            if(debug!=null)debug=new JSONObject().put("schema",1).put("values",convertLegacy(c,debug)).toString().getBytes(StandardCharsets.UTF_8);
+        }
+        if(SharedSnapshotPolicy.compatibleLegacy(digest(release),digest(debug))==null)return null;
+        return release==null?debug:release;
+    }
+    private static byte[] ownLegacy(Context c,Uri tree,String kind)throws Exception {
+        String name=ScopedBackupPolicy.currentName(kind);
+        byte[] data=oldCurrent(c,tree,ScopedBackupPolicy.previousDirectory(c.getPackageName()),name);
+        if(data!=null)return data;
+        data=legacyFile(c,"com.codex.eduke32".equals(c.getPackageName())?"Presets":"Presets-debug",name);
+        if(data==null||!kind.equals("presets"))return data;
+        return new JSONObject().put("schema",1).put("values",convertLegacy(c,data)).toString().getBytes(StandardCharsets.UTF_8);
+    }
+    static synchronized byte[] latest(Context c,String kind)throws Exception {
         Uri tree=selected(c);
         if(tree==null)return null;
-        // The old explicit BAT recovery reader remains available without a writer.
+        // Explicit authorized reads of historical BAT backups remain unchanged.
         if(kind.startsWith("bat-"))return latestSnapshot(c,tree,kind);
         String name=ScopedBackupPolicy.currentName(kind);
-        try(RandomAccessFile file=lock(c); FileLock ignored=file.getChannel().lock()) {
+        try(RandomAccessFile file=lock(c);FileLock ignored=file.getChannel().lock()) {
             SaveFolderSync.Documents folder=currentFolder(c,tree,false);
+            AtomicFile j=journal(c);
+            Properties state=loadJournal(j);
             if(folder!=null) {
-                writer(c,folder).recover();
-                Uri document=ScopedBackupPolicy.currentFile(folder.files(),name);
-                if(document!=null)return read(c,document);
+                writer(folder,j,state).recover();
+                byte[] remote=stableRead(c,folder,name);
+                if(remote!=null)return remote;
             }
-            byte[] snapshot=latestSnapshot(c,tree,kind);
-            if(snapshot!=null)return snapshot;
-            boolean production="com.codex.eduke32".equals(c.getPackageName());
-            byte[] legacy=legacyFile(c,production?"Presets":"Presets-debug",name);
-            if(legacy==null)legacy=legacyFile(c,production?"Presets-debug":"Presets",name);
-            return legacy==null||!kind.equals("presets")?legacy:
-                    new JSONObject().put("schema",1).put("values",convertLegacy(c,legacy)).toString().getBytes(StandardCharsets.UTF_8);
+            if(state.containsKey("last."+name)||state.containsKey("pending.token"))
+                throw new IOException("Shared metadata is missing; legacy files were retained");
+            return migrationSource(c,tree,kind);
         }
     }
-
-    static synchronized void store(Context c,String kind,byte[] bytes) throws Exception {
-        String name=ScopedBackupPolicy.currentName(kind);
+    interface LocalSnapshot {
+        byte[] capture() throws Exception;
+        boolean virgin();
+        void apply(byte[] data) throws Exception;
+    }
+    // Only sequential package sessions are supported. Each package keeps its own
+    // digest baseline; a different package's pending provider transaction is HOLD.
+    static synchronized boolean syncShared(Context c,String kind,LocalSnapshot local)throws Exception {
         Uri tree=selected(c);
-        if(tree==null||!enabled(c))return;
-        if(bytes.length>LIMIT)throw new IOException("Backup too large");
-        try(RandomAccessFile file=lock(c); FileLock ignored=file.getChannel().lock()) {
-            File staged=File.createTempFile("launcher-backup-",".tmp",c.getCacheDir());
-            try {
-                try(FileOutputStream out=new FileOutputStream(staged)) { out.write(bytes); }
-                writer(c,currentFolder(c,tree,true)).publish(staged,name);
-            } finally { staged.delete(); }
+        if(tree==null||!enabled(c)||GameSession.pid(c)!=0)return false;
+        String name=ScopedBackupPolicy.currentName(kind), remoteKey="last."+name, localKey="local."+name;
+        try(RandomAccessFile file=lock(c);FileLock ignored=file.getChannel().lock()) {
+            AtomicFile j=journal(c);
+            Properties state=loadJournal(j);
+            SaveFolderSync.Documents folder=currentFolder(c,tree,false);
+            if(folder!=null)writer(folder,j,state).recover();
+            else if(state.containsKey("pending.token"))
+                throw new IOException("Shared metadata folder is missing; transaction retained");
+            byte[] remote=stableRead(c,folder,name);
+            byte[] before=local.capture();
+            boolean virgin=local.virgin();
+            byte[] legacy=null;
+            if(state.getProperty(remoteKey)==null
+                    && (remote==null || (!virgin && !digest(before).equals(digest(remote))))) {
+                try{legacy=migrationSource(c,tree,kind);}
+                catch(SharedSnapshotPolicy.LegacyConflict conflict) {
+                    // A newly installed package may still use its own verified old
+                    // snapshot locally. Neither conflicting document is published.
+                    if(virgin&&remote==null&&digest(before).equals(digest(local.capture()))) {
+                        byte[] own=ownLegacy(c,tree,kind);
+                        if(own!=null)local.apply(own);
+                    }
+                    throw conflict;
+                }
+            }
+            boolean applied=false;
+            SharedSnapshotPolicy.Action action=SharedSnapshotPolicy.decide(
+                    digest(before),digest(remote),state.getProperty(localKey),state.getProperty(remoteKey),
+                    virgin,digest(legacy));
+            if(action==SharedSnapshotPolicy.Action.PULL) {
+                byte[] source=remote==null?legacy:remote;
+                // Apply only validated source through the caller; a changed local
+                // snapshot while reading is not clean and never gets replaced.
+                if(!digest(before).equals(digest(local.capture())))
+                    throw new IOException("Local metadata changed; retry after edits finish");
+                local.apply(source);
+                applied=true;
+                before=local.capture();
+                if(remote!=null) {
+                    state.setProperty(remoteKey,digest(remote));
+                    state.setProperty(localKey,digest(before));
+                    persistJournal(j,state);
+                    return true;
+                }
+                action=SharedSnapshotPolicy.Action.PUSH;
+            }
+            if(action==SharedSnapshotPolicy.Action.PUSH) {
+                if(!digest(before).equals(digest(local.capture())))
+                    throw new IOException("Local metadata changed; retry after edits finish");
+                if(folder==null)folder=currentFolder(c,tree,true);
+                File staged=File.createTempFile("launcher-backup-", ".tmp", c.getCacheDir());
+                try {
+                    if(before.length>LIMIT)throw new IOException("Backup too large");
+                    try(FileOutputStream out=new FileOutputStream(staged)){out.write(before);}
+                    writer(folder,j,state).publish(staged,name,true);
+                } finally { staged.delete(); }
+                remote=before;
+            }
+            if(remote==null)throw new IOException("Shared metadata is unavailable");
+            state.setProperty(remoteKey,digest(remote));
+            state.setProperty(localKey,digest(before));
+            persistJournal(j,state);
+            return applied;
         }
     }
     private static byte[] legacyFile(Context c,String folder,String filename) throws Exception {
@@ -181,13 +291,16 @@ final class ScopedLauncherBackup {
         JSONObject custom=root.getJSONObject("custom");
         for(Iterator<String> ids=custom.keys();ids.hasNext();) {
             String id=ids.next();JSONObject old=custom.getJSONObject(id);
-            String tree=legacyTree(c,old.getString("folder"));
+            Object path=old.opt("folder");
+            if(!(path instanceof String)||((String)path).trim().isEmpty())throw new IOException("Invalid legacy folder");
+            String tree=legacyTree(c,(String)path);
             String game=old.getString("game"), name=old.getString("name"), batch=old.optString("batch");
             if(id.isEmpty()||!GamePreset.fromId(game).id.equals(game)||name.trim().isEmpty()
                 ||!validBatch(batch))throw new IOException("Invalid legacy preset");
-            // Non-primary paths cannot be safely translated; retain original backup untouched.
-            if(tree.isEmpty())continue;
-            converted.put(id,new JSONObject().put("game",game).put("name",name).put("batch",batch).put("saf_uri",tree));
+            JSONObject entry=new JSONObject().put("game",game).put("name",name).put("batch",batch);
+            if(tree.isEmpty())entry.put("folder",path);
+            else entry.put("saf_uri",tree);
+            converted.put(id,entry);
         }
         values.put("custom_presets",converted.toString());
         String selected=root.getString("selected");
@@ -218,44 +331,43 @@ final class ScopedLauncherBackup {
         }
         return values;
     }
-    /** One-time import, with local SAF settings taking precedence. Legacy files are read only. */
     static synchronized boolean activate(Context c)throws Exception {
         if(selected(c)==null)return false;
-        if(enabled(c)&&prefs(c).getBoolean("imported_presets",false))return false;
-        if(!prefs(c).getBoolean("imported_presets",false)) {
-            SharedPreferences settings=c.getSharedPreferences("launcher_settings",Context.MODE_PRIVATE);
-            byte[] existing=latest(c,"presets");
-            JSONObject incoming;
-            if(existing!=null) {
-                JSONObject root=new JSONObject(new String(existing,StandardCharsets.UTF_8));
-                if(root.getInt("schema")!=1)throw new IOException("Unsupported preset backup");
-                incoming=root.getJSONObject("values");
-            } else incoming=new JSONObject();
-            validateValues(incoming);
-            SharedPreferences.Editor edit=settings.edit();
-            JSONObject custom=new JSONObject(settings.getString("custom_presets","{}"));
-            JSONObject oldCustom=new JSONObject(incoming.optString("custom_presets","{}"));
-            for(Iterator<String> ids=oldCustom.keys();ids.hasNext();) {
-                String id=ids.next();if(!custom.has(id))custom.put(id,oldCustom.getJSONObject(id));
-            }
-            if(custom.length()>0)edit.putString("custom_presets",custom.toString());
-            for(Iterator<String> keys=incoming.keys();keys.hasNext();) {
-                String k=keys.next();
-                if(k.equals("custom_presets")||settings.contains(k))continue;
-                Object v=incoming.get(k);
-                if(k.endsWith("_batch")) {
-                    String treeKey=k.substring(0,k.length()-6)+"_saf_tree";
-                    if(!settings.getString(treeKey,"").isEmpty()&&!settings.getString(treeKey,"").equals(incoming.optString(treeKey)))continue;
-                }
-                if(k.equals("active_custom_preset")&&settings.contains("game_preset"))continue;
-                if(k.endsWith("_mode")&&settings.contains(k.substring(0,k.length()-5)))continue;
-                if(v instanceof Boolean)edit.putBoolean(k,(Boolean)v);else edit.putString(k,(String)v);
-            }
-            if(!edit.commit())throw new IOException("Could not import saved presets");
-            if(!prefs(c).edit().putBoolean("imported_presets",true).commit())throw new IOException("Could not retain import state");
-        }
         enable(c);
-        return true;
+        return savePresets(c);
+    }
+    static synchronized boolean savePresets(Context c)throws Exception {
+        SharedPreferences settings=c.getSharedPreferences("launcher_settings",Context.MODE_PRIVATE);
+        return syncShared(c,"presets",new LocalSnapshot(){
+            @Override public byte[] capture()throws Exception{return snapshot(settings.getAll());}
+            @Override public boolean virgin(){
+                for(String k:settings.getAll().keySet())if(key(k))return false;
+                return true;
+            }
+            @Override public void apply(byte[] data)throws Exception{
+                JSONObject root=new JSONObject(new String(data,StandardCharsets.UTF_8));
+                if(root.getInt("schema")!=1)throw new IOException("Unsupported preset backup");
+                JSONObject incoming=root.getJSONObject("values");
+                validateValues(incoming);
+                SharedPreferences.Editor edit=settings.edit();
+                for(String k:settings.getAll().keySet())if(key(k)&&!incoming.has(k))edit.remove(k);
+                for(Iterator<String> keys=incoming.keys();keys.hasNext();){
+                    String k=keys.next();Object v=incoming.get(k);
+                    if(v instanceof Boolean)edit.putBoolean(k,(Boolean)v);else edit.putString(k,(String)v);
+                }
+                if(!edit.commit())throw new IOException("Could not refresh saved presets");
+            }
+        });
+    }
+    private static byte[] snapshot(Map<String,?> data)throws Exception {
+        JSONObject values=new JSONObject();
+        for(String k:new TreeSet<>(data.keySet()))if(key(k)){
+            Object v=data.get(k);
+            if(!(v instanceof String||v instanceof Boolean))throw new IOException("Invalid setting type");
+            values.put(k,v);
+        }
+        validateValues(values);
+        return new JSONObject().put("schema",1).put("values",values).toString().getBytes(StandardCharsets.UTF_8);
     }
     private static boolean key(String k) {
         if(k.equals("game_preset") || k.equals("active_custom_preset") || k.equals("custom_presets"))return true;
@@ -265,17 +377,6 @@ final class ScopedLauncherBackup {
                 ||k.startsWith("args:"+g.id+":")||k.startsWith("addon:args:"+g.id+":")) return true;
         }
         return false;
-    }
-    static void savePresets(Context c) throws Exception {
-        if(!enabled(c))return;
-        JSONObject values=new JSONObject();
-        Map<String,?> data=c.getSharedPreferences("launcher_settings",Context.MODE_PRIVATE).getAll();
-        for(String k:new TreeSet<>(data.keySet())) if(key(k)) {
-            Object v=data.get(k);
-            if(v instanceof String || v instanceof Boolean) values.put(k,v);
-        }
-        validateValues(values);
-        store(c,"presets",new JSONObject().put("schema",1).put("values",values).toString().getBytes(StandardCharsets.UTF_8));
     }
     private static void validateValues(JSONObject values)throws Exception {
         Iterator<String> iter=values.keys();
@@ -295,7 +396,12 @@ final class ScopedLauncherBackup {
                 for(Iterator<String> ids=custom.keys();ids.hasNext();) {
                     JSONObject entry=custom.getJSONObject(ids.next());
                     String id=entry.getString("game");
-                    if(!GamePreset.fromId(id).id.equals(id)||entry.getString("saf_uri").isEmpty()||!validTree(entry.getString("saf_uri"))||entry.optString("name").trim().isEmpty()||!validBatch(entry.optString("batch")))
+                    // Preserve direct-storage records verbatim. Only the launcher may resolve
+                    // a legacy folder hint and require its own persisted grant at selection.
+                    Object location=entry.opt(entry.has("saf_uri")?"saf_uri":"folder");
+                    if(!(location instanceof String)||((String)location).trim().isEmpty()
+                        ||(entry.has("saf_uri")&&!validTree((String)location))
+                        ||!GamePreset.fromId(id).id.equals(id)||entry.optString("name").trim().isEmpty()||!validBatch(entry.optString("batch")))
                         throw new IOException("Invalid saved preset");
                 }
             }

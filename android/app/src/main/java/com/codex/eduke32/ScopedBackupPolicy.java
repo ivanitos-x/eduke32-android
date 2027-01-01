@@ -10,6 +10,11 @@ import java.util.regex.Pattern;
 /** Host-testable restriction and integrity rules for SAF launcher metadata. */
 final class ScopedBackupPolicy {
     static String currentDirectory(String packageName) {
+        // Both supported variants use the same explicit Documents/EDuke32 grant.
+        // Do not reuse the older per-package folders; older builds still write there.
+        return "Launcher-shared";
+    }
+    static String previousDirectory(String packageName) {
         return "com.codex.eduke32".equals(packageName) ? "Launcher" : "Launcher-debug";
     }
 

@@ -133,10 +133,24 @@ final class SaveDocumentWriter<T> {
     }
 
     boolean publish(File source, String name) throws IOException {
+        return publish(source, name, false);
+    }
+
+    // Another package's journal is private. Never adopt or clean up its work.
+    static void requireSettled(Collection<String> names) throws IOException {
+        for (String name : names) if (name.startsWith("eduke32-write-"))
+            throw new IOException("Unfinished save transaction in the selected folder");
+    }
+
+    boolean publish(File source, String name, boolean scopedSave) throws IOException {
         recover();
         String next;
         try (InputStream in = new FileInputStream(source)) { next = digest(in); }
-        T previous = find(folder.files(), name);
+        Map<String,T> existing = folder.files();
+        if (scopedSave) requireSettled(existing.keySet());
+        T previous = find(existing, name);
+        if (scopedSave && previous == null && state.containsKey("last." + name))
+            throw new IOException("The shared copy of " + name + " is missing; kept the local copy");
         String old = previous == null ? "" : digest(previous);
         if (old.equals(next)) {
             remember(name, next);
@@ -168,7 +182,14 @@ final class SaveDocumentWriter<T> {
             if (!folder.name(candidate).startsWith(prefix() + "ready.") || !next.equals(digest(candidate)))
                 throw new IOException("The provider could not verify the staged copy of " + name);
 
-            T current = find(folder.files(), name);
+            Map<String,T> currentFiles = folder.files();
+            if (scopedSave) {
+                String own = prefix();
+                for (String entry : currentFiles.keySet())
+                    if (entry.startsWith("eduke32-write-") && !entry.startsWith(own))
+                        throw new IOException("Another package is publishing a document");
+            }
+            T current = find(currentFiles, name);
             if (current != null ? !old.equals(digest(current)) : !old.isEmpty())
                 throw new IOException("The selected folder changed while copying " + name);
             if (current != null) {

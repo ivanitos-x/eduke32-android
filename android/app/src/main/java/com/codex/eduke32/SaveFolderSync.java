@@ -207,16 +207,30 @@ final class SaveFolderSync {
     private static void prepareLocked(Context context, GamePreset game, Uri selected, File profile, boolean importRoot) throws IOException {
         Binding binding = new Binding(context, game, selected, profile);
         if (!profile.isDirectory() && !profile.mkdirs()) throw new IOException("Cannot create the save profile");
+        boolean canonicalReady = false;
         try (RandomAccessFile lock = profileLock(binding); FileLock ignored = lock.getChannel().lock()) {
             Properties state = binding.readState();
             Documents target = storage(binding, SAVE_ROOT, false);
             if (target != null) new SaveDocumentWriter<>(target, state, binding::writeState).recover();
-            Set<String> occupied = new HashSet<>(localSaves(binding).keySet());
+            Map<String,File> local = localSaves(binding);
+            if (target == null) {
+                if(state.containsKey("pending.token"))throw new IOException("Shared save folder is missing; retained pending transaction");
+                for(String name:local.keySet())if(state.containsKey("last."+name))
+                    throw new IOException("Shared save folder is missing; retained local "+name);
+            }
+            Set<String> occupied = new HashSet<>(local.keySet());
             File staging = File.createTempFile("eduke-progress-", ".tmp", binding.app.getCacheDir());
             try {
                 if (target != null) importRaw(binding, target, staging, occupied, state);
-                Documents previous = storage(binding, PREVIOUS_SAVE_ROOT, false);
-                if (previous != null) importRaw(binding, previous, staging, occupied, null);
+                canonicalReady = true;
+                // Once a slot has a canonical baseline, old backups cannot
+                // resurrect it if the user intentionally removed that copy.
+                for(String key:state.stringPropertyNames())if(key.startsWith("last."))occupied.add(key.substring(5));
+                if (!"true".equals(state.getProperty("previous-root-recovered"))) {
+                    Documents previous = storage(binding, PREVIOUS_SAVE_ROOT, false);
+                    if (previous != null) importRaw(binding, previous, staging, occupied, null);
+                    state.setProperty("previous-root-recovered", "true");
+                }
                 boolean firstRecovery = !"true".equals(state.getProperty("legacy-recovered"));
                 boolean shadowReview = game == GamePreset.SHADOWWARRIOR && !"true".equals(state.getProperty("shadow-slot-review"));
                 if (firstRecovery || shadowReview) {
@@ -236,6 +250,9 @@ final class SaveFolderSync {
             } finally { staging.delete(); }
         } catch (IOException | RuntimeException error) {
             warn(binding.app, error);
+            // A canonical conflict must not silently launch a stale private
+            // copy. Optional historical recovery remains best-effort.
+            if(!canonicalReady)throw new IOException("Cannot synchronize current saves: "+error.getMessage(),error);
         }
     }
 
@@ -287,8 +304,35 @@ final class SaveFolderSync {
         return true;
     }
 
+    private static String fileDigest(File file) throws IOException {
+        try (InputStream in = new FileInputStream(file)) { return SaveDocumentWriter.digest(in); }
+    }
+
+    // Only the canonical saves/<game>/<addon> entry can advance a known clean cache.
+    // The caller owns the profile lock, before the engine starts.
+    private static void refreshSynced(File local, File staging, String name, Properties state) throws IOException {
+        String key = "last." + name;
+        String shared = fileDigest(staging);
+        String baseline = state.getProperty(key);
+        String current = fileDigest(local);
+        if (shared.equals(baseline)) return; // Local changes are pending publication.
+        if (!shared.equals(current)) {
+            if (!current.equals(baseline))
+                throw new IOException("Different local and shared copies of "+name+"; both retained");
+            try (FileOutputStream out = new FileOutputStream(staging, true)) { out.getFD().sync(); }
+            try { android.system.Os.rename(staging.getPath(), local.getPath()); }
+            catch (android.system.ErrnoException error) { throw new IOException("Cannot refresh " + name, error); }
+        }
+        state.setProperty(key, shared);
+    }
+
     private static void importRaw(Binding binding, Documents from, File staging, Set<String> occupied, Properties state) throws IOException {
         Map<String,Uri> documents = from.files();
+        if (state != null) SaveDocumentWriter.requireSettled(documents.keySet());
+        Map<String,File> local = state == null ? Collections.emptyMap() : localSaves(binding);
+        if(state!=null)for(String name:local.keySet())
+            if(state.containsKey("last."+name)&&ScopedBackupPolicy.currentFile(documents,name)==null)
+                throw new IOException("Shared copy of "+name+" is missing; local copy retained");
         Set<String> names = new HashSet<>();
         for (String name : documents.keySet()) {
             String lower = NativeSaveFiles.name(name);
@@ -297,13 +341,40 @@ final class SaveFolderSync {
         }
         for (Map.Entry<String,Uri> file : documents.entrySet()) {
             String name = file.getKey();
-            if (!NativeSaveFiles.allowed(binding.game, name) || occupied.contains(NativeSaveFiles.name(name))) continue;
+            String key = NativeSaveFiles.name(name);
+            if (!NativeSaveFiles.allowed(binding.game, name) || (state == null && occupied.contains(key))) continue;
             try (InputStream in = from.read(file.getValue()); OutputStream out = new FileOutputStream(staging)) {
                 SaveDocumentWriter.copy(in, out, NativeSaveFiles.LIMIT);
             }
             String checked = NativeSaveFiles.checkedName(binding.game, name, staging);
-            if (checked != null && importMissing(binding, checked, staging, occupied) && state != null && NativeSaveFiles.name(name).equals(checked)) {
-                try (InputStream in = new FileInputStream(staging)) { state.setProperty("last." + checked, SaveDocumentWriter.digest(in)); }
+            if(state!=null) {
+                if(checked==null) {
+                    // An unrelated damaged slot (or zero-byte CFG) is retained
+                    // untouched, not a reason to prevent all game launches.
+                    // Never advance a known baseline or overwrite valid local data.
+                    if(local.containsKey(key)||state.containsKey("last."+key))
+                        throw new IOException("Invalid shared save or CFG with a local/baseline copy: "+name);
+                    continue;
+                }
+                Map<String,Uri> latest=from.files();
+                SaveDocumentWriter.requireSettled(latest.keySet());
+                Uri same=ScopedBackupPolicy.currentFile(latest,name);
+                if(same==null)throw new IOException("Shared copy of "+name+" disappeared while reading");
+                String shared=fileDigest(staging);
+                try(InputStream in=from.read(same)) {
+                    if(!shared.equals(SaveDocumentWriter.digest(in)))
+                        throw new IOException("Shared copy of "+name+" changed while reading");
+                }
+                SaveDocumentWriter.requireSettled(from.files().keySet());
+                if(checked.equals(key)&&local.containsKey(checked)) {
+                    refreshSynced(local.get(checked),staging,checked,state);
+                    binding.writeState(state);
+                    continue;
+                }
+            }
+            if (checked != null && importMissing(binding, checked, staging, occupied) && state != null && key.equals(checked)) {
+                state.setProperty("last."+checked,fileDigest(staging));
+                binding.writeState(state);
             }
         }
     }
@@ -463,7 +534,7 @@ final class SaveFolderSync {
             writer.recover();
             boolean copied = false, failed = false;
             for (Map.Entry<String,File> file : local.entrySet()) {
-                try { copied |= writer.publish(file.getValue(), file.getKey()); }
+                try { copied |= writer.publish(file.getValue(), file.getKey(), true); }
                 catch (IOException error) {
                     failed = true;
                     warn(binding.app, error);

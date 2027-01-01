@@ -36,8 +36,10 @@ public class ScopedBackupPolicyTest {
         boolean refused=false;
         try{ScopedBackupPolicy.name("../presets",1798039200000L,x);}catch(java.io.IOException e){refused=true;}
         require(refused);
-        require(ScopedBackupPolicy.currentDirectory("com.codex.eduke32").equals("Launcher"));
-        require(ScopedBackupPolicy.currentDirectory("com.codex.eduke32.debug").equals("Launcher-debug"));
+        require(ScopedBackupPolicy.currentDirectory("com.codex.eduke32").equals("Launcher-shared"));
+        require(ScopedBackupPolicy.currentDirectory("com.codex.eduke32.debug").equals("Launcher-shared"));
+        require(ScopedBackupPolicy.previousDirectory("com.codex.eduke32").equals("Launcher"));
+        require(ScopedBackupPolicy.previousDirectory("com.codex.eduke32.debug").equals("Launcher-debug"));
         require(ScopedBackupPolicy.currentName("presets").equals("presets.json"));
         require(ScopedBackupPolicy.currentName("layout").equals("touch-layout.json"));
         try { ScopedBackupPolicy.currentName("bat-"+"0".repeat(64)); throw new AssertionError(); }
