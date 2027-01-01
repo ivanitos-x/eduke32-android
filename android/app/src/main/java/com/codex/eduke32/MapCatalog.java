@@ -36,7 +36,7 @@ final class MapCatalog {
             case "-d": match=game==GamePreset.SHADOWWARRIOR ? lower.endsWith(".dmo") && path.getBytes(StandardCharsets.UTF_8).length<16 : demoType(game,lower) && (!lower.endsWith(".dmo") || dos);break;
             case "-music": match=game==GamePreset.SHADOWWARRIOR ? lower.endsWith(".flac") || lower.endsWith(".ogg") || lower.endsWith(".mid") : game!=GamePreset.EXHUMED && lower.endsWith(".mid")
                     || game!=GamePreset.NBLOOD && (lower.endsWith(".mp3") || lower.endsWith(".ogg"));break;
-            case "-midibank": match=game!=GamePreset.EXHUMED && lower.endsWith(".sf2");break;
+            case "-midibank": match=BatchLaunch.supportsMidiBank(game) && lower.endsWith(".sf2");break;
             default: match=lower.endsWith(".map");
         }
         return match && path.getBytes(StandardCharsets.UTF_8).length<240

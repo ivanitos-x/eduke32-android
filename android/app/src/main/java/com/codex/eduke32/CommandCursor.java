@@ -64,7 +64,7 @@ final class CommandCursor {
             if(used.contains(flag))continue;
             if(game!=GamePreset.DUKE3D && game!=GamePreset.BLOODCM
                     && !Arrays.asList("-map","-d","-music","-midibank","-debug").contains(flag))continue;
-            if(game==GamePreset.EXHUMED && flag.equals("-midibank"))continue;
+            if(flag.equals("-midibank") && !BatchLaunch.supportsMidiBank(game))continue;
             flags.add(flag);
         }
     }

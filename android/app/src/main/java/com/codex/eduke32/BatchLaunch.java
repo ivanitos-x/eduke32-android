@@ -18,6 +18,9 @@ final class BatchLaunch {
     final Map<String,MapCatalog> catalogs=new HashMap<>();
 
     static boolean definition(String flag){return "-x".equals(flag)||"-h".equals(flag);}
+    static boolean supportsMidiBank(GamePreset game){
+        return game!=GamePreset.SHADOWWARRIOR && game!=GamePreset.EXHUMED;
+    }
     static boolean audio(String flag){return "-music".equals(flag) || "-midibank".equals(flag);}
     static boolean sessionAudio(String text){
         return Pattern.compile("(?i)(?:^|[\\s\"])-(music|midibank)(?=[\\s\"]|$)").matcher(text).find();
@@ -211,9 +214,9 @@ final class BatchLaunch {
             }
             if(audio(flag) || flag.equals("-d")){
 
-                if(game==GamePreset.SHADOWWARRIOR && flag.equals("-midibank"))throw new IOException("VoidSW supports FLAC and OGG tracks");
-                if(flag.equals("-midibank") && game==GamePreset.EXHUMED)
-                    throw new IOException("Exhumed uses CD audio, not a MIDI bank");
+                if(flag.equals("-midibank") && !supportsMidiBank(game))
+                    throw new IOException(game==GamePreset.SHADOWWARRIOR
+                            ? "VoidSW supports FLAC and OGG tracks" : "Exhumed uses CD audio, not a MIDI bank");
                 if(!value.isEmpty()){
                     checkResource(root,value);
                     value=cwd+value;

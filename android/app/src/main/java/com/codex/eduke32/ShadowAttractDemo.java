@@ -72,7 +72,7 @@ final class ShadowAttractDemo {
         String base=unique(root,"","SW.GRP");
         if(base==null||!groupMap(root,base))return false;
         // Do not shadow a user's resource of the same name.
-        if(unique(root,"",NAME)!=null)return false;
+        if(unique(root,"",NAME)!=null || !looseMap(root,""))return false;
         if(args.length==0)return true;
         String spec=args[0].substring(ADDON.length());
         int colon=spec.indexOf(':');String mode=spec.substring(0,colon),path=spec.substring(colon+1);
@@ -91,9 +91,12 @@ final class ShadowAttractDemo {
         if(!addonRoot.isDirectory(sub))return false;
         String[] entries=addonRoot.list(sub);
         if(entries.length==0)return false; // inaccessible is not proof of absence
-        String override=unique(addonRoot,sub,MAP);
+        return looseMap(addonRoot,sub);
+    }
+    private static boolean looseMap(ResourceTree tree,String dir)throws IOException {
+        String override=unique(tree,dir,MAP);
         if(override==null)return true;
-        try(InputStream in=addonRoot.open(override)){return mapCRC(in,addonRoot.length(override));}
+        try(InputStream in=tree.open(override)){return mapCRC(in,tree.length(override));}
     }
     private static boolean correct(byte[] bytes)throws IOException {
         if(bytes.length!=SIZE)return false;
@@ -116,6 +119,8 @@ final class ShadowAttractDemo {
         File base=new File(filesDir,".config/eduke32").getCanonicalFile();
         profile=profile.getCanonicalFile();
         if(!profile.getPath().startsWith(base.getPath()+File.separator)||!profile.isDirectory())return false;
+        // A profile override may take precedence even when the demo is already cached.
+        if(profile.list()==null || !looseMap(ResourceTree.local(profile),""))return false;
         File target=new File(profile,NAME);
         if(!target.getCanonicalFile().equals(target.getAbsoluteFile()))return false;
         if(target.exists()){

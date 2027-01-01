@@ -105,6 +105,22 @@ public class EditorResourcesTest {
         check(hints("eduke32 -g extra.grp -music ",DUKE).items.equals(Arrays.asList("music one.mid","music/song.mp3","theme.mid")));
         check(hints("eduke32 -g extra.grp -d ",DUKE).label("packed.dmo").contains("extra.grp"));
         check(hints("eduke32 -midibank ",DUKE).items.equals(Arrays.asList("my bank.sf2")));
+        file("wrong.sf2",ascii("OggS........."));
+        for(GamePreset game:GamePreset.values()){
+            boolean bank=game!=GamePreset.SHADOWWARRIOR && game!=GamePreset.EXHUMED;
+            ArgumentHints flags=hints("eduke32 -m",game);
+            check(flags.items.contains("-music") && flags.items.contains("-midibank")==bank);
+            List<String> empty=Collections.emptyList();
+            check(MapCatalog.load(root,game,empty,"-midibank",false).names.containsKey("my bank.sf2")==bank);
+            MapCatalog tree=MapCatalog.loadTree(ResourceTree.local(root),game,empty,"-midibank",true);
+            check(tree.names.containsKey("my bank.sf2")==bank && !tree.names.containsKey("wrong.sf2"));
+            if(bank)continue;
+            try{read("-midibank \"my bank.sf2\"",game);throw new AssertionError();}
+            catch(IOException expected){
+                check(expected.getMessage().equals(game==GamePreset.SHADOWWARRIOR
+                        ? "VoidSW supports FLAC and OGG tracks" : "Exhumed uses CD audio, not a MIDI bank"));
+            }
+        }
         String audio="-midibank \"my bank.sf2\" -music \"music one.mid\"";
         check(BatchLaunch.sessionAudio("eduke32 "+audio));
         BatchLaunch.Routing routed=new BatchLaunch.Routing(read(audio+" -map \"Map one.map\"",DUKE).args.toArray(new String[0]));
