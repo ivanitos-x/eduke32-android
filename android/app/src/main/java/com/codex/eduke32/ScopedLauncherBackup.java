@@ -162,11 +162,27 @@ final class ScopedLauncherBackup {
         if(data==null||!kind.equals("presets"))return data;
         return new JSONObject().put("schema",1).put("values",convertLegacy(c,data)).toString().getBytes(StandardCharsets.UTF_8);
     }
+    static synchronized byte[] currentBat(Context c,String kind)throws Exception {
+        // Current shared recovery is one exact logical tree/name digest, not
+        // an evolving historical backup series. Never use this as a game-file writer.
+        if(kind==null||!kind.matches("bat-[0-9a-f]{64}"))throw new IOException("Invalid BAT recovery kind");
+        Uri tree=selected(c);if(tree==null)return null;
+        try(RandomAccessFile file=lock(c);FileLock ignored=file.getChannel().lock()){
+            byte[] bytes=stableRead(c,currentFolder(c,tree,false),kind+".bin");
+            if(bytes!=null&&bytes.length>65536)throw new IOException("Shared BAT exceeds 64 KiB");
+            return bytes;
+        }
+    }
     static synchronized byte[] latest(Context c,String kind)throws Exception {
         Uri tree=selected(c);
         if(tree==null)return null;
-        // Explicit authorized reads of historical BAT backups remain unchanged.
-        if(kind.startsWith("bat-"))return latestSnapshot(c,tree,kind);
+        if(kind.startsWith("bat-")){
+            byte[] current=currentBat(c,kind);
+            if(current!=null)return current;
+            byte[] legacy=latestSnapshot(c,tree,kind);
+            if(legacy!=null&&legacy.length>65536)throw new IOException("Legacy BAT exceeds 64 KiB");
+            return legacy;
+        }
         String name=ScopedBackupPolicy.currentName(kind);
         try(RandomAccessFile file=lock(c);FileLock ignored=file.getChannel().lock()) {
             SaveFolderSync.Documents folder=currentFolder(c,tree,false);
@@ -424,27 +440,140 @@ final class ScopedLauncherBackup {
         if(GameSession.pid(c)!=0)throw new IOException("Close the game before changing shared data");
         return tree;
     }
-    private static int requireAllPresetIds(byte[] current,byte[] next)throws Exception {
-        JSONObject currentValues=presetValues(current),nextValues=presetValues(next);
-        JSONObject oldCustom=new JSONObject(currentValues.optString("custom_presets","{}"));
-        JSONObject sharedCustom=new JSONObject(nextValues.optString("custom_presets","{}"));
-        int missing=0;
-        for(Iterator<String> ids=oldCustom.keys();ids.hasNext();)if(!sharedCustom.has(ids.next()))missing++;
-        if(missing>0)throw new IOException("Shared data is missing "+missing+" local custom preset(s). Merge them before migration; kept all local data.");
-        String active=nextValues.optString("active_custom_preset","");
-        if(!active.isEmpty()&&!sharedCustom.has(active))throw new IOException("Shared data selects a missing custom preset");
-        return sharedCustom.length();
+    private static Map<String,Object> entryFields(JSONObject entry)throws Exception {
+        Map<String,Object> fields=new TreeMap<>();
+        for(Iterator<String> keys=entry.keys();keys.hasNext();){
+            String key=keys.next();Object value=entry.get(key);
+            if(!(value instanceof String||value instanceof Boolean||value instanceof Number))
+                throw new IOException("Unsupported nested custom preset entry; local data retained");
+            fields.put(key,value);
+        }
+        return fields;
+    }
+    private static Map<String,String> presetArguments(JSONObject values,String game,String id)throws Exception {
+        Map<String,String> out=new TreeMap<>();
+        String direct="args:"+game+":"+id, addon="addon:"+direct+":";
+        for(Iterator<String> keys=values.keys();keys.hasNext();){
+            String key=keys.next();
+            if(key.equals(direct))out.put("",values.getString(key));
+            else if(key.startsWith(addon))out.put("addon:"+key.substring(addon.length()),values.getString(key));
+        }
+        return out;
+    }
+    private static void appendArguments(JSONObject values,String game,String id,Map<String,String> args)throws Exception {
+        String direct="args:"+game+":"+id;
+        for(Map.Entry<String,String> arg:args.entrySet()){
+            String key=arg.getKey().isEmpty()?direct:"addon:"+direct+":"+arg.getKey().substring(6);
+            if(values.has(key)&&!values.getString(key).equals(arg.getValue()))
+                throw new IOException("Conflicting custom preset arguments; local data retained");
+            values.put(key,arg.getValue());
+        }
+    }
+    private static final class PresetMerge {
+        final byte[] data; final int added, conflicts, count;
+        PresetMerge(byte[] data,int added,int conflicts,int count){this.data=data;this.added=added;this.conflicts=conflicts;this.count=count;}
+    }
+    private static PresetMerge mergePresetIds(byte[] current,byte[] remote)throws Exception {
+        JSONObject local=presetValues(current),shared=presetValues(remote);
+        JSONObject oldCustom=new JSONObject(local.optString("custom_presets","{}"));
+        JSONObject custom=new JSONObject(shared.optString("custom_presets","{}"));
+        String active=shared.optString("active_custom_preset","");
+        if(!active.isEmpty()&&!custom.has(active))throw new IOException("Shared data selects a missing custom preset");
+        int added=0,conflicts=0;
+        TreeSet<String> ids=new TreeSet<>();for(Iterator<String> it=oldCustom.keys();it.hasNext();)ids.add(it.next());
+        for(String id:ids){
+            JSONObject source=oldCustom.getJSONObject(id);String game=source.getString("game");
+            Map<String,Object> fields=entryFields(source);
+            Map<String,String> args=presetArguments(local,game,id);
+            if(!custom.has(id)&&presetArguments(shared,game,id).isEmpty()){
+                custom.put(id,source);appendArguments(shared,game,id,args);added++;continue;
+            }
+            if(custom.has(id)&&fields.equals(entryFields(custom.getJSONObject(id)))
+                    &&args.equals(presetArguments(shared,game,id)))continue;
+            // A previous migration may already have retained this exact
+            // conflicting version under another ID; avoid another duplicate.
+            boolean represented=false;
+            if(custom.has(id))for(Iterator<String> it=custom.keys();it.hasNext();){
+                String existing=it.next();
+                if(fields.equals(entryFields(custom.getJSONObject(existing)))&&args.equals(presetArguments(shared,game,existing))){represented=true;break;}
+            }
+            if(represented)continue;
+            // Preserve both variants, including their own launch arguments. The
+            // stable ID makes retries after a successful publication idempotent.
+            JSONObject copy=new JSONObject(source.toString());copy.put("name",source.getString("name")+" (local copy)");
+            JSONObject identity=new JSONObject().put("id",id);
+            JSONObject fieldsJson=new JSONObject();for(Map.Entry<String,Object> f:fields.entrySet())fieldsJson.put(f.getKey(),f.getValue());
+            JSONObject argsJson=new JSONObject();for(Map.Entry<String,String> f:args.entrySet())argsJson.put(f.getKey(),f.getValue());
+            identity.put("entry",fieldsJson).put("args",argsJson);
+            Map<String,Object> copyFields=entryFields(copy);
+            boolean resolved=false;
+            for(int suffix=0;suffix<10000;suffix++){
+                String alternate=UUID.nameUUIDFromBytes((identity.toString()+":"+suffix).getBytes(StandardCharsets.UTF_8)).toString();
+                if(custom.has(alternate)){
+                    if(copyFields.equals(entryFields(custom.getJSONObject(alternate)))&&args.equals(presetArguments(shared,game,alternate))){resolved=true;break;}
+                    continue;
+                }
+                if(!presetArguments(shared,game,alternate).isEmpty())continue;
+                custom.put(alternate,copy);appendArguments(shared,game,alternate,args);added++;conflicts++;resolved=true;break;
+            }
+            if(!resolved)throw new IOException("Cannot preserve conflicting custom preset safely");
+        }
+        if(added==0)return new PresetMerge(remote,0,0,custom.length());
+        shared.put("custom_presets",custom.toString());validateValues(shared);
+        byte[] merged=new JSONObject().put("schema",1).put("values",shared).toString().getBytes(StandardCharsets.UTF_8);
+        presetValues(merged);
+        return new PresetMerge(merged,added,conflicts,custom.length());
     }
     static final class MigrationSelection {
-        final String tree,presetsHash,layoutHash,localPresetsHash,localLayoutHash;
-        final int presetsCount;
+        final String tree,presetsHash,layoutHash,localPresetsHash,localLayoutHash,mergedHash;
+        final int presetsCount,added,conflicts;
         final boolean interrupted;
         MigrationSelection(String tree,String presetsHash,String layoutHash,String localPresetsHash,
-                           String localLayoutHash,int presetsCount,boolean interrupted){
+                           String localLayoutHash,String mergedHash,int presetsCount,int added,int conflicts,boolean interrupted){
             this.tree=tree;this.presetsHash=presetsHash;this.layoutHash=layoutHash;
-            this.localPresetsHash=localPresetsHash;this.localLayoutHash=localLayoutHash;
-            this.presetsCount=presetsCount;this.interrupted=interrupted;
+            this.localPresetsHash=localPresetsHash;this.localLayoutHash=localLayoutHash;this.mergedHash=mergedHash;
+            this.presetsCount=presetsCount;this.added=added;this.conflicts=conflicts;this.interrupted=interrupted;
         }
+    }
+    private static AtomicFile mergeJournal(Context c){return new AtomicFile(new File(c.getFilesDir(),"launcher-shared-merge.properties"));}
+    static boolean pendingMerge(Context c){return existsAtomic(mergeJournal(c));}
+    private static Properties readMergeJournal(AtomicFile file)throws IOException {
+        Properties state=new Properties();state.load(new ByteArrayInputStream(file.readFully()));return state;
+    }
+    private static void writeMergeJournal(AtomicFile file,Properties state)throws IOException {
+        ByteArrayOutputStream out=new ByteArrayOutputStream();state.store(out,"Explicit preset merge transaction");writeAtomic(file,out.toByteArray());
+    }
+    static synchronized void recoverMigrationMerge(Context c)throws Exception {
+        Uri tree=migrationTree(c);
+        try(RandomAccessFile file=lock(c);FileLock ignored=file.getChannel().lock()){
+            AtomicFile j=mergeJournal(c);if(!existsAtomic(j))return;
+            if(!migrationPending(c))throw new IOException("Missing migration marker; retained transaction");
+            Properties state=readMergeJournal(j);
+            if(!tree.toString().equals(state.getProperty("migration.tree"))||!tree.toString().equals(migrationTree(c).toString()))
+                throw new IOException("Select the original shared folder before recovery");
+            SaveFolderSync.Documents folder=currentFolder(c,tree,false);
+            if(folder==null)throw new IOException("Shared folder missing; retained transaction");
+            new SaveDocumentWriter<>(folder,state,next->writeMergeJournal(j,next)).recover();
+            String remote=digest(requiredRemote(c,folder,"presets"));
+            if(!remote.equals(state.getProperty("migration.old"))&&!remote.equals(state.getProperty("migration.new")))
+                throw new IOException("Shared presets have since changed; retained transaction");
+            j.delete();if(existsAtomic(j))throw new IOException("Could not clear recovered merge transaction");
+        }
+    }
+    private static void publishMigrationMerge(Context c,SaveFolderSync.Documents folder,MigrationSelection choice,byte[] data)throws Exception {
+        AtomicFile j=mergeJournal(c);if(existsAtomic(j))throw new IOException("Recover the prior shared merge first");
+        Properties state=new Properties();state.setProperty("migration.tree",choice.tree);
+        state.setProperty("migration.old",choice.presetsHash);state.setProperty("migration.new",choice.mergedHash);
+        state.setProperty("last.presets.json",choice.presetsHash);
+        writeMergeJournal(j,state);
+        File staged=File.createTempFile("launcher-merge-",".tmp",c.getCacheDir());
+        try{
+            try(FileOutputStream out=new FileOutputStream(staged)){out.write(data);out.getFD().sync();}
+            new SaveDocumentWriter<>(folder,state,next->writeMergeJournal(j,next)).publish(staged,"presets.json",true);
+            if(!choice.mergedHash.equals(digest(requiredRemote(c,folder,"presets"))))
+                throw new IOException("Could not verify merged shared presets");
+            j.delete();if(existsAtomic(j))throw new IOException("Could not clear merge transaction");
+        }finally{staged.delete();}
     }
     private static byte[] requiredRemote(Context c,SaveFolderSync.Documents folder,String kind)throws IOException {
         byte[] data=stableRead(c,folder,ScopedBackupPolicy.currentName(kind));
@@ -455,15 +584,17 @@ final class ScopedLauncherBackup {
         // Read-only preview: no imports, writes or journal recovery until
         // the user explicitly confirms this exact selection.
         Uri tree=migrationTree(c);
+        if(pendingMerge(c))throw new IOException("Recover the interrupted preset merge first");
         SaveFolderSync.Documents folder=currentFolder(c,tree,false);
         byte[] remotePresets=requiredRemote(c,folder,"presets"),remoteLayout=requiredRemote(c,folder,"layout");
         MigrationSnapshot presets=presetSnapshot(c);
         byte[] localPresets=presets.capture(),localLayout=layout.capture();
         presets.normalized(remotePresets);layout.normalized(remoteLayout);
         presets.normalized(localPresets);layout.normalized(localLayout);
-        int count=requireAllPresetIds(localPresets,remotePresets);
+        PresetMerge merged=mergePresetIds(localPresets,remotePresets);
+        presets.normalized(merged.data);
         return new MigrationSelection(tree.toString(),digest(remotePresets),digest(remoteLayout),
-                digest(localPresets),digest(localLayout),count,migrationPending(c));
+                digest(localPresets),digest(localLayout),digest(merged.data),merged.count,merged.added,merged.conflicts,migrationPending(c));
     }
     private static void checkRemoteSelection(Context c,SaveFolderSync.Documents folder,MigrationSelection choice)throws Exception {
         if(!choice.presetsHash.equals(digest(requiredRemote(c,folder,"presets")))
@@ -483,8 +614,11 @@ final class ScopedLauncherBackup {
             byte[] localPresets=presets.capture(),localLayout=layout.capture();
             if(!choice.localPresetsHash.equals(digest(localPresets))||!choice.localLayoutHash.equals(digest(localLayout)))
                 throw new IOException("Local data changed. Review it again before migrating.");
-            requireAllPresetIds(localPresets,remotePresets);
-            String desiredPresets=digest(presets.normalized(remotePresets)),desiredLayout=digest(layout.normalized(remoteLayout));
+            if(pendingMerge(c))throw new IOException("Recover the prior shared merge first");
+            PresetMerge merged=mergePresetIds(localPresets,remotePresets);
+            if(!choice.mergedHash.equals(digest(merged.data))||choice.added!=merged.added||choice.conflicts!=merged.conflicts)
+                throw new IOException("Shared merge changed; review again");
+            String desiredPresets=digest(presets.normalized(merged.data)),desiredLayout=digest(layout.normalized(remoteLayout));
             String previousPresets=digest(presets.normalized(localPresets)),previousLayout=digest(layout.normalized(localLayout));
             AtomicFile j=journal(c);
             Properties before=loadJournal(j);
@@ -502,15 +636,21 @@ final class ScopedLauncherBackup {
                     .toString().getBytes(StandardCharsets.UTF_8));
             boolean baselineAttempted=false;
             try {
-                presets.apply(remotePresets);
+                if(choice.added>0)publishMigrationMerge(c,folder,choice,merged.data);
+                if(!choice.mergedHash.equals(digest(requiredRemote(c,folder,"presets")))
+                        ||!choice.layoutHash.equals(digest(requiredRemote(c,folder,"layout"))))
+                    throw new IOException("Shared data changed during adoption; all preset records retained");
+                presets.apply(merged.data);
                 layout.apply(remoteLayout);
                 String observedPresets=digest(presets.capture()),observedLayout=digest(layout.capture());
                 if(!desiredPresets.equals(observedPresets)||!desiredLayout.equals(observedLayout))
                     throw new IOException("Could not verify migrated local data");
-                checkRemoteSelection(c,folder,choice);
+                if(!choice.mergedHash.equals(digest(requiredRemote(c,folder,"presets")))
+                        ||!choice.layoutHash.equals(digest(requiredRemote(c,folder,"layout"))))
+                    throw new IOException("Shared data changed during adoption");
                 if(!choice.tree.equals(migrationTree(c).toString()))throw new IOException("Backup grant changed during migration");
                 Properties after=(Properties)before.clone();
-                after.setProperty("last.presets.json",choice.presetsHash);
+                after.setProperty("last.presets.json",choice.mergedHash);
                 after.setProperty("last.touch-layout.json",choice.layoutHash);
                 after.setProperty("local.presets.json",observedPresets);
                 after.setProperty("local.touch-layout.json",observedLayout);
@@ -529,7 +669,8 @@ final class ScopedLauncherBackup {
                 }catch(Exception e){failure.addSuppressed(e);restored=false;}
                 if(baselineAttempted)try{persistJournal(j,before);}
                 catch(Exception e){failure.addSuppressed(e);restored=false;}
-                if(restored){marker.delete();if(existsAtomic(marker))restored=false;}
+                if(restored&&!pendingMerge(c)){marker.delete();if(existsAtomic(marker))restored=false;}
+                if(pendingMerge(c))throw new IOException("Shared merge interrupted; local data retained. Recover the merge in Launcher settings. "+failure.getMessage(),failure);
                 throw new IOException((restored?"Migration cancelled; previous local data restored.":"Migration interrupted; previous local data retained in the safety copy. ")
                         +" "+failure.getMessage(),failure);
             }

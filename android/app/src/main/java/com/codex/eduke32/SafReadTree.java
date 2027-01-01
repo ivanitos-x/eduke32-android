@@ -124,12 +124,17 @@ final class SafReadTree {
     }
     synchronized String recoverBatch(String name)throws IOException{
         if(!name.matches("(?i)[a-z0-9_ .-]+\\.bat"))throw new IOException("Invalid BAT");
-        byte[] bytes;
+        byte[] bytes=null;
         java.io.File recovery=batchRecovery(name);
-        try{bytes=new android.util.AtomicFile(recovery).readFully();}
+        String kind="bat-"+recovery.getName().replace(".bat","");
+        if(ScopedLauncherBackup.selected(context)!=null){
+            try{bytes=ScopedLauncherBackup.currentBat(context,kind);}
+            catch(Exception error){throw new IOException("Shared BAT recovery unavailable",error);}
+        }
+        if(bytes==null)try{bytes=new android.util.AtomicFile(recovery).readFully();}
         catch(java.io.FileNotFoundException missing){
             if(ScopedLauncherBackup.selected(context)==null)throw missing;
-            try{bytes=ScopedLauncherBackup.latest(context,"bat-"+recovery.getName().replace(".bat",""));}
+            try{bytes=ScopedLauncherBackup.latest(context,kind);}
             catch(Exception error){throw new IOException("External BAT recovery unavailable",error);}
             if(bytes==null)throw missing;
         }

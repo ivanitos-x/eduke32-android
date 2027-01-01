@@ -1668,13 +1668,25 @@ public class LauncherActivity extends Activity {
     }
     private void offerSharedMigration(){
         try{
+            if(ScopedLauncherBackup.pendingMerge(this)){
+                batchDialog().setTitle("Recover interrupted preset merge?")
+                    .setMessage("Finish the previous verified shared document transaction. Local and existing shared presets are retained.")
+                    .setNegativeButton("Keep current",null)
+                    .setPositiveButton("Recover merge",(d,w)->{
+                        try{ScopedLauncherBackup.recoverMigrationMerge(this);offerSharedMigration();}
+                        catch(Exception error){launchError(error.getMessage());}
+                    }).show();return;
+            }
             final TouchLayoutBackup layout=new TouchLayoutBackup(this);
             final ScopedLauncherBackup.MigrationSelection choice=
                     ScopedLauncherBackup.previewMigration(this,layout.migrationSnapshot());
-            batchDialog().setTitle("Use shared data?")
-                .setMessage("Shared data contains "+choice.presetsCount+" custom presets and a touch layout. "+
-                        "This replaces this package's current presets and layout only after preserving a verified private migration safety copy. "+
-                        "Shared and old backup documents are not modified. Game saves and CFG files are not changed here."+
+            final boolean merge=choice.added>0;
+            batchDialog().setTitle(merge?"Merge missing presets?":"Use shared data?")
+                .setMessage((merge?"Add "+choice.added+" local preset(s) to the shared set ("+choice.presetsCount+" total). "+
+                        (choice.conflicts>0?choice.conflicts+" conflicting variant(s) will keep both versions, with local versions labelled (local copy). ":"")+
+                        "Shared settings and touch layout stay unchanged. ":"Shared data contains "+choice.presetsCount+" custom presets and a touch layout. ")+
+                        "A verified private migration safety copy preserves this package's previous data. "+
+                        "Old backup documents, game saves and CFG files are not changed."+
                         (choice.interrupted?" A previously interrupted migration can be finished here.":""))
                 .setNegativeButton("Keep current",null)
                 .setPositiveButton("Use shared data",(d,w)->{
