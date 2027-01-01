@@ -69,7 +69,6 @@ extern int SDL_SendMouseButton(SDL_Window * window, Uint32 mouseID, Uint8 state,
 
 #define LOGI(...) ((void)__android_log_print(ANDROID_LOG_INFO,"DUKE", __VA_ARGS__))
 
-static char sdl_text[2];
 
 droidinput_t droidinput;
 
@@ -224,54 +223,7 @@ void AndroidEndLevelTransition()
 
 void AndroidTimer(int tics) { G_InitTimer(tics);  }
 
-int AndroidKeyEvent(int state, int code,int unicode)
-{
-    LOGI("AndroidKeyEvent %d %d %d",state,(SDL_Scancode)code,unicode);
-    AndroidPushKeyEvent(state, code);
-    SDL_EventState(SDL_TEXTINPUT, SDL_ENABLE);
-
-    // if (code == 42)
-    //    unicode = 42;
-
-    if (state)
-    {
-        //if (unicode < 128)
-        {
-            sdl_text[0] = unicode;
-            sdl_text[1] = 0;
-
-            SDL_Event textEvent = {};
-            textEvent.type = SDL_TEXTINPUT;
-            SDL_strlcpy(textEvent.text.text, sdl_text, sizeof(textEvent.text.text));
-            int posted = SDL_PushEvent(&textEvent);
-            LOGI("posted = %d",posted);
-        }
-
-        if (state == 2)
-            AndroidKeyEvent(0, code, unicode);
-    }
-
-    return 0;
-}
-
-void AndroidMouseMenu(float x,float y)
-{
-    SDL_Event event = {};
-    event.type = SDL_MOUSEMOTION;
-    event.motion.x = (int)x;
-    event.motion.y = (int)y;
-    SDL_PushEvent(&event);
-}
-
-void AndroidMouseMenuButton(int state,int button)
-{
-    SDL_Event event = {};
-    event.type = state ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
-    event.button.which = SDL_TOUCH_MOUSEID;
-    event.button.button = button;
-    event.button.state = state ? SDL_PRESSED : SDL_RELEASED;
-    SDL_PushEvent(&event);
-}
+#include "android_duke_sdl_input.inc"
 
 void changeActionState(int state, int action)
 {
@@ -342,16 +294,11 @@ void AndroidAction(int state, int action)
     }
 }
 
-float const deadRegion = 0.15f;
-
+#include "android_touch_input.h"
 
 float analogCalibrate(float v)
 {
-    float const magnitude = fabsf(v);
-    if (magnitude <= deadRegion)
-        return 0.f;
-    float const calibrated = (magnitude - deadRegion) / (1.f - deadRegion);
-    return copysignf(calibrated, v);
+    return AndroidCalibrateLookAxis(v);
 }
 
 //Need these NAN check as not cumulative.
