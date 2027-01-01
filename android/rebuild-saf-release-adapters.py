@@ -1,7 +1,7 @@
-"""Recompile 268-proven legacy SAF adapter inputs against clean Release CMake outputs.
+"""Build legacy SAF adapters against the current CMake compilation database.
 
-The old RSPs are provenance, not build inputs: every object is rebuilt or mapped
-to the current release compilation database. Only current shared libraries link.
+Use --from-source for Debug or Release. The earlier --response-directory
+Release workflow stays available for comparing archived plans.
 """
 import argparse, ctypes, hashlib, json, os, re, subprocess
 from pathlib import Path
@@ -77,17 +77,30 @@ def main():
     a=argparse.ArgumentParser()
     a.add_argument("--commands",required=True,type=Path)
     a.add_argument("--legacy-reference",required=True,type=Path)
-    a.add_argument("--response-directory",required=True,type=Path)
+    inputs=a.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--response-directory",type=Path)
+    inputs.add_argument("--from-source",action="store_true",help="Build from the pinned source tree without a previous response file or objects")
     a.add_argument("--stage",required=True,type=Path)
     a.add_argument("--jobs",type=int,default=2)
-    a.add_argument("--plan",action="store_true")
-    a.add_argument("--compile-only",action="store_true")
-    a.add_argument("--link-only",action="store_true")
+    mode=a.add_mutually_exclusive_group()
+    mode.add_argument("--plan",action="store_true")
+    mode.add_argument("--compile-only",action="store_true")
+    mode.add_argument("--link-only",action="store_true")
     opt=a.parse_args()
+    opt.commands=opt.commands.resolve()
+    opt.legacy_reference=opt.legacy_reference.resolve()
+    opt.stage=opt.stage.resolve()
     cfg=opt.commands.parent
     cache=(cfg/"CMakeCache.txt").read_text()
-    assert re.search(r'^DIAGNOSTICS:BOOL=OFF$',cache,re.M) and re.search(r'^EDUKE_SHARED_GL4ES:BOOL=ON$',cache,re.M)
-    assert re.search(r'^CMAKE_BUILD_TYPE:STRING=(Release|RelWithDebInfo)$',cache,re.M)
+    debug=bool(re.search(r'^CMAKE_BUILD_TYPE:STRING=Debug$',cache,re.M))
+    if debug:
+        if not opt.from_source or not re.search(r'^DIAGNOSTICS:BOOL=ON$',cache,re.M):
+            raise ValueError('Debug requires --from-source and diagnostics')
+    elif not (re.search(r'^CMAKE_BUILD_TYPE:STRING=(Release|RelWithDebInfo)$',cache,re.M)
+              and re.search(r'^DIAGNOSTICS:BOOL=OFF$',cache,re.M)):
+        raise ValueError('Expected a diagnostics-off Release configuration')
+    if not re.search(r'^EDUKE_SHARED_GL4ES:BOOL=ON$',cache,re.M):
+        raise ValueError('Expected shared GL4ES')
     lib=Path(re.search(r'^CMAKE_LIBRARY_OUTPUT_DIRECTORY:[^=]+=(.+)$',cache,re.M)[1].strip())
     rows=json.loads(opt.commands.read_text())
     routes=shared_build_routes(rows)
@@ -101,6 +114,10 @@ def main():
         v=argv(r["command"]);return Path(r["directory"])/v[v.index("-o")+1]
     menu=row_for("menus.cpp",suffix="/source/duke3d/src/menus.cpp")
     compiler=Path(argv(menu["command"])[0])
+    if opt.from_source and not opt.plan:
+        expected=Path(__file__).resolve().parents[1]/'source/duke3d/src/menus.cpp'
+        if Path(menu['file']).resolve()!=expected:
+            raise ValueError("Configure the native targets in this checkout before compiling adapters")
     stage=opt.stage
     jobs={}
     plans={}
@@ -111,7 +128,10 @@ def main():
         target=stage/"objects"/game/(label or (source.name+".o"))
         log=stage/"logs"/(game+"-"+target.name+".log")
         args=argv(r["command"])
-        args=[v for v in args if v!="-DEDUKE_TEST_SHADE_RESUME_60=1"]
+        if not debug:
+            args=[v for v in args if v!="-DEDUKE_TEST_SHADE_RESUME_60=1"]
+        if debug and source.name=='tiles.cpp':
+            args[1:1]=['-iquote',str(Path(r["file"]).parent)]
         if include:
             args=[v for v in args if not (v.startswith("-I") and norm(v).endswith("/source/duke3d/src"))]
             args[1:1]=["-iquote",str(include),"-I"+str(include)]
@@ -120,10 +140,10 @@ def main():
             compat=include/"android_palette_compat.h"
             if not compat.is_file():raise FileNotFoundError(compat)
             args[1:1]=["-include",str(compat)]
-        # Exact current source-specific diagnostics-off flag, not a Debug object.
+        # Follow the selected CMake configuration for generated sources.
         args=[v for v in args if not v.startswith("-DDIAGNOSTICS=")]
-        args[1:1]=["-DDIAGNOSTICS=0"]
-        assert "-DNDEBUG" in args
+        args[1:1]=["-DDIAGNOSTICS="+str(int(debug))]
+        if ("-DNDEBUG" in args)==debug:raise ValueError("Unexpected adapter build flags")
         args[args.index("-o")+1]=str(target)
         args[args.index("-c")+1]=str(source)
         for flag in ("-MF","-MT"):
@@ -141,12 +161,17 @@ def main():
     gamepath={"redneck":"rr","exhumed":"exhumed"}
     for game,folder in gamepath.items():
         ref=opt.legacy_reference/folder/"src"
-        response=opt.response_directory/(game+"-fixed.rsp")
-        tokens=[x.strip('"') for x in re.findall(r'"[^"]*"|[^\s]+',response.read_text())]
-        result=[]
-        routed=set()
+        if opt.from_source:
+            from legacy_source_plan import engine_plan,adapter_units,finish_plan,patched_source,PATCHED
+            result=engine_plan(row_for,obj,compile_job,routes,stage,debug,opt.plan)
+            tokens=[str(Path(folder)/label) for folder,label in adapter_units(game)]
+        else:
+            response=opt.response_directory/(game+"-fixed.rsp")
+            tokens=[x.strip('"') for x in re.findall(r'"[^"]*"|[^\s]+',response.read_text())]
+            result=[]
+            routed=set()
         for tok in tokens:
-            unit=archive_build_route(tok,routes)
+            unit=None if opt.from_source else archive_build_route(tok,routes)
             if unit is not None:
                 if unit in routed:
                     raise ValueError((game,"Duplicate archived shared Build object",unit))
@@ -198,6 +223,12 @@ def main():
             stem=name[:-2]
             if old.parent.name==game+"-android-objects":
                 source=ref/(stem if stem.endswith(".cpp") else stem+".cpp")
+                if opt.from_source and source.stem in PATCHED[game]:
+                    contents=patched_source(game,source)
+                    if not opt.plan:
+                        source=stage/'patched'/game/source.name
+                        source.parent.mkdir(parents=True,exist_ok=True)
+                        source.write_bytes(contents)
             elif old.parent.name=="keyboard":
                 if stem not in (game+"-config",game+"-osdcmds"):
                     raise ValueError("Unrecognized staged keyboard object "+str(old))
@@ -251,18 +282,15 @@ def main():
             # Rebuild Redneck's shared input from the current canonical source,
             # retaining only the same death-screen hunks applied in shared-menus.
             if game=="redneck" and source.stem=="in_android":
+                from legacy_redneck_touch_source import current_input
                 root=Path(__file__).resolve().parents[1]
                 source=root/"android/migration-0.12/redneck-shared-input.cpp"
+                contents=current_input(source.parent.parent)
                 if not opt.plan:
                     generated=stage/"redneck-input"/"in_android.cpp"
-                    relative=generated.parent.resolve().relative_to(root).as_posix()
                     generated.parent.mkdir(parents=True,exist_ok=True)
-                    generated.write_bytes(source.read_bytes().replace(b"\r\n",b"\n"))
+                    generated.write_bytes(contents)
                     (generated.parent/"in_android.h").write_bytes((source.parent/"in_android.h").read_bytes())
-                    for patch in ("rednukem-death-prompt.patch","rednukem-death-camera.patch"):
-                        args=["git","apply","--ignore-space-change","-p4","--directory="+relative,"--include="+relative+"/in_android.cpp",str(root/"android"/patch)]
-                        subprocess.run(args[:2]+["--check"]+args[2:],cwd=root,check=True)
-                        subprocess.run(args,cwd=root,check=True)
                     source=generated
             # Reapply native patches from pinned sources even with an archived RSP.
             if game=="exhumed" and source.stem in ("map","gun"):
@@ -296,19 +324,22 @@ def main():
                     source=generated
             pal=(game=="exhumed" and source.stem in ("light","view","exhumed-view"))
             result.append(compile_job(game,source,include=ref,palette=pal,label=name))
-        if routed!=routes.keys():
-            raise ValueError((game,"Missing archived shared Build objects",routes.keys()-routed))
-        assert len(result)+sum(obj is None for obj in routes.values())==len(tokens)
+        if opt.from_source:
+            finish_plan(result,lib,row_for,obj,stage,opt.plan)
+        else:
+            if routed!=routes.keys():
+                raise ValueError((game,"Missing archived shared Build objects",routes.keys()-routed))
+            assert len(result)+sum(value is None for value in routes.values())==len(tokens)
         assert sum(Path(x).name=="libeduke_core.so" for x in result)==1
         # Read-only provenance/ownership guard shared with incremental Debug
         # RSP audits. It does not change the planned object list or link flags.
         provenance={target: job[3] for target,job in jobs.items()}
         checked=validate_plan(game,result,rows,lib,sources=provenance,planned=opt.plan,
                               session_stage=stage,legacy_reference=opt.legacy_reference,
-                              menu_stage=stage,selection_stage=stage,music_stage=stage)
+                              menu_stage=stage,selection_stage=stage,music_stage=stage,input_stage=stage)
         print("Validated legacy link plan:",json.dumps(checked,sort_keys=True),flush=True)
         plans[game]=result
-    print("Mapped all legacy RSP entries; compile jobs",len(jobs),"link objects", {g:sum(str(x).endswith('.o') for x in v) for g,v in plans.items()},flush=True)
+    print("Mapped legacy units; compile jobs",len(jobs),"link objects", {g:sum(str(x).endswith('.o') for x in v) for g,v in plans.items()},flush=True)
     if opt.plan:return
     stage.mkdir(parents=True,exist_ok=True)
     (stage/"logs").mkdir(exist_ok=True)
@@ -326,13 +357,14 @@ def main():
                 if i%10==0 or i==len(jobs):print("Compiled",i,"/",len(jobs),flush=True)
         manifest_path.write_text(json.dumps(manifest,indent=2),encoding="utf-8")
     else:
-        assert json.loads(manifest_path.read_text(encoding="utf-8"))==manifest
-        assert all(x.is_file() for x in jobs)
+        if json.loads(manifest_path.read_text(encoding="utf-8"))!=manifest or not all(x.is_file() for x in jobs):
+            raise ValueError("Rebuild adapters before linking: missing object or changed source/flags")
     if opt.compile_only:return
-    outdir=stage.parent/"saf-adapters"/"arm64-v8a";outdir.mkdir(parents=True,exist_ok=True)
+    outdir=(stage if opt.from_source else stage.parent)/"saf-adapters"/"arm64-v8a";outdir.mkdir(parents=True,exist_ok=True)
     for game,plan in plans.items():
-        assert all(x.is_file() for x in plan if isinstance(x,Path)),[str(x) for x in plan if isinstance(x,Path) and not x.is_file()]
-        rsp=stage/(game+"-release.rsp");rsp.write_text("\n".join(q(x) if isinstance(x,Path) else x for x in plan),encoding="utf-8")
+        missing=[str(x) for x in plan if isinstance(x,Path) and not x.is_file()]
+        if missing:raise FileNotFoundError(f"{game} missing native link inputs: {missing}")
+        rsp=stage/(game+("-debug.rsp" if debug else "-release.rsp"));rsp.write_text("\n".join(q(x) if isinstance(x,Path) or " " in str(x) else x for x in plan),encoding="utf-8")
         full=stage/("lib"+game+"-full.so");output=outdir/("lib"+game+".so")
         run([compiler,"--target=aarch64-none-linux-android24","@"+str(rsp),"-Wl,-soname,lib"+game+".so","-o",full],cfg,stage/"logs"/(game+"-link.log"))
         run([compiler.with_name("llvm-strip.exe"),"--strip-unneeded","-o",output,full],cfg,stage/"logs"/(game+"-strip.log"))

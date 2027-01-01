@@ -1,7 +1,7 @@
 """Replay exact existing Redneck/Exhumed music sources before common header rebuilds."""
 from pathlib import Path
 import hashlib
-from legacy_menu_source import menu_hunks,normalized,patch_order
+from legacy_menu_source import replay_patches,normalized,patch_order
 
 PINS={
  'redneck':('rr','sounds.cpp','rebuild-rednukem-menus.ps1',
@@ -19,17 +19,6 @@ def legacy_music_source(reference,game,android=None):
     if sha(contents)!=origin:raise ValueError('Revalidate pinned '+game+' music origin')
     patches=patch_order(android,script)
     if game=='redneck':patches+=['rednukem-menu-music.patch']
-    lines=contents.splitlines(keepends=True)
-    for patch in patches:
-        delta=0
-        for start,old,new in menu_hunks((android/patch).read_bytes(),folder,name):
-            off=start-1+delta
-            if lines[off:off+len(old)]!=old:
-                matches=[i for i in range(len(lines)-len(old)+1) if lines[i:i+len(old)]==old]
-                if len(matches)!=1:raise ValueError('Ambiguous/missing exact music patch context: '+patch)
-                off=matches[0]
-            lines[off:off+len(old)]=new
-            delta=off-(start-1)+len(new)-len(old)
-    result=b''.join(lines)
+    result=replay_patches(contents,folder,name,android,patches)
     if sha(result)!=expected:raise ValueError('Revalidate exact '+game+' archived music source')
     return result

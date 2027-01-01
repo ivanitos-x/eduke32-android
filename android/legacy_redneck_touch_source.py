@@ -7,7 +7,7 @@ BASE_CONFIG='1b1ed4a9d364449bef59852d16b46162b1d1912648f8ce314a587780aaa0a1a2'
 ARCHIVE_CONFIG='3bfeef2ad4bf6c7adfb79fefcdf3579055676237feab3e2be8b2f938792235c2'
 ARCHIVE_INPUT='3ebf52d4a2f7f76f573a351a1f8c5ede0381e0d3622e026a91b9466577303c4f'
 CONFIG='5b3e8854a549a674faaf270f71ae70c5f875dd17db655b49d2fde9578db0a149'
-INPUT='556e64e2428da4f7034338ca25f1b2db7bd2f637a872b306893c365de6b2cd84'
+INPUT='5e5eced5baa2065aa06e75b4f7ba604638dcd3f6f89e0ab3676943980f50e64d'
 sha=lambda b:hashlib.sha256(b).hexdigest()
 def unique_replace(data,old,new):
     if data.count(old)!=1:raise ValueError('Pinned RR config LUT context changed')
@@ -38,12 +38,19 @@ def config_source(reference,android):
 def input_source(android,data=None):
     if data is None:data=(android/'migration-0.12/redneck-shared-input.cpp').read_bytes()
     return apply(data,'in_android.cpp',[android/name for name in patch_order(android,'rebuild-rednukem-menus.ps1')])
+def current_input(android):
+    data=input_source(android)
+    if sha(data)!=INPUT:raise ValueError('RR input343 output changed: '+sha(data))
+    shared=android.parent/'source/build/include/android_duke_sdl_input.inc'
+    if sha(normalized(shared.read_bytes()))!='7c3656f57ecb88991e54778ba2fdfa0a0e3914e7f20715baf8c20c42264d701a':
+        raise ValueError('Revalidate shared Duke/RR input')
+    return data
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--reference',required=True,type=Path);parser.add_argument('--stage',type=Path);args=parser.parse_args();android=Path(__file__).resolve().parent
     prior=subprocess.check_output(['git','show','0122fd630:android/migration-0.12/redneck-shared-input.cpp'],cwd=android.parent)
     if sha(input_source(android,prior))!=ARCHIVE_INPUT:raise ValueError('RR input334 baseline replay changed')
-    cfg=config_source(args.reference,android);inp=input_source(android);menu=legacy_menu_source(args.reference,'redneck',android)
-    if sha(inp)!=INPUT:raise ValueError('RR input337 output changed: '+sha(inp))
+    cfg=config_source(args.reference,android);inp=current_input(android);menu=legacy_menu_source(args.reference,'redneck',android)
     for n,b in [('redneck-config.cpp',cfg),('in_android.cpp',inp),('menus.cpp',menu)]:
         print(n,len(b),sha(b))
         if args.stage is not None:

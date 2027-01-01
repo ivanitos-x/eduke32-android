@@ -170,7 +170,7 @@ def current_main_objects(rows):
 
 
 def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=False, check_files=False,
-                  session_stage=None, legacy_reference=None, menu_stage=None, art_metadata_stage=None, selection_stage=None, music_stage=None):
+                  session_stage=None, legacy_reference=None, menu_stage=None, art_metadata_stage=None, selection_stage=None, music_stage=None, input_stage=None):
     """Return a deterministic summary; never rewrite the supplied token sequence.
 
     sources: optional object-path -> compile source map, for Release planned
@@ -250,6 +250,16 @@ def validate_plan(game, tokens, rows, library_dir, *, sources=None, planned=Fals
                 raise ValueError(f'{game}: stale input source {source}')
         elif '/redneck-input/' not in norm(inp):
             raise ValueError(f'{game}: missing current Debug input staging route: {inp}')
+        if input_stage is not None:
+            stage=norm(input_stage)
+            expected=stage+('/redneck-input/' if sources is None else '/objects/redneck/')+'in_android.o'
+            if norm(inp)!=expected:
+                raise ValueError(f'{game}: stale input object {inp}; expected {expected}')
+            if sources is not None:
+                expected_src=(norm(Path(__file__).resolve().parent/'migration-0.12/redneck-shared-input.cpp')
+                              if planned else stage+'/redneck-input/in_android.cpp')
+                if source!=expected_src:
+                    raise ValueError(f'{game}: stale input source; expected {expected_src}')
         routes['input']=norm(inp)
     else:
         mp=unique(('map.o','map.cpp.o'));inp=unique(('android-input.o','android-input.cpp.o'))
@@ -375,6 +385,7 @@ def main():
     p.add_argument('--menu-stage',type=Path,help='Approved stage owning the generated legacy menu object')
     p.add_argument('--art-metadata-stage',type=Path,help='Approved stage owning the historical ART metadata object')
     p.add_argument('--selection-stage',type=Path,help='Approved stage owning the generated Redneck selection object')
+    p.add_argument('--input-stage',type=Path,help='Exact stage owning the Redneck input object')
     p.add_argument('--music-stage',type=Path,help='Approved pinned legacy music object stage')
     opt=p.parse_args()
     sources=None
@@ -383,7 +394,7 @@ def main():
         sources={opt.manifest.parent/k:v['source'] for k,v in manifest.items()}
     summary=validate_plan(opt.game,split_quoted(opt.rsp.read_text()),json.loads(opt.commands.read_text()),
                           library_dir(opt.commands),sources=sources,planned=opt.planned,check_files=opt.check_files,
-                          session_stage=opt.session_stage,legacy_reference=opt.legacy_reference,menu_stage=opt.menu_stage,art_metadata_stage=opt.art_metadata_stage,selection_stage=opt.selection_stage,music_stage=opt.music_stage)
+                          session_stage=opt.session_stage,legacy_reference=opt.legacy_reference,menu_stage=opt.menu_stage,art_metadata_stage=opt.art_metadata_stage,selection_stage=opt.selection_stage,music_stage=opt.music_stage,input_stage=opt.input_stage)
     print(json.dumps(summary,sort_keys=True))
 
 if __name__=='__main__':main()

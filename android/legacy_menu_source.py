@@ -60,8 +60,14 @@ def legacy_menu_source(reference,game,android=None):
     raw=source.read_bytes()
     if sha(raw)!=pin:raise ValueError('Revalidate pinned legacy menu source: '+str(source))
     android=Path(android) if android is not None else Path(__file__).resolve().parent
+    result=replay_patches(raw,folder,name,android,patch_order(android,script))
+    if sha(result)!=expected:
+        raise ValueError(f'{game}: regenerated menu differs from verified source; revalidate patch sequence')
+    return result
+
+def replay_patches(raw,folder,name,android,patches):
     contents=normalized(raw).splitlines(keepends=True)
-    for patch in patch_order(android,script):
+    for patch in patches:
         delta=0
         for start,old,new in menu_hunks((android/patch).read_bytes(),folder,name):
             # Normal unified diff position adjusted by preceding hunks.
@@ -72,14 +78,11 @@ def legacy_menu_source(reference,game,android=None):
                 # Existing git apply accepts shifted hunks; require an exact
                 # unique full context rather than fuzzy matching or guessing.
                 offsets=[i for i in range(len(contents)-len(old)+1) if contents[i:i+len(old)]==old]
-                if len(offsets)!=1:raise ValueError(f'{game}: ambiguous/missing exact menu patch context {patch}:{start}')
+                if len(offsets)!=1:raise ValueError(f'{folder}/{name}: ambiguous/missing exact patch context {patch}:{start}')
                 offset=offsets[0]
             contents[offset:offset+len(old)]=new
             delta=offset-max(0,start-1)+len(new)-len(old)
-    result=b''.join(contents)
-    if sha(result)!=expected:
-        raise ValueError(f'{game}: regenerated menu differs from verified source; revalidate patch sequence')
-    return result
+    return b''.join(contents)
 
 def main():
     import argparse
